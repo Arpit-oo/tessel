@@ -5,6 +5,7 @@
 //! while some session shows a visualizer; the [`Capture`] trait keeps the OS out of the tests.
 use rustfft::{num_complex::Complex, FftPlanner};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -28,50 +29,70 @@ const ATTACK: f32 = 0.6;
 const DECAY: f32 = 0.15;
 
 /// Band levels (0..1, `n` of them, log-spaced 30 Hz to 16 kHz) of the last [`FFT_SIZE`] samples.
-/// Shorter input is zero-padded. No smoothing; see [`Smoother`].
+/// Shorter input is zero-padded. No smoothing; see [`Smoother`]. One-shot convenience over
+/// [`Analyzer`], which keeps the FFT plan and window between calls.
 pub fn bands(samples: &[f32], sample_rate: u32, n: usize) -> Vec<f32> {
-    if n == 0 {
-        return vec![];
-    }
-    let mut buf = vec![0.0f32; FFT_SIZE];
-    let tail = &samples[samples.len().saturating_sub(FFT_SIZE)..];
-    buf[FFT_SIZE - tail.len()..].copy_from_slice(tail);
-    // Hann window; `gain` rescales so a full-scale sine reads 1.0.
-    let mut gain = 0.0f32;
-    let mut spec: Vec<Complex<f32>> = buf
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            let w = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (FFT_SIZE - 1) as f32).cos();
-            gain += w;
-            Complex::new(s * w, 0.0)
-        })
-        .collect();
-    FftPlanner::<f32>::new().plan_fft_forward(FFT_SIZE).process(&mut spec);
-    let mag: Vec<f32> = spec[..FFT_SIZE / 2].iter().map(|c| 2.0 * c.norm() / gain).collect();
+    Analyzer::new().bands(samples, sample_rate, n)
+}
 
-    let hz_per_bin = sample_rate as f32 / FFT_SIZE as f32;
-    let nyquist = sample_rate as f32 / 2.0;
-    let ratio = (F_HI / F_LO).powf(1.0 / n as f32);
-    (0..n)
-        .map(|i| {
-            let lo = F_LO * ratio.powi(i as i32);
-            let hi = lo * ratio;
-            if lo >= nyquist {
-                return 0.0;
-            }
-            // Strongest bin inside the band; narrow low bands (< 1 bin) use the bin at their centre.
-            let first = (lo / hz_per_bin).ceil() as usize;
-            let last = ((hi / hz_per_bin).ceil() as usize).min(mag.len());
-            let peak = if first < last {
-                mag[first..last].iter().copied().fold(0.0, f32::max)
-            } else {
-                mag[(((lo * hi).sqrt() / hz_per_bin).round() as usize).min(mag.len() - 1)]
-            };
-            let db = 20.0 * peak.max(1e-9).log10();
-            ((db - DB_FLOOR) / (DB_CEIL - DB_FLOOR)).clamp(0.0, 1.0)
-        })
-        .collect()
+/// FFT plan and Hann window, built once and reused for every frame.
+pub struct Analyzer {
+    fft: Arc<dyn rustfft::Fft<f32>>,
+    window: Vec<f32>,
+    /// Sum of the window; rescales so a full-scale sine reads 1.0.
+    gain: f32,
+}
+
+impl Default for Analyzer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Analyzer {
+    pub fn new() -> Self {
+        let window: Vec<f32> = (0..FFT_SIZE)
+            .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (FFT_SIZE - 1) as f32).cos())
+            .collect();
+        let gain = window.iter().sum();
+        Self { fft: FftPlanner::<f32>::new().plan_fft_forward(FFT_SIZE), window, gain }
+    }
+
+    pub fn bands(&self, samples: &[f32], sample_rate: u32, n: usize) -> Vec<f32> {
+        if n == 0 {
+            return vec![];
+        }
+        let tail = &samples[samples.len().saturating_sub(FFT_SIZE)..];
+        let pad = FFT_SIZE - tail.len();
+        let mut spec: Vec<Complex<f32>> = (0..FFT_SIZE)
+            .map(|i| Complex::new(if i < pad { 0.0 } else { tail[i - pad] * self.window[i] }, 0.0))
+            .collect();
+        self.fft.process(&mut spec);
+        let mag: Vec<f32> = spec[..FFT_SIZE / 2].iter().map(|c| 2.0 * c.norm() / self.gain).collect();
+
+        let hz_per_bin = sample_rate as f32 / FFT_SIZE as f32;
+        let nyquist = sample_rate as f32 / 2.0;
+        let ratio = (F_HI / F_LO).powf(1.0 / n as f32);
+        (0..n)
+            .map(|i| {
+                let lo = F_LO * ratio.powi(i as i32);
+                let hi = lo * ratio;
+                if lo >= nyquist {
+                    return 0.0;
+                }
+                // Strongest bin inside the band; narrow low bands (< 1 bin) use the bin at their centre.
+                let first = (lo / hz_per_bin).ceil() as usize;
+                let last = ((hi / hz_per_bin).ceil() as usize).min(mag.len());
+                let peak = if first < last {
+                    mag[first..last].iter().copied().fold(0.0, f32::max)
+                } else {
+                    mag[(((lo * hi).sqrt() / hz_per_bin).round() as usize).min(mag.len() - 1)]
+                };
+                let db = 20.0 * peak.max(1e-9).log10();
+                ((db - DB_FLOOR) / (DB_CEIL - DB_FLOOR)).clamp(0.0, 1.0)
+            })
+            .collect()
+    }
 }
 
 /// Per-band exponential smoothing: fast attack (0.6), slow decay (0.15).
@@ -107,9 +128,11 @@ pub fn is_silent(frame: &[u8]) -> bool {
 
 /// The most recent mono samples from the capture, shared with the capture callback.
 #[derive(Clone, Default)]
-pub struct Ring(Arc<Mutex<RingBuf>>);
+pub struct Ring {
+    buf: Arc<Mutex<RingBuf>>,
+    errored: Arc<AtomicBool>,
+}
 
-#[derive(Default)]
 struct RingBuf {
     samples: VecDeque<f32>,
     rate: u32,
@@ -117,11 +140,17 @@ struct RingBuf {
     pushed: u64,
 }
 
+impl Default for RingBuf {
+    fn default() -> Self {
+        Self { samples: VecDeque::with_capacity(FFT_SIZE), rate: 0, pushed: 0 }
+    }
+}
+
 impl Ring {
     /// Add interleaved samples, mixing `channels` down to mono.
     pub fn push(&self, interleaved: impl Iterator<Item = f32>, channels: usize, rate: u32) {
         let channels = channels.max(1);
-        let mut r = self.0.lock().unwrap();
+        let mut r = self.buf.lock().unwrap_or_else(|e| e.into_inner());
         r.rate = rate;
         let (mut sum, mut n) = (0.0f32, 0);
         for s in interleaved {
@@ -138,10 +167,28 @@ impl Ring {
         }
     }
 
+    /// Copy the samples into `out` (reusing its allocation); returns `(sample rate, total pushed)`.
+    pub fn snapshot_into(&self, out: &mut Vec<f32>) -> (u32, u64) {
+        out.clear();
+        let r = self.buf.lock().unwrap_or_else(|e| e.into_inner());
+        out.extend(r.samples.iter().copied());
+        (r.rate, r.pushed)
+    }
+
     /// `(samples, sample rate, total pushed so far)`.
     pub fn snapshot(&self) -> (Vec<f32>, u32, u64) {
-        let r = self.0.lock().unwrap();
-        (r.samples.iter().copied().collect(), r.rate, r.pushed)
+        let mut v = Vec::with_capacity(FFT_SIZE);
+        let (rate, pushed) = self.snapshot_into(&mut v);
+        (v, rate, pushed)
+    }
+
+    /// The stream broke (device unplugged, default output switched); the host reopens capture.
+    pub fn set_error(&self) {
+        self.errored.store(true, Ordering::SeqCst);
+    }
+
+    pub fn has_error(&self) -> bool {
+        self.errored.load(Ordering::SeqCst)
     }
 }
 
@@ -152,6 +199,10 @@ pub type CaptureGuard = Box<dyn Send>;
 pub trait Capture: Send + Sync + 'static {
     /// Start capturing. May block briefly (device setup); callers run it off the async runtime.
     fn start(&self, ring: Ring) -> anyhow::Result<CaptureGuard>;
+    /// Identity of the device capture would use now; a change means the stream should be reopened.
+    fn device_id(&self) -> Option<String> {
+        None
+    }
 }
 
 /// WASAPI loopback of the default output device via cpal.
@@ -165,11 +216,17 @@ impl Drop for StopOnDrop {
 }
 
 impl Capture for CpalCapture {
+    fn device_id(&self) -> Option<String> {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let d = cpal::default_host().default_output_device()?;
+        d.id().ok().map(|i| i.to_string())
+    }
+
     fn start(&self, ring: Ring) -> anyhow::Result<CaptureGuard> {
         // The cpal stream is not `Send`, so one thread owns it from build to drop.
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<anyhow::Result<()>>();
-        std::thread::Builder::new().name("tessel-loopback".into()).spawn(move || match build_stream(ring) {
+        std::thread::Builder::new().name("tessel-loopback".into()).spawn(move || match build_stream(&ring) {
             Ok(stream) => {
                 let _ = ready_tx.send(Ok(()));
                 let _ = stop_rx.recv(); // returns Err when the guard drops
@@ -187,14 +244,17 @@ impl Capture for CpalCapture {
     }
 }
 
-fn build_stream(ring: Ring) -> anyhow::Result<cpal::Stream> {
+fn build_stream(ring: &Ring) -> anyhow::Result<cpal::Stream> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::SampleFormat;
     let host = cpal::default_host();
     let device = host.default_output_device().ok_or_else(|| anyhow::anyhow!("no default output device"))?;
     let cfg = device.default_output_config()?;
     let (channels, rate) = (cfg.channels() as usize, cfg.sample_rate());
-    let err = |e: cpal::Error| tracing::warn!("loopback stream: {e}");
+    // Errors only flag the ring; the host logs once, reopens, and backs off.
+    let flag = ring.clone();
+    let err = move |_: cpal::Error| flag.set_error();
+    let ring = ring.clone();
     // An input stream on an output device is WASAPI loopback.
     let stream = match cfg.sample_format() {
         SampleFormat::F32 => {

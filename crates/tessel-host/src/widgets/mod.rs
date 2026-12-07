@@ -318,6 +318,9 @@ impl Manager {
                 self.inner.send(sess, &v.tile, data);
             }
         }
+        if !views.iter().any(|v| matches!(v.kind, WidgetKind::Visualizer { .. })) {
+            sess.take_frame(); // a stale frame must not reach a screen without the visualizer
+        }
         self.inner.reconcile();
     }
 
@@ -593,48 +596,86 @@ async fn run_source(
     }
 }
 
+/// Time between checks that the default output device is still the one being captured.
+const DEVICE_CHECK_EVERY: Duration = Duration::from_secs(2);
+/// Waits before reopening capture after the stream breaks; the last value repeats.
+const REOPEN_BACKOFF: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5)];
+
 /// Capture audio and publish a frame every [`visualizer::FRAME_EVERY`], or every
 /// [`visualizer::SILENT_EVERY`] once the output has decayed to silence.
+///
+/// If the first start fails, `failed` is set and the task ends (retried on the next visibility
+/// change). Once streaming, a stream error or a change of default output device drops the stream
+/// and reopens it, backing off 1 s, 2 s, then 5 s between failed attempts. Runs until aborted.
 async fn run_visualizer(inner: Weak<Inner>, capture: Arc<dyn visualizer::Capture>, failed: Arc<std::sync::atomic::AtomicBool>) {
     use visualizer::*;
-    let ring = Ring::default();
-    let cap = capture.clone();
-    let r = ring.clone();
-    let guard = match tokio::task::spawn_blocking(move || cap.start(r)).await {
-        Ok(Ok(g)) => g,
-        res => {
-            let e = match res {
-                Ok(Err(e)) => e.to_string(),
-                Err(e) => e.to_string(),
-                Ok(Ok(_)) => unreachable!(),
-            };
-            tracing::warn!("visualizer: audio capture unavailable: {e}");
-            failed.store(true, std::sync::atomic::Ordering::SeqCst);
-            return;
-        }
-    };
-    let _guard = guard; // dropped with this task
+    let analyzer = Analyzer::new();
     let mut smoother = Smoother::default();
-    let mut tick = tokio::time::interval(FRAME_EVERY);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut last_pushed = 0;
+    let mut samples = Vec::with_capacity(FFT_SIZE);
     let mut last_sent: Option<(bool, tokio::time::Instant)> = None;
+    let mut first = true;
+    let mut attempt = 0usize; // failed opens in the current streak
     loop {
-        tick.tick().await;
-        let (samples, rate, pushed) = ring.snapshot();
-        // WASAPI loopback delivers nothing while the PC is silent: treat that as zeros.
-        let raw = if pushed == last_pushed || rate == 0 { vec![0.0; BANDS] } else { bands(&samples, rate, BANDS) };
-        last_pushed = pushed;
-        let f = frame(smoother.apply(&raw));
-        let silent = is_silent(&f);
-        if let Some((was_silent, at)) = last_sent {
-            if silent && was_silent && at.elapsed() < SILENT_EVERY {
+        let ring = Ring::default();
+        let device = capture.device_id();
+        let (cap, r) = (capture.clone(), ring.clone());
+        let started = match tokio::task::spawn_blocking(move || cap.start(r)).await {
+            Ok(res) => res,
+            Err(e) => Err(anyhow::anyhow!("capture thread failed: {e}")),
+        };
+        let _guard = match started {
+            Ok(g) => {
+                attempt = 0;
+                first = false;
+                g
+            }
+            Err(e) => {
+                if attempt == 0 {
+                    tracing::warn!("visualizer: audio capture unavailable: {e}");
+                }
+                if first {
+                    failed.store(true, std::sync::atomic::Ordering::SeqCst);
+                    return;
+                }
+                tokio::time::sleep(REOPEN_BACKOFF[attempt.min(REOPEN_BACKOFF.len() - 1)]).await;
+                attempt += 1;
                 continue;
             }
-        }
-        last_sent = Some((silent, tokio::time::Instant::now()));
-        let Some(inner) = inner.upgrade() else { return };
-        inner.publish_frame(&f);
+        };
+        let mut tick = tokio::time::interval(FRAME_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut last_pushed = 0;
+        let mut next_device_check = tokio::time::Instant::now() + DEVICE_CHECK_EVERY;
+        let reason = loop {
+            tick.tick().await;
+            if ring.has_error() {
+                break "stream error";
+            }
+            if tokio::time::Instant::now() >= next_device_check {
+                next_device_check += DEVICE_CHECK_EVERY;
+                let cap = capture.clone();
+                if tokio::task::spawn_blocking(move || cap.device_id()).await.ok().is_some_and(|now| now != device) {
+                    break "default output device changed";
+                }
+            }
+            let (rate, pushed) = ring.snapshot_into(&mut samples);
+            // WASAPI loopback delivers nothing while the PC is silent: treat that as zeros.
+            let raw = if pushed == last_pushed || rate == 0 { vec![0.0; BANDS] } else { analyzer.bands(&samples, rate, BANDS) };
+            last_pushed = pushed;
+            let f = frame(smoother.apply(&raw));
+            let silent = is_silent(&f);
+            if let Some((was_silent, at)) = last_sent {
+                if silent && was_silent && at.elapsed() < SILENT_EVERY {
+                    continue;
+                }
+            }
+            last_sent = Some((silent, tokio::time::Instant::now()));
+            let Some(inner) = inner.upgrade() else { return };
+            inner.publish_frame(&f);
+        };
+        tracing::warn!("visualizer: {reason}; reopening audio capture");
+        drop(_guard); // stop the old stream before opening the next
+        tokio::time::sleep(REOPEN_BACKOFF[0]).await;
     }
 }
 

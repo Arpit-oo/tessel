@@ -559,11 +559,13 @@ struct FakeCapture {
     live: Arc<AtomicUsize>,
     tone: bool,
     fail: bool,
+    rings: Mutex<Vec<Ring>>,
+    device: Mutex<String>,
 }
 
 impl FakeCapture {
     fn new(tone: bool, fail: bool) -> Arc<Self> {
-        Arc::new(Self { starts: 0.into(), live: Arc::default(), tone, fail })
+        Arc::new(Self { starts: 0.into(), live: Arc::default(), tone, fail, rings: Mutex::default(), device: Mutex::new("speakers".into()) })
     }
 }
 
@@ -575,9 +577,14 @@ impl Drop for Live {
 }
 
 impl Capture for FakeCapture {
+    fn device_id(&self) -> Option<String> {
+        Some(self.device.lock().unwrap().clone())
+    }
+
     fn start(&self, ring: Ring) -> anyhow::Result<CaptureGuard> {
         self.starts.fetch_add(1, Ordering::SeqCst);
         anyhow::ensure!(!self.fail, "no output device");
+        self.rings.lock().unwrap().push(ring.clone());
         self.live.fetch_add(1, Ordering::SeqCst);
         if self.tone {
             let tone = (0..FFT_SIZE).map(|i| (std::f32::consts::TAU * 1000.0 * i as f32 / 48_000.0).sin());
@@ -596,7 +603,7 @@ impl Capture for FakeCapture {
 }
 
 async fn until(what: &str, mut cond: impl FnMut() -> bool) {
-    for _ in 0..400 {
+    for _ in 0..600 {
         if cond() {
             return;
         }
@@ -720,4 +727,45 @@ fn real_loopback() {
     let b = tessel_host::widgets::visualizer::bands(&s, rate, BANDS);
     println!("rate {rate}, pushed {pushed}, peak {:.2}", b.iter().cloned().fold(0.0, f32::max));
     assert!(rate > 0 || pushed == 0);
+}
+
+#[tokio::test]
+async fn stream_error_triggers_reopen() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let cap = FakeCapture::new(true, false);
+    st.widgets.set_visualizer_capture(cap.clone());
+    let (a, _rx) = session(&st);
+    st.widgets.visible(&a, &[VIZ.into()]);
+    until("first capture", || cap.starts.load(Ordering::SeqCst) == 1).await;
+    cap.rings.lock().unwrap()[0].set_error(); // device unplugged
+    until("reopen after backoff", || cap.starts.load(Ordering::SeqCst) == 2).await;
+    until("old stream dropped", || cap.live.load(Ordering::SeqCst) == 1).await;
+    // Hiding still stops the reopened stream.
+    st.widgets.visible(&a, &[]);
+    until("stop", || cap.live.load(Ordering::SeqCst) == 0).await;
+}
+
+#[tokio::test]
+async fn default_device_change_triggers_reopen() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let cap = FakeCapture::new(false, false);
+    st.widgets.set_visualizer_capture(cap.clone());
+    let (a, _rx) = session(&st);
+    st.widgets.visible(&a, &[VIZ.into()]);
+    until("first capture", || cap.starts.load(Ordering::SeqCst) == 1).await;
+    *cap.device.lock().unwrap() = "headphones".into();
+    until("reopen on new device", || cap.starts.load(Ordering::SeqCst) == 2).await;
+}
+
+#[tokio::test]
+async fn hiding_visualizer_clears_pending_frame() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let (a, _rx) = session(&st);
+    st.widgets.visible(&a, &[VIZ.into()]);
+    a.send_frame(vec![0x56, 1]);
+    st.widgets.visible(&a, &["home/3,0".into()]);
+    assert!(a.take_frame().is_none());
 }
