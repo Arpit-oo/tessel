@@ -1,6 +1,6 @@
 //! Widget data: palette, timers, gauges, visibility-driven polling, volume and now-playing
-//! controls. SMTC and Core Audio are replaced by fakes; nothing here touches the real OS except
-//! the gauge threshold helper.
+//! controls. SMTC and Core Audio are replaced by fakes. Only `real_gauges_shape` reads the real
+//! OS (sysinfo/NVML, read-only); `real_os_smoke` is ignored and run by hand.
 use futures_util::SinkExt;
 use serde_json::{json, Value};
 use std::io::Cursor;
@@ -496,4 +496,49 @@ async fn real_os_smoke() {
     g.poll().await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     println!("gauges: {}", g.poll().await.unwrap());
+}
+
+// ---------------------------------------------------------------- hung OS calls
+
+/// A media source on a real `ComWorker` whose first call never returns, like a hung app's SMTC.
+struct HangingMedia {
+    worker: tessel_host::widgets::ComWorker<()>,
+    hang_next: std::sync::atomic::AtomicBool,
+}
+
+impl MediaSource for HangingMedia {
+    fn current(&self) -> BoxFut<'_, anyhow::Result<Option<MediaInfo>>> {
+        let hang = self.hang_next.swap(false, Ordering::SeqCst);
+        Box::pin(async move {
+            self.worker
+                .run(move |_| {
+                    if hang {
+                        loop {
+                            std::thread::park(); // stuck for good; the thread is abandoned
+                        }
+                    }
+                    Some(track(5, None))
+                })
+                .await
+        })
+    }
+    fn changed(&self) -> Arc<Notify> {
+        Arc::default()
+    }
+}
+
+#[tokio::test]
+async fn hung_com_call_times_out_and_recovers() {
+    let worker = tessel_host::widgets::ComWorker::spawn("test-hang", Duration::from_millis(200), || ()).unwrap();
+    let media = Arc::new(HangingMedia { worker, hang_next: true.into() });
+    let mut np = NowPlaying::new(media.clone());
+    let t0 = std::time::Instant::now();
+    let v = np.poll().await.unwrap();
+    assert_eq!(v["playing"], false, "hung call reads as nothing playing: {v}");
+    assert!(v["title"].is_null());
+    assert!(t0.elapsed() < Duration::from_secs(2), "gave up after the timeout");
+    let v = np.poll().await.unwrap();
+    assert_eq!(v["title"], "Song", "next call goes to a fresh worker thread: {v}");
+    assert_eq!(np.poll().await.unwrap()["pos_ms"], 5);
+    assert!(t0.elapsed() < Duration::from_secs(2));
 }

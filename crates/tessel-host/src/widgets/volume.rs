@@ -67,7 +67,7 @@ pub use core_audio::CoreAudio;
 #[cfg(windows)]
 mod core_audio {
     use super::{VolumeControl, VolumeState};
-    use crate::widgets::{BoxFut, ComWorker};
+    use crate::widgets::{BoxFut, ComWorker, COM_TIMEOUT};
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
@@ -91,7 +91,7 @@ mod core_audio {
 
     impl CoreAudio {
         pub fn new() -> anyhow::Result<Self> {
-            Ok(Self { worker: ComWorker::spawn("tessel-audio", || None)? })
+            Ok(Self { worker: ComWorker::spawn("tessel-audio", COM_TIMEOUT, || None)? })
         }
     }
 

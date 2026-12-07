@@ -57,6 +57,9 @@ pub fn kind_name(k: &WidgetKind) -> &'static str {
     }
 }
 
+/// Widget sub-targets a client may append to a tile id as `"<tile>#<sub>"`.
+pub const SUB_TARGETS: [&str; 4] = ["prev", "play", "next", "mute"];
+
 /// What a press on a widget tile turned into.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WidgetPress {
@@ -72,14 +75,43 @@ pub enum WidgetPress {
 
 /// Run a blocking OS API on its own thread with COM initialised (multithreaded apartment), never
 /// on a tokio worker. `S` is per-thread state created on that thread, so COM objects never move.
-pub(crate) struct ComWorker<S> {
-    tx: std::sync::mpsc::Sender<Job<S>>,
+///
+/// Calls into other apps (SMTC) can hang for good. A call that takes longer than the timeout
+/// fails with [`ComTimeout`]; the stuck thread is abandoned (leaked) and later calls go to a fresh
+/// thread with freshly created state.
+pub struct ComWorker<S> {
+    name: String,
+    init: Arc<dyn Fn() -> S + Send + Sync>,
+    timeout: Duration,
+    tx: Mutex<Arc<std::sync::mpsc::Sender<Job<S>>>>,
+    /// A timeout was logged and no call has succeeded since.
+    warned: std::sync::atomic::AtomicBool,
 }
 
 type Job<S> = Box<dyn FnOnce(&mut S) + Send>;
 
+/// Real OS calls get this long before their worker is replaced.
+pub const COM_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// A [`ComWorker`] call didn't finish in time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComTimeout;
+
+impl std::fmt::Display for ComTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OS call timed out; restarted its worker thread")
+    }
+}
+impl std::error::Error for ComTimeout {}
+
 impl<S: 'static> ComWorker<S> {
-    pub(crate) fn spawn(name: &str, init: impl FnOnce() -> S + Send + 'static) -> std::io::Result<Self> {
+    pub fn spawn(name: &str, timeout: Duration, init: impl Fn() -> S + Send + Sync + 'static) -> std::io::Result<Self> {
+        let init: Arc<dyn Fn() -> S + Send + Sync> = Arc::new(init);
+        let tx = Self::start(name, init.clone())?;
+        Ok(Self { name: name.into(), init, timeout, tx: Mutex::new(Arc::new(tx)), warned: false.into() })
+    }
+
+    fn start(name: &str, init: Arc<dyn Fn() -> S + Send + Sync>) -> std::io::Result<std::sync::mpsc::Sender<Job<S>>> {
         let (tx, rx) = std::sync::mpsc::channel::<Job<S>>();
         std::thread::Builder::new().name(name.into()).spawn(move || {
             #[cfg(windows)]
@@ -97,17 +129,33 @@ impl<S: 'static> ComWorker<S> {
                 unsafe { windows::Win32::System::Com::CoUninitialize() };
             }
         })?;
-        Ok(Self { tx })
+        Ok(tx)
     }
 
-    pub(crate) async fn run<R: Send + 'static>(&self, f: impl FnOnce(&mut S) -> R + Send + 'static) -> anyhow::Result<R> {
+    pub async fn run<R: Send + 'static>(&self, f: impl FnOnce(&mut S) -> R + Send + 'static) -> anyhow::Result<R> {
         let (reply, rx) = tokio::sync::oneshot::channel();
-        self.tx
-            .send(Box::new(move |s| {
-                let _ = reply.send(f(s));
-            }))
-            .map_err(|_| anyhow::anyhow!("worker thread stopped"))?;
-        rx.await.map_err(|_| anyhow::anyhow!("worker thread dropped the request"))
+        let tx = self.tx.lock().unwrap().clone();
+        tx.send(Box::new(move |s| {
+            let _ = reply.send(f(s));
+        }))
+        .map_err(|_| anyhow::anyhow!("worker thread stopped"))?;
+        match tokio::time::timeout(self.timeout, rx).await {
+            Ok(r) => {
+                self.warned.store(false, std::sync::atomic::Ordering::Relaxed);
+                r.map_err(|_| anyhow::anyhow!("worker thread dropped the request"))
+            }
+            Err(_) => {
+                let mut cur = self.tx.lock().unwrap();
+                if Arc::ptr_eq(&cur, &tx) {
+                    if !self.warned.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        tracing::warn!("{} call timed out after {:?}; starting a fresh worker thread", self.name, self.timeout);
+                    }
+                    // Concurrent callers stuck on the same thread replace it only once.
+                    *cur = Arc::new(Self::start(&self.name, self.init.clone())?);
+                }
+                Err(ComTimeout.into())
+            }
+        }
     }
 }
 
@@ -153,6 +201,8 @@ struct Slot {
     source: Arc<tokio::sync::Mutex<Box<dyn WidgetSource>>>,
     /// Last value polled, sent at once to sessions that start showing the kind.
     last: Arc<Mutex<Option<Value>>>,
+    /// Bumped when the task stops, so a task aborted mid-poll can't write a stale `last`.
+    generation: Arc<std::sync::atomic::AtomicU64>,
     task: Option<AbortHandle>,
 }
 
@@ -195,7 +245,7 @@ impl Manager {
     /// Add a source. It starts the next time a session shows its kind.
     pub fn add_source(&self, src: Box<dyn WidgetSource>) {
         let kind = src.kind();
-        let slot = Slot { source: Arc::new(tokio::sync::Mutex::new(src)), last: Arc::default(), task: None };
+        let slot = Slot { source: Arc::new(tokio::sync::Mutex::new(src)), last: Arc::default(), generation: Arc::default(), task: None };
         if let Some(old) = self.inner.sources.lock().unwrap().insert(kind, slot) {
             if let Some(t) = old.task {
                 t.abort();
@@ -426,12 +476,14 @@ impl Inner {
             let wanted = shown.contains(kind);
             if wanted && slot.task.is_none() {
                 let me = Arc::downgrade(self);
-                let (src, last) = (slot.source.clone(), slot.last.clone());
-                slot.task = Some(tokio::spawn(run_source(me, kind, src, last)).abort_handle());
+                let (src, last, generation) = (slot.source.clone(), slot.last.clone(), slot.generation.clone());
+                slot.task = Some(tokio::spawn(run_source(me, kind, src, last, generation)).abort_handle());
             } else if !wanted {
                 if let Some(t) = slot.task.take() {
                     t.abort();
-                    *slot.last.lock().unwrap() = None; // stale by the time anyone looks again
+                    let mut last = slot.last.lock().unwrap();
+                    slot.generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    *last = None; // stale by the time anyone looks again
                 }
             }
         }
@@ -452,7 +504,9 @@ async fn run_source(
     kind: &'static str,
     src: Arc<tokio::sync::Mutex<Box<dyn WidgetSource>>>,
     last: Arc<Mutex<Option<Value>>>,
+    generation: Arc<std::sync::atomic::AtomicU64>,
 ) {
+    let mine = generation.load(std::sync::atomic::Ordering::SeqCst);
     let (every, changed) = {
         let s = src.lock().await;
         (s.interval(), s.changed())
@@ -471,10 +525,16 @@ async fn run_source(
         }
         let Some(v) = src.lock().await.poll().await else { continue };
         let Some(inner) = inner.upgrade() else { return };
-        if last.lock().unwrap().as_ref() == Some(&v) {
-            continue;
+        {
+            let mut last = last.lock().unwrap();
+            if generation.load(std::sync::atomic::Ordering::SeqCst) != mine {
+                return; // stopped while polling
+            }
+            if last.as_ref() == Some(&v) {
+                continue;
+            }
+            *last = Some(v.clone());
         }
-        *last.lock().unwrap() = Some(v.clone());
         inner.publish(|view| kind_name(&view.kind) == kind, &v);
     }
 }

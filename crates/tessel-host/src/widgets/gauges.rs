@@ -29,7 +29,10 @@ enum Gpu {
     Present(Box<nvml_wrapper::Nvml>),
 }
 
-pub struct Gauges {
+/// The gauge source. Sampling (sysinfo, NVML load and queries) runs on the blocking pool.
+pub struct Gauges(std::sync::Arc<std::sync::Mutex<Sampler>>);
+
+struct Sampler {
     sys: System,
     nets: Networks,
     last_net: Instant,
@@ -40,6 +43,12 @@ pub struct Gauges {
 
 impl Gauges {
     pub fn new() -> anyhow::Result<Self> {
+        Ok(Self(std::sync::Arc::new(std::sync::Mutex::new(Sampler::new()?))))
+    }
+}
+
+impl Sampler {
+    fn new() -> anyhow::Result<Self> {
         let mut sys = System::new()?;
         sys.refresh_cpu_usage(); // baseline: the first reading after this one is meaningful
         Ok(Self {
@@ -128,7 +137,9 @@ impl WidgetSource for Gauges {
         "gauge"
     }
     fn poll(&mut self) -> BoxFut<'_, Option<Value>> {
-        let v = self.sample();
-        Box::pin(async move { Some(v) })
+        let s = self.0.clone();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || s.lock().unwrap_or_else(|e| e.into_inner()).sample()).await.ok()
+        })
     }
 }

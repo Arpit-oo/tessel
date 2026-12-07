@@ -3,7 +3,7 @@
 //!
 //! `art` is a JPEG data URL capped at 512×512. The manager sends it to a session only when
 //! `art_hash` changes for that tile; the client keeps the last art per hash.
-use super::{BoxFut, LogOnce, WidgetSource};
+use super::{BoxFut, ComTimeout, LogOnce, WidgetSource};
 use base64::Engine;
 use image::imageops::FilterType;
 use image::DynamicImage;
@@ -160,6 +160,8 @@ impl WidgetSource for NowPlaying {
                     self.log.ok();
                     i
                 }
+                // A hung media session reads as "nothing playing" until a call works again.
+                Err(e) if e.is::<ComTimeout>() => None,
                 Err(e) => {
                     self.log.fail("reading media session", e);
                     return None;
@@ -167,8 +169,8 @@ impl WidgetSource for NowPlaying {
             };
             let Some(i) = info else {
                 return Some(json!({
-                    "title": null, "artist": null, "album": null, "playing": false, "pos_ms": 0,
-                    "dur_ms": 0, "art": null, "art_hash": null, "palette": null,
+                    "title": null, "artist": null, "album": null, "playing": false, "pos_ms": null,
+                    "dur_ms": null, "art": null, "art_hash": null, "palette": null,
                 }));
             };
             let art = self.art_for(i.art.clone()).await;
@@ -193,7 +195,7 @@ pub use smtc::Smtc;
 #[cfg(windows)]
 mod smtc {
     use super::{MediaInfo, MediaSource};
-    use crate::widgets::{BoxFut, ComWorker};
+    use crate::widgets::{BoxFut, ComWorker, COM_TIMEOUT};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use tokio::sync::Notify;
@@ -222,7 +224,7 @@ mod smtc {
         pub fn new() -> anyhow::Result<Self> {
             let changed = Arc::new(Notify::new());
             let c = changed.clone();
-            Ok(Self { worker: ComWorker::spawn("tessel-smtc", move || State::new(c))?, changed })
+            Ok(Self { worker: ComWorker::spawn("tessel-smtc", COM_TIMEOUT, move || State::new(c.clone()))?, changed })
         }
     }
 
@@ -279,6 +281,7 @@ mod smtc {
                 return Ok(());
             }
             self.unwatch();
+            tracing::debug!("watching media session {:?}", s.SourceAppUserModelId());
             let p = s.MediaPropertiesChanged(&notify_handler(&self.changed, Some(&self.props_dirty)))?;
             let b = s.PlaybackInfoChanged(&notify_handler(&self.changed, None))?;
             let t = s.TimelinePropertiesChanged(&notify_handler(&self.changed, None))?;

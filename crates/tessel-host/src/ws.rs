@@ -152,8 +152,8 @@ pub(crate) fn navigate(st: &AppState, sess: &Session, cmd: NavCmd) {
 /// `tile_id` may name a widget sub-target: `"<tile>#next"`, `"<tile>#mute"`, ...
 fn press(st: &AppState, sess: &Session, tile_id: &str, kind: PressKind) {
     let (tile_id, sub) = match tile_id.rsplit_once('#') {
-        Some((t, s)) => (t, Some(s)),
-        None => (tile_id, None),
+        Some((t, s)) if crate::widgets::SUB_TARGETS.contains(&s) => (t, Some(s)),
+        _ => (tile_id, None),
     };
     match st.widgets.press(sess, tile_id, sub, kind) {
         WidgetPress::NotWidget => {}
