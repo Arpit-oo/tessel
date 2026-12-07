@@ -1,0 +1,146 @@
+use std::fs;
+use std::path::Path;
+use tessel_core::config::{json_schema, load_dir, Action, WidgetKind};
+
+const GLOBAL: &str = r##"
+[theme]
+accent = "#7c5cff"
+radius = 18
+gap = 10
+font = "Plus Jakarta Sans"
+
+[devices.default]
+start_profile = "home"
+
+[[context]]
+app = "Code.exe"
+profile = "coding"
+"##;
+
+const CODING: &str = r##"
+name = "Coding"
+grid = { cols = 5, rows = 3 }
+
+[[tile]]
+pos = [0, 0]
+label = "Build"
+icon = "hammer"
+on.tap = { hotkey = "ctrl+shift+b" }
+
+[[tile]]
+pos = [1, 0]
+span = [2, 1]
+label = "Agents"
+icon = "bot"
+on.tap = { open_screen = "agents" }
+
+[[tile]]
+pos = [4, 2]
+label = "Shutdown"
+icon = "power"
+style = { bg = "#3a1212" }
+on.hold = { power = "shutdown" }
+"##;
+
+fn write(dir: &Path, global: &str, profiles: &[(&str, &str)]) {
+    fs::write(dir.join("tessel.toml"), global).unwrap();
+    fs::create_dir_all(dir.join("profiles")).unwrap();
+    for (n, c) in profiles {
+        fs::write(dir.join("profiles").join(format!("{n}.toml")), c).unwrap();
+    }
+}
+
+fn profile(body: &str) -> String {
+    format!("name = \"P\"\ngrid = {{ cols = 3, rows = 2 }}\n{body}")
+}
+
+fn load_err(body: &str) -> tessel_core::ConfigError {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "", &[("p", &profile(body))]);
+    load_dir(d.path()).unwrap_err()
+}
+
+#[test]
+fn parses_spec_example() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), GLOBAL, &[("coding", CODING)]);
+    let c = load_dir(d.path()).unwrap();
+    assert_eq!(c.global.theme.accent, "#7c5cff");
+    assert_eq!(c.global.theme.idle_minutes, 5);
+    assert_eq!(c.global.devices["default"].start_profile, "home");
+    assert_eq!(c.global.context[0].app, "Code.exe");
+    let p = &c.profiles["coding"];
+    assert_eq!(p.tiles.len(), 3);
+    assert_eq!(p.tiles[1].span, [2, 1]);
+    assert_eq!(p.tiles[0].span, [1, 1]);
+    assert_eq!(p.tiles[0].on.tap, Some(Action::Hotkey("ctrl+shift+b".into())));
+}
+
+#[test]
+fn overlap_is_error() {
+    let e = load_err(
+        "[[tile]]\npos=[0,0]\nspan=[2,1]\nlabel=\"Alpha\"\n[[tile]]\npos=[1,0]\nlabel=\"Beta\"\n",
+    );
+    assert!(e.msg.contains("Alpha") && e.msg.contains("Beta"), "{}", e.msg);
+}
+
+#[test]
+fn out_of_grid_is_error() {
+    let e = load_err("[[tile]]\npos=[2,1]\nspan=[2,1]\nlabel=\"Wide\"\n");
+    assert!(e.msg.contains("Wide"), "{}", e.msg);
+}
+
+#[test]
+fn shutdown_on_tap_is_error() {
+    let e = load_err("[[tile]]\npos=[0,0]\nlabel=\"Off\"\non.tap = { power = \"shutdown\" }\n");
+    assert!(e.msg.contains("hold"), "{}", e.msg);
+    // lock on tap is fine
+    let d = tempfile::tempdir().unwrap();
+    write(
+        d.path(),
+        "",
+        &[("p", &profile("[[tile]]\npos=[0,0]\non.tap = { power = \"lock\" }\n"))],
+    );
+    load_dir(d.path()).unwrap();
+}
+
+#[test]
+fn bad_toml_reports_line() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "", &[("p", "name = \"P\"\ngrid = { cols = 3, rows = 2 }\nthis is bad\n")]);
+    let e = load_dir(d.path()).unwrap_err();
+    assert_eq!(e.line, Some(3));
+    assert!(e.file.ends_with("p.toml"));
+}
+
+#[test]
+fn schema_mentions_tile() {
+    assert!(json_schema().contains("Tile"));
+}
+
+#[test]
+fn widgets_and_folders_parse() {
+    let d = tempfile::tempdir().unwrap();
+    let body = r#"
+[[tile]]
+pos = [0, 0]
+widget = { kind = "visualizer", style = "radial" }
+[[tile]]
+pos = [1, 0]
+widget = "now_playing"
+[[tile]]
+pos = [2, 0]
+widget = { kind = "gauge", metric = "cpu" }
+[[tile]]
+pos = [0, 1]
+label = "Tools"
+on.tap = { folder = "tools" }
+folder = { id = "tools", grid = { cols = 2, rows = 1 }, tile = [ { pos = [0, 0], on = { tap = "back" } } ] }
+"#;
+    write(d.path(), "", &[("p", &profile(body))]);
+    let c = load_dir(d.path()).unwrap();
+    let t = &c.profiles["p"].tiles;
+    assert!(matches!(t[0].widget, Some(WidgetKind::Visualizer { .. })));
+    assert_eq!(t[1].widget, Some(WidgetKind::NowPlaying));
+    assert_eq!(t[3].folder.as_ref().unwrap().tiles[0].on.tap, Some(Action::Back));
+}

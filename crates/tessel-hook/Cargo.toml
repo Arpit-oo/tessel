@@ -1,0 +1,7 @@
+[package]
+name = "tessel-hook"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tessel-core = { path = "../tessel-core" }
