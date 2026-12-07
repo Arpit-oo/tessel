@@ -2,6 +2,7 @@
 use crate::app::{AppState, Session};
 use crate::devices::DeviceId;
 use crate::protocol::{ClientMsg, NavMsg, Out, PressKind, ServerMsg};
+use crate::widgets::WidgetPress;
 use axum::extract::ws::{Message, WebSocket};
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,6 +58,7 @@ pub async fn run_session(st: Arc<AppState>, device: DeviceId, mut sock: WebSocke
         }
     }
     st.handler().session_ended(&sess);
+    st.widgets.session_ended(&sess);
     st.remove_session(sess.id);
     tracing::info!("device {} disconnected (session {})", sess.device.0, sess.id);
 }
@@ -95,14 +97,14 @@ fn handle_text(st: &AppState, sess: &Session, text: &str) {
         ClientMsg::Press { tile, kind } => press(st, sess, &tile, kind),
         ClientMsg::Visible { widgets } => {
             *sess.visible.lock().unwrap() = widgets.clone();
-            st.handler().visible(sess, &widgets);
+            st.widgets.visible(sess, &widgets);
         }
         ClientMsg::AgentDecision { req_id, allow } => {
             if st.agents.decide(&req_id, allow, &sess.device.0).is_err() {
                 tracing::debug!("device {}: {req_id} already answered", sess.device.0);
             }
         }
-        ClientMsg::Slider { tile, value } => st.handler().slider(sess, &tile, value),
+        ClientMsg::Slider { tile, value } => st.widgets.slider(sess, &tile, value),
     }
 }
 
@@ -147,7 +149,21 @@ pub(crate) fn navigate(st: &AppState, sess: &Session, cmd: NavCmd) {
     }
 }
 
+/// `tile_id` may name a widget sub-target: `"<tile>#next"`, `"<tile>#mute"`, ...
 fn press(st: &AppState, sess: &Session, tile_id: &str, kind: PressKind) {
+    let (tile_id, sub) = match tile_id.rsplit_once('#') {
+        Some((t, s)) => (t, Some(s)),
+        None => (tile_id, None),
+    };
+    match st.widgets.press(sess, tile_id, sub, kind) {
+        WidgetPress::NotWidget => {}
+        WidgetPress::Handled => return,
+        WidgetPress::Run(action) => return st.handler().action(sess, tile_id, action),
+        WidgetPress::Ignored => {
+            tracing::debug!("device {}: no widget target {tile_id}#{}", sess.device.0, sub.unwrap_or(""));
+            return;
+        }
+    }
     let action = {
         let cfg = st.config.load();
         let nav = sess.nav.lock().unwrap();

@@ -49,18 +49,13 @@ impl Session {
     }
 }
 
-/// Where client messages that need work beyond navigation go. Later tasks provide the real
-/// implementation via [`AppState::set_handler`]; the default only logs.
+/// Runs tile actions that are not navigation. The real implementation is installed via
+/// [`AppState::set_handler`]; the default only logs. Widget messages (`Visible`, `Slider`,
+/// widget presses) go to [`AppState::widgets`] instead.
 pub trait ClientHandler: Send + Sync {
     /// A press whose action is not navigation (hotkey, launch, media, ...).
     fn action(&self, session: &Session, tile: &str, action: tessel_core::config::Action) {
         tracing::info!("device {} pressed {tile}: {action:?} (no action handler yet)", session.device.0);
-    }
-    fn visible(&self, session: &Session, widgets: &[String]) {
-        tracing::debug!("device {} visible widgets: {widgets:?}", session.device.0);
-    }
-    fn slider(&self, session: &Session, tile: &str, value: f32) {
-        tracing::info!("device {} slider {tile}={value} (no slider handler yet)", session.device.0);
     }
     /// The session's WebSocket ended; drop any work still running on its behalf.
     fn session_ended(&self, _session: &Session) {}
@@ -98,6 +93,8 @@ pub struct AppState {
     pub agents: Agents,
     /// Heartbeat timing, read when a session starts (tests shorten it).
     pub liveness: RwLock<Liveness>,
+    /// Live widget data (now playing, volume, gauges, timers).
+    pub widgets: crate::widgets::Manager,
     next_session: AtomicU64,
     handler: RwLock<Arc<dyn ClientHandler>>,
 }
@@ -117,7 +114,9 @@ impl AppState {
             handler: RwLock::new(Arc::new(LogOnly)),
             agents: Agents::new(),
             liveness: RwLock::new(Liveness::default()),
+            widgets: crate::widgets::Manager::new(),
         });
+        st.widgets.bind(&st);
         let weak = Arc::downgrade(&st);
         st.agents.set_listener(move |change| {
             let Some(st) = weak.upgrade() else { return };

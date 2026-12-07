@@ -48,6 +48,7 @@ async fn serve() -> anyhow::Result<()> {
     let state = AppState::new(dir, config, paths::default_client_dir())?;
     *state.last_error.lock().unwrap() = err;
     tessel_host::actions::ActionRunner::install(&state, std::sync::Arc::new(tessel_host::actions::RealBackend::new()?));
+    tessel_host::widgets::install_real(&state);
     tessel_host::context_watch::spawn(state.clone());
     let _watch = tessel_host::reload::watch(&state.config_dir, state.clone())?;
     let (code, _) = state.pairing.current();

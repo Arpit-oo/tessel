@@ -10,4 +10,5 @@ pub mod paths;
 pub mod protocol;
 pub mod reload;
 pub mod server;
+pub mod widgets;
 pub mod ws;

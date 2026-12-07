@@ -22,7 +22,7 @@ impl Drop for Watch {
 }
 
 fn relevant(p: &Path) -> bool {
-    p.extension().is_some_and(|x| x == "toml") && p.file_name().is_some_and(|n| n != "devices.toml")
+    p.extension().is_some_and(|x| x == "toml") && p.file_name().is_some_and(|n| n != "devices.toml" && n != "timers.toml")
 }
 
 /// `{file}:{line} {msg}`, with `:{line}` omitted when unknown. `file` is relative to the config dir.
