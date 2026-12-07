@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod app;
+pub mod context_watch;
 pub mod defaults;
 pub mod devices;
 pub mod pairing;
