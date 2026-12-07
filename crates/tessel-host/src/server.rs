@@ -1,0 +1,164 @@
+use crate::app::AppState;
+use axum::{
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        ConnectInfo, Query, Request, State,
+    },
+    http::StatusCode,
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
+use tessel_core::Config;
+use tokio::net::TcpListener;
+use tower_http::services::ServeDir;
+
+type Shared = Arc<AppState>;
+
+const NO_CLIENT_HTML: &str =
+    "<!doctype html><meta charset=utf-8><title>Tessel</title><body style=\"font-family:sans-serif;background:#111;color:#eee;padding:2em\"><h1>Tessel host running</h1><p>client not built</p>";
+
+#[derive(Deserialize)]
+struct PairReq {
+    code: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+struct PairResp {
+    token: String,
+}
+
+async fn pair(State(st): State<Shared>, Json(req): Json<PairReq>) -> Response {
+    use crate::pairing::PairError;
+    match st.pairing.try_pair(req.code.trim()) {
+        Err(PairError::Locked) => (StatusCode::TOO_MANY_REQUESTS, "too many attempts, try again later").into_response(),
+        Err(PairError::Wrong) => (StatusCode::FORBIDDEN, "wrong or expired code").into_response(),
+        Ok(()) => {
+            let name: String = req.name.trim().chars().take(64).collect();
+            let name = if name.is_empty() { "Device".to_string() } else { name };
+            match st.devices.add(&name) {
+                Ok((_, token)) => {
+                    tracing::info!("paired device {name:?}");
+                    Json(PairResp { token }).into_response()
+                }
+                Err(e) => {
+                    tracing::error!("could not store device: {e}");
+                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                }
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct WsQuery {
+    token: Option<String>,
+}
+
+async fn ws_handler(
+    State(st): State<Shared>,
+    Query(q): Query<WsQuery>,
+    ws: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
+) -> Response {
+    let Some(id) = q.token.as_deref().and_then(|t| st.devices.verify(t)) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    match ws {
+        Ok(ws) => ws.on_upgrade(move |sock| async move {
+            tracing::info!("device {} connected", id.0);
+            hold_open(sock).await;
+            tracing::info!("device {} disconnected", id.0);
+        }),
+        Err(rej) => rej.into_response(),
+    }
+}
+
+/// Keep the socket open until the peer closes it. Task 4 adds the protocol.
+async fn hold_open(mut sock: WebSocket) {
+    while let Some(Ok(msg)) = sock.recv().await {
+        if matches!(msg, Message::Close(_)) {
+            break;
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct PairCodeResp {
+    code: String,
+    expires_in_s: u64,
+}
+
+async fn pair_code(State(st): State<Shared>) -> Json<PairCodeResp> {
+    let (code, expires_in_s) = st.pairing.current();
+    Json(PairCodeResp { code, expires_in_s })
+}
+
+async fn loopback_only(ConnectInfo(peer): ConnectInfo<SocketAddr>, req: Request, next: Next) -> Response {
+    if peer.ip().is_loopback() {
+        next.run(req).await
+    } else {
+        StatusCode::FORBIDDEN.into_response()
+    }
+}
+
+fn with_client(router: Router, client_dir: &Path) -> Router {
+    if client_dir.is_dir() {
+        router.fallback_service(ServeDir::new(client_dir))
+    } else {
+        router.route("/", get(|| async { Html(NO_CLIENT_HTML) }))
+    }
+}
+
+pub fn lan_router(st: Shared) -> Router {
+    let r = Router::new()
+        .route("/api/pair", post(pair))
+        .route("/ws", get(ws_handler))
+        .with_state(st.clone());
+    with_client(r, &st.client_dir)
+}
+
+pub fn loopback_router(st: Shared) -> Router {
+    Router::new()
+        .route("/api/pair-code", get(pair_code))
+        .with_state(st)
+        .layer(middleware::from_fn(loopback_only))
+}
+
+async fn serve(st: Shared, lan: TcpListener, lo: TcpListener) -> anyhow::Result<()> {
+    let lan_app = lan_router(st.clone()).into_make_service_with_connect_info::<SocketAddr>();
+    let lo_app = loopback_router(st).into_make_service_with_connect_info::<SocketAddr>();
+    tokio::try_join!(axum::serve(lan, lan_app), axum::serve(lo, lo_app))?;
+    Ok(())
+}
+
+pub async fn run(st: Shared, lan_addr: SocketAddr, loop_addr: SocketAddr) -> anyhow::Result<()> {
+    let lan = TcpListener::bind(lan_addr).await?;
+    let lo = TcpListener::bind(loop_addr).await?;
+    tracing::info!("LAN listener on {}, loopback listener on {}", lan.local_addr()?, lo.local_addr()?);
+    serve(st, lan, lo).await
+}
+
+pub struct TestHost {
+    pub lan: SocketAddr,
+    pub lo: SocketAddr,
+    pub pair_code: String,
+    pub state: Shared,
+}
+
+/// Start a host on ephemeral loopback ports with an empty config. The server runs until the runtime ends.
+pub async fn spawn_test(config_dir: &Path) -> TestHost {
+    let state = AppState::new(config_dir.to_path_buf(), Config::default(), config_dir.join("no-client"))
+        .expect("state");
+    let lan = TcpListener::bind("127.0.0.1:0").await.expect("bind lan");
+    let lo = TcpListener::bind("127.0.0.1:0").await.expect("bind lo");
+    let (lan_a, lo_a) = (lan.local_addr().unwrap(), lo.local_addr().unwrap());
+    let pair_code = state.pairing.current().0;
+    tokio::spawn(serve(state.clone(), lan, lo));
+    TestHost { lan: lan_a, lo: lo_a, pair_code, state }
+}
