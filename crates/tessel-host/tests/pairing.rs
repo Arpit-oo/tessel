@@ -111,3 +111,43 @@ async fn root_serves_placeholder_without_client() {
     assert_eq!(status, 200);
     assert!(body.contains("client not built"));
 }
+
+#[tokio::test]
+async fn loopback_rejects_foreign_host_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = spawn_test(dir.path()).await;
+    assert_eq!(http_host(h.lo, "evil.example:80", "", "/api/pair-code").await.0, 403);
+    assert_eq!(http_host(h.lo, &h.lo.to_string(), "", "/api/pair-code").await.0, 200);
+}
+
+#[tokio::test]
+async fn loopback_rejects_foreign_origin() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = spawn_test(dir.path()).await;
+    let host = h.lo.to_string();
+    assert_eq!(http_host(h.lo, &host, "Origin: http://evil.example\r\n", "/api/pair-code").await.0, 403);
+    let wrong_port = format!("Origin: http://127.0.0.1:{}\r\n", h.lo.port() + 1);
+    assert_eq!(http_host(h.lo, &host, &wrong_port, "/api/pair-code").await.0, 403);
+}
+
+#[tokio::test]
+async fn loopback_allows_same_origin() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = spawn_test(dir.path()).await;
+    let host = h.lo.to_string();
+    let o = format!("Origin: http://127.0.0.1:{}\r\n", h.lo.port());
+    assert_eq!(http_host(h.lo, &host, &o, "/api/pair-code").await.0, 200);
+    let o = format!("Origin: http://localhost:{}\r\n", h.lo.port());
+    assert_eq!(http_host(h.lo, &format!("localhost:{}", h.lo.port()), &o, "/api/pair-code").await.0, 200);
+}
+
+/// GET with an explicit Host header.
+async fn http_host(addr: SocketAddr, host: &str, extra: &str, path: &str) -> (u16, String) {
+    let mut s = TcpStream::connect(addr).await.unwrap();
+    let req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{extra}\r\n");
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).await.unwrap();
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    (text.split(' ').nth(1).unwrap().parse().unwrap(), text)
+}

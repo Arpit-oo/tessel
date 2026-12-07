@@ -4,7 +4,7 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         ConnectInfo, Query, Request, State,
     },
-    http::StatusCode,
+    http::{header, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
@@ -99,8 +99,24 @@ async fn pair_code(State(st): State<Shared>) -> Json<PairCodeResp> {
     Json(PairCodeResp { code, expires_in_s })
 }
 
-async fn loopback_only(ConnectInfo(peer): ConnectInfo<SocketAddr>, req: Request, next: Next) -> Response {
-    if peer.ip().is_loopback() {
+/// Peer must be loopback, and (against DNS rebinding) Host must name loopback with our port and any
+/// Origin must be our own loopback origin.
+async fn loopback_only(
+    State(port): State<u16>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let host_ok = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|h| h == format!("127.0.0.1:{port}") || h == format!("localhost:{port}"));
+    let origin_ok = req.headers().get(header::ORIGIN).is_none_or(|o| {
+        o.to_str()
+            .is_ok_and(|o| o == format!("http://127.0.0.1:{port}") || o == format!("http://localhost:{port}"))
+    });
+    if peer.ip().is_loopback() && host_ok && origin_ok {
         next.run(req).await
     } else {
         StatusCode::FORBIDDEN.into_response()
@@ -123,16 +139,16 @@ pub fn lan_router(st: Shared) -> Router {
     with_client(r, &st.client_dir)
 }
 
-pub fn loopback_router(st: Shared) -> Router {
+pub fn loopback_router(st: Shared, port: u16) -> Router {
     Router::new()
         .route("/api/pair-code", get(pair_code))
         .with_state(st)
-        .layer(middleware::from_fn(loopback_only))
+        .layer(middleware::from_fn_with_state(port, loopback_only))
 }
 
 async fn serve(st: Shared, lan: TcpListener, lo: TcpListener) -> anyhow::Result<()> {
     let lan_app = lan_router(st.clone()).into_make_service_with_connect_info::<SocketAddr>();
-    let lo_app = loopback_router(st).into_make_service_with_connect_info::<SocketAddr>();
+    let lo_app = loopback_router(st, lo.local_addr()?.port()).into_make_service_with_connect_info::<SocketAddr>();
     tokio::try_join!(axum::serve(lan, lan_app), axum::serve(lo, lo_app))?;
     Ok(())
 }
