@@ -35,8 +35,10 @@ fn fake_host(status: &str, body: &'static str) -> (u16, mpsc::Receiver<Req>) {
     let status = status.to_string();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let (s, _) = l.accept().unwrap();
-        let mut r = BufReader::new(s.try_clone().unwrap());
+        let (mut s, _) = l.accept().unwrap();
+        // One socket handle only: closing a `try_clone()` duplicate on Windows can reset the
+        // connection, and the client then loses the response it already received.
+        let mut r = BufReader::new(&mut s);
         let mut line = String::new();
         r.read_line(&mut line).unwrap();
         let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
@@ -57,8 +59,8 @@ fn fake_host(status: &str, body: &'static str) -> (u16, mpsc::Receiver<Req>) {
         }
         let mut b = vec![0; len];
         r.read_exact(&mut b).unwrap();
+        drop(r);
         tx.send(Req { path, host, body: String::from_utf8(b).unwrap() }).unwrap();
-        let mut s = s;
         let resp = format!(
             "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
@@ -70,7 +72,11 @@ fn fake_host(status: &str, body: &'static str) -> (u16, mpsc::Receiver<Req>) {
 
 #[test]
 fn host_down_exits_fast_with_empty_stdout() {
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); // freed again
+    // A port that is bound but never listening: connecting is refused, and while `_held` lives
+    // no other test's fake host can be given the same port (a freed port could be).
+    let _held = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+    _held.bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into()).unwrap();
+    let port = _held.local_addr().unwrap().as_socket().unwrap().port();
     for arg in ["permission", "status"] {
         let (out, took) = run_hook(arg, port, HOOK_JSON);
         assert!(out.status.success(), "{arg}: exit {:?}", out.status);

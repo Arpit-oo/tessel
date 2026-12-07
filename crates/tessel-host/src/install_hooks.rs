@@ -129,8 +129,7 @@ pub fn install_and_describe(settings_path: &Path, hook_exe: &Path) -> anyhow::Re
             }
         }
     }
-    Ok(lines.join("
-"))
+    Ok(lines.join("\n"))
 }
 
 fn write_backup(settings_path: &Path, bytes: &[u8]) -> anyhow::Result<PathBuf> {

@@ -84,7 +84,18 @@ fn init_logging(console: bool, dir: &std::path::Path) {
         Some(f) => (BoxMakeWriter::new(std::sync::Mutex::new(f)), false),
         None => (BoxMakeWriter::new(std::io::stderr), std::io::IsTerminal::is_terminal(&std::io::stderr())),
     };
-    tracing_subscriber::fmt().with_env_filter(filter).with_writer(writer).with_ansi(ansi).init();
+    let _ = tracing_subscriber::fmt().with_env_filter(filter).with_writer(writer).with_ansi(ansi).try_init();
+}
+
+/// Claim the ports, then start logging, in that order: the log file is truncated on open, so
+/// only the instance that owns the ports may open it. A second instance (or one that can't
+/// bind) never touches the running instance's log.
+fn start(o: &RunOpts, console: bool, dir: &std::path::Path) -> anyhow::Result<Bound> {
+    let bound = bind(o)?;
+    if matches!(bound, Bound::Listeners(..)) {
+        init_logging(console, dir);
+    }
+    Ok(bound)
 }
 
 /// Is a Tessel host answering on the loopback port?
@@ -113,6 +124,8 @@ fn bind(o: &RunOpts) -> anyhow::Result<Bound> {
     match (lan, lo) {
         (Ok(lan), Ok(lo)) => Ok(Bound::Listeners(lan, lo)),
         (lan, lo) => {
+            // Release whichever port we did get, so the probe can't connect to our own backlog.
+            let (lan, lo) = (lan.map(drop), lo.map(drop));
             if tessel_running(o.loopback_port) {
                 return Ok(Bound::AlreadyRunning);
             }
@@ -123,6 +136,21 @@ fn bind(o: &RunOpts) -> anyhow::Result<Bound> {
             };
             anyhow::bail!("can't listen on port {port}: {e} (is another program using it?)")
         }
+    }
+}
+
+/// Resolves on Ctrl+C or when the attached console window is closed (Windows then allows a few
+/// seconds for a graceful quit). `false` if neither signal could be registered.
+async fn quit_signal() -> bool {
+    let close = async {
+        match tokio::signal::windows::ctrl_close() {
+            Ok(mut c) => c.recv().await.is_some(),
+            Err(_) => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        r = tokio::signal::ctrl_c() => r.is_ok(),
+        closed = close => closed,
     }
 }
 
@@ -144,12 +172,11 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
         }
         None => paths::config_dir()?,
     };
-    init_logging(console, &dir);
     let pair_url = format!("http://127.0.0.1:{}/pair", o.loopback_port);
-    let (lan, lo) = match bind(&o)? {
+    let (lan, lo) = match start(&o, console, &dir)? {
         Bound::Listeners(lan, lo) => (lan, lo),
         Bound::AlreadyRunning => {
-            tracing::info!("Tessel is already running; opening its pair page {pair_url}");
+            eprintln!("Tessel is already running; opening its pair page {pair_url}");
             if o.tray {
                 tessel_host::actions::system::open_url(&pair_url)?;
             }
@@ -196,7 +223,7 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
             })?
         };
         rt.spawn(async move {
-            if tokio::signal::ctrl_c().await.is_ok() {
+            if quit_signal().await {
                 quit.quit();
             }
         });
@@ -213,8 +240,8 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
         let st = state.clone();
         rt.block_on(async move {
             tokio::spawn(async move {
-                if tokio::signal::ctrl_c().await.is_ok() {
-                    tracing::info!("Ctrl+C: quitting");
+                if quit_signal().await {
+                    tracing::info!("Ctrl+C or console closed: quitting");
                     st.shutdown();
                     let _ = stop_tx.send(true);
                 }
@@ -290,6 +317,37 @@ mod tests {
         assert_eq!(p(&["install-hooks"]), Ok(Cmd::InstallHooks { settings: None }));
         assert_eq!(p(&["install-hooks", "--settings", "x.json"]), Ok(Cmd::InstallHooks { settings: Some("x.json".into()) }));
         assert!(p(&["install-hooks", "--bogus"]).is_err());
+    }
+
+    /// A fake running Tessel: a loopback listener answering `/api/pair-code` like the host, and a
+    /// held "LAN" port. Returns `(lan_port, loopback_port, listeners kept alive)`.
+    fn fake_running_tessel() -> (u16, u16, Vec<TcpListener>) {
+        use std::io::{Read, Write};
+        let lan = TcpListener::bind("0.0.0.0:0").unwrap();
+        let lo = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (lan_port, lo_port) = (lan.local_addr().unwrap().port(), lo.local_addr().unwrap().port());
+        let server = lo.try_clone().unwrap();
+        std::thread::spawn(move || {
+            for mut s in server.incoming().flatten() {
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf);
+                let body = r#"{"code":"123456","expires_in_s":300}"#;
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = s.write_all(format!("{head}{body}").as_bytes());
+            }
+        });
+        (lan_port, lo_port, vec![lan, lo])
+    }
+
+    #[test]
+    fn second_instance_leaves_running_log_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("tessel.log");
+        std::fs::write(&log, "first instance's log\n").unwrap();
+        let (lan_port, loopback_port, _keep) = fake_running_tessel();
+        let o = RunOpts { tray: false, config_dir: None, lan_port, loopback_port };
+        assert!(matches!(start(&o, false, dir.path()).unwrap(), Bound::AlreadyRunning));
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "first instance's log\n", "log truncated");
     }
 
     #[test]

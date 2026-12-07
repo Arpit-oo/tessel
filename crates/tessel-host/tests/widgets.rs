@@ -593,7 +593,7 @@ impl Capture for FakeCapture {
             let (r, live) = (ring.clone(), self.live.clone());
             std::thread::spawn(move || {
                 while live.load(Ordering::SeqCst) > 0 {
-                    r.push(std::iter::repeat(0.0).take(1), 1, 48_000);
+                    r.push(std::iter::repeat_n(0.0, 1), 1, 48_000);
                     std::thread::sleep(Duration::from_millis(5));
                 }
             });

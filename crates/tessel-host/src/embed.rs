@@ -62,8 +62,10 @@ pub async fn serve(uri: Uri) -> Response {
 pub fn with_client(router: Router, dir: Option<&PathBuf>) -> Router {
     match dir {
         Some(dir) => {
+            // Same rules as embedded: a missing asset is 404, anything else falls back to index.
+            let assets = ServeDir::new(dir.join("assets"));
             let serve = ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")));
-            router.fallback_service(Compression::new(serve))
+            router.nest_service("/assets", Compression::new(assets)).fallback_service(Compression::new(serve))
         }
         None => router.fallback(axum::routing::get(serve).layer(CompressionLayer::new())),
     }

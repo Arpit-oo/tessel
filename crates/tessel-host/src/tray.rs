@@ -6,8 +6,8 @@ use tray_icon::{Icon, TrayIconBuilder};
 use windows::core::HSTRING;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, MessageBoxW, PostThreadMessageW, TranslateMessage, MB_ICONERROR, MB_ICONINFORMATION,
-    MB_OK, MB_SETFOREGROUND, MSG, WM_QUIT,
+    DispatchMessageW, GetMessageW, MessageBoxW, PeekMessageW, PostThreadMessageW, TranslateMessage, MB_ICONERROR,
+    MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MSG, PM_NOREMOVE, WM_QUIT, WM_USER,
 };
 
 /// Accent of the default theme (`#7c5cff`).
@@ -25,8 +25,11 @@ pub struct TrayConfig {
 pub struct QuitHandle(u32);
 
 impl QuitHandle {
-    /// For the current thread (call on the thread that will run [`run`]).
+    /// For the current thread (call on the thread that will run [`run`]). Creates the thread's
+    /// message queue now, so a quit posted before the tray is built is not lost.
     pub fn current() -> Self {
+        let mut msg = MSG::default();
+        let _ = unsafe { PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE) };
         Self(unsafe { GetCurrentThreadId() })
     }
 

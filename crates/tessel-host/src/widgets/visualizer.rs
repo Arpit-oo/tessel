@@ -326,10 +326,10 @@ mod tests {
 
     #[test]
     fn frame_layout_and_silence() {
-        let f = frame(&vec![1.0; BANDS]);
+        let f = frame(&[1.0; BANDS]);
         assert_eq!((f.len(), f[0], f[1]), (49, 0x56, 255));
         assert!(!is_silent(&f));
-        assert!(is_silent(&frame(&vec![0.0; BANDS])));
+        assert!(is_silent(&frame(&[0.0; BANDS])));
     }
 
     #[test]

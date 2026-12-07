@@ -72,6 +72,7 @@ pub fn render(info: &PairInfo) -> String {
         .replace("{{CODE_B}}", b)
         .replace("{{CODE}}", info.code)
         .replace("{{EXPIRES}}", &info.expires_in_s.to_string())
+        .replace("{{TTL}}", &crate::pairing::CODE_TTL.as_secs().to_string())
 }
 
 const TEMPLATE: &str = r##"<!doctype html>
@@ -135,7 +136,7 @@ ol b{display:inline-grid;place-items:center;width:20px;height:20px;border-radius
   </section>
 </main>
 <script>
-const CODE = "{{CODE}}", TTL = 300;
+const CODE = "{{CODE}}", TTL = {{TTL}};
 let left = {{EXPIRES}};
 const fmt = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 function tick() {

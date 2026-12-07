@@ -126,6 +126,11 @@ async fn client_dir_override_serves_from_disk() {
     assert_eq!(get(h.lan, "/", "").await.text(), "<p>dev build</p>");
     assert_eq!(get(h.lan, "/x.css", "").await.text(), "body{}");
     assert_eq!(get(h.lan, "/spa/route", "").await.text(), "<p>dev build</p>");
+    // Same asset rules as the embedded client.
+    std::fs::create_dir_all(client.path().join("assets")).unwrap();
+    std::fs::write(client.path().join("assets/a.js"), "let a;").unwrap();
+    assert_eq!(get(h.lan, "/assets/a.js", "").await.text(), "let a;");
+    assert_eq!(get(h.lan, "/assets/missing.js", "").await.status, 404);
 }
 
 #[tokio::test]
