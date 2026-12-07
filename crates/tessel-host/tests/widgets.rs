@@ -42,6 +42,10 @@ pos = [3, 0]
 widget = { kind = "gauge", metric = "cpu" }
 
 [[tile]]
+pos = [1, 1]
+widget = "visualizer"
+
+[[tile]]
 pos = [0, 1]
 label = "Plain"
 on.tap = { text = "hi" }
@@ -541,4 +545,179 @@ async fn hung_com_call_times_out_and_recovers() {
     assert_eq!(v["title"], "Song", "next call goes to a fresh worker thread: {v}");
     assert_eq!(np.poll().await.unwrap()["pos_ms"], 5);
     assert!(t0.elapsed() < Duration::from_secs(2));
+}
+
+// ---- visualizer ----
+
+use tessel_host::widgets::visualizer::{Capture, CaptureGuard, Ring, BANDS, FFT_SIZE};
+
+const VIZ: &str = "home/1,1";
+
+/// Fake loopback: counts starts and live guards; optionally plays a 1 kHz tone or fails.
+struct FakeCapture {
+    starts: AtomicUsize,
+    live: Arc<AtomicUsize>,
+    tone: bool,
+    fail: bool,
+}
+
+impl FakeCapture {
+    fn new(tone: bool, fail: bool) -> Arc<Self> {
+        Arc::new(Self { starts: 0.into(), live: Arc::default(), tone, fail })
+    }
+}
+
+struct Live(Arc<AtomicUsize>);
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Capture for FakeCapture {
+    fn start(&self, ring: Ring) -> anyhow::Result<CaptureGuard> {
+        self.starts.fetch_add(1, Ordering::SeqCst);
+        anyhow::ensure!(!self.fail, "no output device");
+        self.live.fetch_add(1, Ordering::SeqCst);
+        if self.tone {
+            let tone = (0..FFT_SIZE).map(|i| (std::f32::consts::TAU * 1000.0 * i as f32 / 48_000.0).sin());
+            ring.push(tone, 1, 48_000);
+            // Keep "delivering" so the host sees a live stream.
+            let (r, live) = (ring.clone(), self.live.clone());
+            std::thread::spawn(move || {
+                while live.load(Ordering::SeqCst) > 0 {
+                    r.push(std::iter::repeat(0.0).take(1), 1, 48_000);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+        }
+        Ok(Box::new(Live(self.live.clone())))
+    }
+}
+
+async fn until(what: &str, mut cond: impl FnMut() -> bool) {
+    for _ in 0..400 {
+        if cond() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+#[tokio::test]
+async fn visualizer_capture_stops_when_hidden() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let cap = FakeCapture::new(false, false);
+    st.widgets.set_visualizer_capture(cap.clone());
+    let (a, _rx) = session(&st);
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    st.widgets.visible(&a, &["home/0,1".into(), "home/3,0".into()]);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(cap.starts.load(Ordering::SeqCst), 0, "no visualizer on screen, no capture");
+
+    st.widgets.visible(&a, &[VIZ.into()]);
+    until("capture start", || cap.live.load(Ordering::SeqCst) == 1).await;
+    st.widgets.visible(&a, &[VIZ.into(), "home/3,0".into()]);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(cap.starts.load(Ordering::SeqCst), 1, "still one capture");
+
+    st.widgets.visible(&a, &[]);
+    until("capture stop", || cap.live.load(Ordering::SeqCst) == 0).await;
+
+    st.widgets.visible(&a, &[VIZ.into()]);
+    until("restart", || cap.live.load(Ordering::SeqCst) == 1).await;
+    st.widgets.session_ended(&a);
+    until("stop on disconnect", || cap.live.load(Ordering::SeqCst) == 0).await;
+}
+
+#[tokio::test]
+async fn visualizer_frames_go_only_to_viewers() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    st.widgets.set_visualizer_capture(FakeCapture::new(true, false));
+    let (a, _rx_a) = session(&st);
+    let (b, _rx_b) = session(&st);
+    st.widgets.visible(&a, &[VIZ.into()]);
+    st.widgets.visible(&b, &["home/3,0".into()]);
+    let mut frame = None;
+    until("a frame", || {
+        frame = a.take_frame();
+        frame.is_some()
+    })
+    .await;
+    let f = frame.unwrap();
+    assert_eq!((f.len(), f[0]), (1 + BANDS, 0x56));
+    let peak = f[1..].iter().enumerate().max_by_key(|(_, v)| **v).unwrap().0;
+    assert!((20..=26).contains(&peak), "1 kHz tone is mid-spectrum (smoothing may still be rising), got band {peak}");
+    assert!(b.take_frame().is_none(), "sessions without a visualizer get no frames");
+}
+
+#[tokio::test]
+async fn slow_session_keeps_at_most_one_pending_frame() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let (a, mut rx) = session(&st);
+    for i in 0..100u8 {
+        a.send_frame(vec![0x56, i]);
+    }
+    assert_eq!(a.take_frame(), Some(vec![0x56, 99]), "only the newest frame is kept");
+    assert_eq!(a.take_frame(), None);
+
+    // Through the host: a session that never drains still holds a single frame.
+    st.widgets.set_visualizer_capture(FakeCapture::new(true, false));
+    st.widgets.visible(&a, &[VIZ.into()]);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(a.take_frame().is_some());
+    assert!(a.take_frame().is_none());
+    assert!(rx.try_recv().is_err(), "frames never use the unbounded text channel");
+}
+
+#[tokio::test]
+async fn visualizer_silence_drops_to_one_fps() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    st.widgets.set_visualizer_capture(FakeCapture::new(false, false));
+    let (a, _rx) = session(&st);
+    st.widgets.visible(&a, &[VIZ.into()]);
+    let mut n = 0;
+    let t = std::time::Instant::now();
+    while t.elapsed() < Duration::from_millis(2500) {
+        if a.take_frame().is_some() {
+            n += 1;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!((2..=4).contains(&n), "silent PC: about one frame a second, got {n} in 2.5 s");
+}
+
+#[tokio::test]
+async fn visualizer_capture_failure_sends_nothing_and_retries_on_toggle() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let cap = FakeCapture::new(false, true);
+    st.widgets.set_visualizer_capture(cap.clone());
+    let (a, _rx) = session(&st);
+    st.widgets.visible(&a, &[VIZ.into()]);
+    until("first attempt", || cap.starts.load(Ordering::SeqCst) == 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(cap.starts.load(Ordering::SeqCst), 1, "no retry loop");
+    assert!(a.take_frame().is_none());
+    st.widgets.visible(&a, &[VIZ.into(), "home/3,0".into()]);
+    until("retry", || cap.starts.load(Ordering::SeqCst) == 2).await;
+}
+
+/// By hand with music playing: `cargo test -p tessel-host real_loopback -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn real_loopback() {
+    let ring = Ring::default();
+    let _g = tessel_host::widgets::visualizer::CpalCapture.start(ring.clone()).expect("loopback starts");
+    std::thread::sleep(Duration::from_secs(1));
+    let (s, rate, pushed) = ring.snapshot();
+    let b = tessel_host::widgets::visualizer::bands(&s, rate, BANDS);
+    println!("rate {rate}, pushed {pushed}, peak {:.2}", b.iter().cloned().fold(0.0, f32::max));
+    assert!(rate > 0 || pushed == 0);
 }

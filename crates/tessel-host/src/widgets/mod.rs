@@ -9,6 +9,7 @@
 pub mod gauges;
 pub mod now_playing;
 pub mod timer;
+pub mod visualizer;
 pub mod volume;
 
 pub use now_playing::palette_from_image;
@@ -220,6 +221,16 @@ struct Inner {
     /// Album-art hash each (session, tile) already has, so `art` is sent only when it changes.
     sent_art: Mutex<HashMap<(u64, String), String>>,
     clock: Mutex<Option<Clock>>,
+    viz: Mutex<Viz>,
+}
+
+/// The visualizer: audio capture plus the task that turns it into frames.
+#[derive(Default)]
+struct Viz {
+    capture: Option<Arc<dyn visualizer::Capture>>,
+    task: Option<AbortHandle>,
+    /// The capture could not start; it is tried again the next time visibility changes.
+    failed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Runs widget sources and timers; one per [`AppState`].
@@ -259,6 +270,12 @@ impl Manager {
         let changed = Arc::new(Notify::new());
         *self.inner.volume.lock().unwrap() = Some(VolumeHandle { ctl: ctl.clone(), changed: changed.clone(), level: None });
         self.add_source(Box::new(VolumeSource::new(ctl, changed)));
+    }
+
+    /// Audio capture the visualizer uses. It runs only while some session shows a visualizer tile.
+    pub fn set_visualizer_capture(&self, capture: Arc<dyn visualizer::Capture>) {
+        self.inner.viz.lock().unwrap().capture = Some(capture);
+        self.inner.reconcile();
     }
 
     /// Replace the wall clock timers use (tests).
@@ -468,6 +485,42 @@ impl Inner {
         self.publish(|v| v.tile == tile, &data);
     }
 
+    fn reconcile_viz(self: &Arc<Self>, wanted: bool) {
+        let mut viz = self.viz.lock().unwrap();
+        let failed = viz.failed.load(std::sync::atomic::Ordering::SeqCst);
+        if wanted && viz.task.is_none() || wanted && failed {
+            if let Some(t) = viz.task.take() {
+                t.abort();
+            }
+            let Some(capture) = viz.capture.clone() else { return };
+            viz.failed.store(false, std::sync::atomic::Ordering::SeqCst);
+            viz.task = Some(tokio::spawn(run_visualizer(Arc::downgrade(self), capture, viz.failed.clone())).abort_handle());
+        } else if !wanted {
+            if let Some(t) = viz.task.take() {
+                t.abort(); // dropping the task drops the capture guard, which stops the stream
+            }
+        }
+    }
+
+    /// Send a visualizer frame to every session showing a visualizer tile.
+    fn publish_frame(&self, frame: &[u8]) {
+        let Some(st) = self.app() else { return };
+        let ids: Vec<u64> = self
+            .views
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, vs)| vs.iter().any(|v| matches!(v.kind, WidgetKind::Visualizer { .. })))
+            .map(|(sid, _)| *sid)
+            .collect();
+        for sid in ids {
+            let sess = st.sessions.lock().unwrap().get(&sid).cloned();
+            if let Some(sess) = sess {
+                sess.send_frame(frame.to_vec());
+            }
+        }
+    }
+
     /// Start sources whose kind is on screen somewhere and stop the rest; same for the timer tick.
     fn reconcile(self: &Arc<Self>) {
         let shown: HashSet<&'static str> =
@@ -487,6 +540,7 @@ impl Inner {
                 }
             }
         }
+        self.reconcile_viz(shown.contains("visualizer"));
         let running = self.timers.lock().unwrap().as_ref().is_some_and(Timers::any_running);
         let mut task = self.timer_task.lock().unwrap();
         if running || shown.contains("timer") {
@@ -539,6 +593,51 @@ async fn run_source(
     }
 }
 
+/// Capture audio and publish a frame every [`visualizer::FRAME_EVERY`], or every
+/// [`visualizer::SILENT_EVERY`] once the output has decayed to silence.
+async fn run_visualizer(inner: Weak<Inner>, capture: Arc<dyn visualizer::Capture>, failed: Arc<std::sync::atomic::AtomicBool>) {
+    use visualizer::*;
+    let ring = Ring::default();
+    let cap = capture.clone();
+    let r = ring.clone();
+    let guard = match tokio::task::spawn_blocking(move || cap.start(r)).await {
+        Ok(Ok(g)) => g,
+        res => {
+            let e = match res {
+                Ok(Err(e)) => e.to_string(),
+                Err(e) => e.to_string(),
+                Ok(Ok(_)) => unreachable!(),
+            };
+            tracing::warn!("visualizer: audio capture unavailable: {e}");
+            failed.store(true, std::sync::atomic::Ordering::SeqCst);
+            return;
+        }
+    };
+    let _guard = guard; // dropped with this task
+    let mut smoother = Smoother::default();
+    let mut tick = tokio::time::interval(FRAME_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut last_pushed = 0;
+    let mut last_sent: Option<(bool, tokio::time::Instant)> = None;
+    loop {
+        tick.tick().await;
+        let (samples, rate, pushed) = ring.snapshot();
+        // WASAPI loopback delivers nothing while the PC is silent: treat that as zeros.
+        let raw = if pushed == last_pushed || rate == 0 { vec![0.0; BANDS] } else { bands(&samples, rate, BANDS) };
+        last_pushed = pushed;
+        let f = frame(smoother.apply(&raw));
+        let silent = is_silent(&f);
+        if let Some((was_silent, at)) = last_sent {
+            if silent && was_silent && at.elapsed() < SILENT_EVERY {
+                continue;
+            }
+        }
+        last_sent = Some((silent, tokio::time::Instant::now()));
+        let Some(inner) = inner.upgrade() else { return };
+        inner.publish_frame(&f);
+    }
+}
+
 /// Once a second: finish due timers (haptic + banner to every session) and refresh visible ones.
 async fn run_timers(inner: Weak<Inner>) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -588,6 +687,7 @@ pub fn install_real(st: &AppState) {
         Ok(v) => st.widgets.install_volume(Arc::new(v)),
         Err(e) => tracing::warn!("volume unavailable: {e}"),
     }
+    st.widgets.set_visualizer_capture(Arc::new(visualizer::CpalCapture));
     match gauges::Gauges::new() {
         Ok(g) => st.widgets.add_source(Box::new(g)),
         Err(e) => tracing::warn!("system gauges unavailable: {e}"),

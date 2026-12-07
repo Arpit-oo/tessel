@@ -46,6 +46,11 @@ pub async fn run_session(st: Arc<AppState>, device: DeviceId, mut sock: WebSocke
             Some(out) = rx.recv() => {
                 if send(&mut sock, out).await.is_err() { break; }
             }
+            _ = sess.frame_ready() => {
+                if let Some(f) = sess.take_frame() {
+                    if send(&mut sock, Out::Binary(f)).await.is_err() { break; }
+                }
+            }
             _ = sess.dirty() => {
                 tokio::time::sleep(SNAPSHOT_DEBOUNCE).await;
                 let snap = snapshot_for(&st, &sess);

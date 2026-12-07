@@ -25,6 +25,8 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 base64 = "0.23.1"
 sysinfo = "0.40.5"
 nvml-wrapper = "0.13.0"
+cpal = "0.18.2"
+rustfft = "6.4.1"
 
 [features]
 # Exposes RecordingBackend to integration tests.

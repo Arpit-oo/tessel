@@ -22,11 +22,30 @@ pub struct Session {
     last_seen: Mutex<Instant>,
     tx: mpsc::UnboundedSender<Out>,
     dirty: Notify,
+    /// Newest binary frame not yet written to the socket. A new frame replaces it, so a slow
+    /// client never has more than one pending.
+    frame: Mutex<Option<Vec<u8>>>,
+    frame_ready: Notify,
 }
 
 impl Session {
     pub fn send(&self, msg: impl Into<Out>) {
         let _ = self.tx.send(msg.into());
+    }
+
+    /// Queue a binary frame, replacing any frame the writer has not taken yet.
+    pub fn send_frame(&self, frame: Vec<u8>) {
+        *self.frame.lock().unwrap() = Some(frame);
+        self.frame_ready.notify_one();
+    }
+
+    /// The pending binary frame, if any (the session writer's side of [`Session::send_frame`]).
+    pub fn take_frame(&self) -> Option<Vec<u8>> {
+        self.frame.lock().unwrap().take()
+    }
+
+    pub(crate) async fn frame_ready(&self) {
+        self.frame_ready.notified().await;
     }
 
     /// Record that the client sent something.
@@ -175,6 +194,8 @@ impl AppState {
             last_seen: Mutex::new(Instant::now()),
             tx,
             dirty: Notify::new(),
+            frame: Mutex::new(None),
+            frame_ready: Notify::new(),
         });
         self.sessions.lock().unwrap().insert(s.id, s.clone());
         (s, rx)
