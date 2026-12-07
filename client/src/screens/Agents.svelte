@@ -2,6 +2,7 @@
 <script lang="ts">
   import HoldRing from '../components/HoldRing.svelte';
   import Icon from '../components/Icon.svelte';
+  import { allowButton } from '../lib/agents';
   import { buzz } from '../lib/haptics';
   import { ui } from '../lib/icons';
   import { pressable } from '../lib/press';
@@ -87,6 +88,7 @@
         {@const left = remaining(p)}
         {@const timedOut = p.state === 'timed_out'}
         {@const decided = sent[p.req_id]}
+        {@const allow = allowButton(p, decided)}
         <article class="card" class:timed-out={timedOut} class:urgent={!timedOut && left < 6000}>
           <div class="card-top">
             <div class="timer" aria-label="{Math.ceil(left / 1000)} seconds left">
@@ -115,7 +117,8 @@
               </div>
             </div>
           </div>
-          <pre class="summary mono">{p.summary}</pre>
+          <pre class="summary mono" tabindex="0">{p.summary}{#if p.truncated}
+… (cut off, see terminal){/if}</pre>
           {#if !timedOut}
             <div class="actions">
               <button
@@ -133,25 +136,24 @@
               </button>
               <button
                 class="btn allow"
-                class:hold={p.needs_hold}
+                class:hold={p.needs_hold && !allow.blocked}
+                class:blocked={allow.blocked}
                 class:active={pressing[p.req_id + ':allow']}
                 style:--hold-ms="{ALLOW_HOLD_MS}ms"
-                disabled={!!decided || left === 0}
+                disabled={!!decided || left === 0 || allow.blocked}
                 use:pressable={{
                   has: p.needs_hold ? { hold: true } : { tap: true },
                   holdMs: ALLOW_HOLD_MS,
-                  disabled: !!decided || left === 0,
+                  disabled: !!decided || left === 0 || allow.blocked,
                   onpress: () => decide(p, true),
                   onactive: (a) => (pressing[p.req_id + ':allow'] = a),
                 }}
               >
-                {#if p.needs_hold}
+                {#if p.needs_hold && !allow.blocked}
                   <span class="fill" aria-hidden="true"></span>
                   <span class="ring"><HoldRing active={!!pressing[p.req_id + ':allow']} ms={ALLOW_HOLD_MS} size={22} stroke={4} /></span>
                 {/if}
-                <span class="btn-label">
-                  {decided === 'allow' ? 'Allowed' : p.needs_hold ? 'Hold to allow' : 'Allow'}
-                </span>
+                <span class="btn-label">{allow.label}</span>
               </button>
             </div>
           {/if}
@@ -303,7 +305,8 @@
   .summary {
     margin: 0;
     padding: 11px 13px;
-    max-height: 7.5em;
+    max-height: 40vh;
+    touch-action: pan-y;
     overflow: auto;
     border-radius: 12px;
     background: rgb(0 0 0 / 0.42);
@@ -333,6 +336,7 @@
   }
   .btn.active { transform: scale(0.965); transition-duration: 100ms; }
   .btn:disabled { opacity: 0.5; }
+  .allow.blocked { background: rgb(255 255 255 / 0.06); border: 1px solid var(--line); box-shadow: none; color: var(--muted); font-size: 13.5px; }
   .deny {
     color: #ffd5da;
     background: color-mix(in oklab, var(--danger) 14%, transparent);

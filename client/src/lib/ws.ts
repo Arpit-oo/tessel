@@ -48,11 +48,14 @@ export function connectDeck(token: string, h: DeckHandlers): DeckSocket {
   let ws: WebSocket | null = null;
   let attempt = 0;
   let closed = false;
+  /** Closed on purpose because the page is hidden; reopened as soon as it is visible. */
+  let paused = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const intentional = new WeakSet<WebSocket>();
 
-  function open() {
+  function open(quiet = false) {
     if (closed) return;
-    h.onStatus(attempt === 0 ? 'connecting' : 'reconnecting');
+    if (!quiet) h.onStatus(attempt === 0 ? 'connecting' : 'reconnecting');
     let opened = false;
     const sock = new WebSocket(wsUrl(token));
     sock.binaryType = 'arraybuffer';
@@ -69,27 +72,46 @@ export function connectDeck(token: string, h: DeckHandlers): DeckSocket {
     };
     sock.onclose = async () => {
       if (ws === sock) ws = null;
-      if (closed) return;
+      if (closed || intentional.has(sock)) return; // no pill, no backoff for our own close
       h.onStatus('reconnecting');
       if (!opened && (await tokenRejected(token))) {
         if (!closed) { closed = true; h.onUnauthorized(); }
         return;
       }
-      if (closed) return;
+      if (closed || paused) return;
       timer = setTimeout(open, backoffMs(attempt++));
     };
   }
 
-  // Coming back from the background: retry at once instead of waiting out the backoff.
-  const onVisible = () => {
-    if (document.visibilityState === 'visible' && !ws && !closed) {
-      clearTimeout(timer);
-      attempt = 0;
-      open();
+  // A hidden page (locked phone, other app) keeps its socket alive and answers pings, so the host
+  // would still count it as a device that can show permission cards. Close it instead.
+  const pause = () => {
+    if (closed || paused) return;
+    paused = true;
+    clearTimeout(timer);
+    if (ws) {
+      intentional.add(ws);
+      ws.close();
+      ws = null;
     }
   };
-  document.addEventListener('visibilitychange', onVisible);
-  open();
+  // Coming back: reconnect at once, no backoff.
+  const resume = () => {
+    if (closed) return;
+    const wasPaused = paused;
+    paused = false;
+    if (!wasPaused && ws) return; // still connected or connecting
+    clearTimeout(timer);
+    attempt = 0;
+    open(wasPaused);
+  };
+  const onVisibility = () => (document.visibilityState === 'hidden' ? pause() : resume());
+  const onPageHide = () => pause();
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('pageshow', onVisibility);
+  if (document.visibilityState === 'hidden') paused = true;
+  else open();
 
   return {
     send(msg) {
@@ -98,7 +120,9 @@ export function connectDeck(token: string, h: DeckHandlers): DeckSocket {
     close() {
       closed = true;
       clearTimeout(timer);
-      document.removeEventListener('visibilitychange', onVisible);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onVisibility);
       ws?.close();
       ws = null;
     },

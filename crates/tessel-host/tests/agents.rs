@@ -155,15 +155,30 @@ async fn bash_needs_hold_read_does_not() {
 }
 
 #[tokio::test]
-async fn long_input_summary_is_truncated() {
+async fn long_summary_sets_truncated() {
     let a = Agents::new();
-    let big = "é".repeat(500);
+    let big = "é".repeat(5000);
     let h = tokio::spawn({
         let a = a.clone();
         async move { a.request(perm("s1", "Other", json!({ "x": big })), T, 1).await }
     });
     let id = wait_card(&a).await;
-    assert!(a.pending()[0].summary.chars().count() <= 200);
+    assert_eq!(a.pending()[0].summary.chars().count(), 4000);
+    assert!(a.pending()[0].truncated);
+    a.decide(&id, false, "phone").unwrap();
+    h.await.unwrap();
+}
+
+#[tokio::test]
+async fn short_summary_not_truncated() {
+    let a = Agents::new();
+    let h = tokio::spawn({
+        let a = a.clone();
+        async move { a.request(perm("s1", "Bash", json!({"command":"x".repeat(3000)})), T, 1).await }
+    });
+    let id = wait_card(&a).await;
+    assert_eq!(a.pending()[0].summary.chars().count(), 3000);
+    assert!(!a.pending()[0].truncated);
     a.decide(&id, false, "phone").unwrap();
     h.await.unwrap();
 }
@@ -414,6 +429,27 @@ async fn stale_session_closed() {
     assert_eq!(h.state.live_session_count(), 1);
     assert_eq!(h.state.devices.name_of(&tessel_host::devices::DeviceId(names[0].clone())).as_deref(), Some("alive"));
     reader.abort();
+}
+
+#[tokio::test]
+async fn closed_session_permission_returns_none_fast() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = tessel_host::server::spawn_test(dir.path()).await;
+    let mut ws = connect_device(&h, "phone").await;
+    assert_eq!(h.state.live_session_count(), 1);
+    ws.close(None).await.unwrap(); // what a hidden tab does
+    for _ in 0..100 {
+        if h.state.live_session_count() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(h.state.live_session_count(), 0);
+    let start = std::time::Instant::now();
+    let body = perm("s1", "Bash", json!({"command":"ls"})).to_string();
+    let (_, resp) = post(h.lo.port(), "/hooks/permission", &body).await;
+    assert_eq!(serde_json::from_str::<Value>(&resp).unwrap(), json!({"decision":"none"}));
+    assert!(start.elapsed() < Duration::from_millis(500));
 }
 
 #[tokio::test]

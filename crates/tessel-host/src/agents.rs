@@ -16,7 +16,7 @@ use tokio::sync::oneshot;
 pub const PERMISSION_TIMEOUT: Duration = Duration::from_secs(20);
 /// A `Done` session stays listed this long.
 const DONE_LINGER: Duration = Duration::from_secs(60);
-const SUMMARY_MAX_CHARS: usize = 200;
+const SUMMARY_MAX_CHARS: usize = 4000;
 /// Tools whose Allow is a plain tap; every other tool needs a 600 ms hold.
 const TAP_ALLOW_TOOLS: &[&str] =
     &["Read", "Glob", "Grep", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch"];
@@ -108,6 +108,8 @@ pub struct Pending {
     pub tool: String,
     /// Bash command, file path, or compact JSON of the tool input.
     pub summary: String,
+    /// The summary was cut at the limit: the user can't see the whole thing, so Allow is refused client-side.
+    pub truncated: bool,
     /// Allow needs a hold (anything not in the tap-to-allow tool list).
     pub needs_hold: bool,
     pub expires_at_ms: u64,
@@ -162,7 +164,7 @@ fn project_of(hook: &Value) -> String {
     cwd.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("").to_string()
 }
 
-fn summary_of(tool: &str, input: &Value) -> String {
+fn summary_of(tool: &str, input: &Value) -> (String, bool) {
     let field = match tool {
         "Bash" => str_field(input, "command"),
         "Edit" | "Write" | "Read" | "MultiEdit" => str_field(input, "file_path"),
@@ -172,7 +174,8 @@ fn summary_of(tool: &str, input: &Value) -> String {
         Some(f) => f.to_string(),
         None => serde_json::to_string(input).unwrap_or_default(),
     };
-    s.chars().take(SUMMARY_MAX_CHARS).collect()
+    let truncated = s.chars().nth(SUMMARY_MAX_CHARS).is_some();
+    (s.chars().take(SUMMARY_MAX_CHARS).collect(), truncated)
 }
 
 impl Agents {
@@ -298,11 +301,13 @@ impl Agents {
         let req_id = format!("r{}", self.0.next_req.fetch_add(1, Ordering::Relaxed) + 1);
         let tool = str_field(&hook, "tool_name").unwrap_or("?").to_string();
         let input = hook.get("tool_input").cloned().unwrap_or(Value::Null);
+        let (summary, truncated) = summary_of(&tool, &input);
         let card = Pending {
             req_id: req_id.clone(),
             session_id: str_field(&hook, "session_id").unwrap_or("").to_string(),
             project: project_of(&hook),
-            summary: summary_of(&tool, &input),
+            summary,
+            truncated,
             needs_hold: !TAP_ALLOW_TOOLS.contains(&tool.as_str()),
             tool,
             expires_at_ms: now_ms() + timeout.as_millis() as u64,

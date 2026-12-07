@@ -54,6 +54,8 @@ export interface Pending {
   project: string;
   tool: string;
   summary: string;
+  /** The host cut the summary; Allow is disabled so nothing is approved unseen. */
+  truncated: boolean;
   needs_hold: boolean;
   expires_at_ms: number;
   state: 'pending' | 'timed_out';

@@ -7,7 +7,11 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
 const DEFAULT_PORT: u16 = 7421;
-const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
+/// A refused loopback connect takes ~2 s on Windows (SYN retry), so a down host always burns the
+/// whole timeout. A live listener accepts in well under 1 ms. Status hooks run around every tool
+/// call, so they get a tight limit; permission keeps more slack.
+const STATUS_CONNECT_TIMEOUT: Duration = Duration::from_millis(50);
+const PERMISSION_CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 const STATUS_TIMEOUT: Duration = Duration::from_millis(200);
 /// The host answers within 20 s; this only guards against a wedged host.
 const PERMISSION_TIMEOUT: Duration = Duration::from_secs(22);
@@ -24,15 +28,15 @@ fn main() {
 
 fn run() -> Option<String> {
     let event = std::env::args().nth(1)?;
-    let timeout = match event.as_str() {
-        "status" => STATUS_TIMEOUT,
-        "permission" => PERMISSION_TIMEOUT,
+    let (connect, timeout) = match event.as_str() {
+        "status" => (STATUS_CONNECT_TIMEOUT, STATUS_TIMEOUT),
+        "permission" => (PERMISSION_CONNECT_TIMEOUT, PERMISSION_TIMEOUT),
         _ => return None,
     };
     let mut body = Vec::new();
     std::io::stdin().read_to_end(&mut body).ok()?;
     let port = std::env::var("TESSEL_LOOPBACK_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
-    let reply = post(port, &format!("/hooks/{event}"), &body, timeout)?;
+    let reply = post(port, &format!("/hooks/{event}"), &body, connect, timeout)?;
     if event != "permission" {
         return None;
     }
@@ -46,9 +50,9 @@ fn run() -> Option<String> {
 }
 
 /// Minimal HTTP/1.1 POST to 127.0.0.1. Returns the body of a 200 reply.
-fn post(port: u16, path: &str, body: &[u8], timeout: Duration) -> Option<Vec<u8>> {
+fn post(port: u16, path: &str, body: &[u8], connect: Duration, timeout: Duration) -> Option<Vec<u8>> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut s = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).ok()?;
+    let mut s = TcpStream::connect_timeout(&addr, connect).ok()?;
     s.set_read_timeout(Some(timeout)).ok()?;
     s.set_write_timeout(Some(timeout)).ok()?;
     let head = format!(

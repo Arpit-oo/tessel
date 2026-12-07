@@ -86,6 +86,16 @@ fn host_down_exits_fast_with_empty_stdout() {
 }
 
 #[test]
+fn status_host_down_exits_under_200ms() {
+    let _held = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+    _held.bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into()).unwrap();
+    let port = _held.local_addr().unwrap().as_socket().unwrap().port();
+    // Best of three: process spawn time on a busy machine is noise, the connect timeout is not.
+    let best = (0..3).map(|_| run_hook("status", port, HOOK_JSON).1).min().unwrap();
+    assert!(best < Duration::from_millis(200), "status took {best:?}");
+}
+
+#[test]
 fn allow_prints_expected_json() {
     let (port, rx) = fake_host("200 OK", r#"{"decision":"allow"}"#);
     let (out, _) = run_hook("permission", port, HOOK_JSON);
