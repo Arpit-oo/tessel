@@ -144,3 +144,56 @@ folder = { id = "tools", grid = { cols = 2, rows = 1 }, tile = [ { pos = [0, 0],
     assert_eq!(t[1].widget, Some(WidgetKind::NowPlaying));
     assert_eq!(t[3].folder.as_ref().unwrap().tiles[0].on.tap, Some(Action::Back));
 }
+
+#[test]
+fn bad_global_toml_reports_file_and_line() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "[theme]\naccent = \"#fff\"\nradius = = 3\n", &[]);
+    let e = load_dir(d.path()).unwrap_err();
+    assert!(e.file.ends_with("tessel.toml"));
+    assert_eq!(e.line, Some(3));
+}
+
+#[test]
+fn validation_failure_names_profile_file() {
+    let e = load_err("[[tile]]\npos=[5,5]\nlabel=\"Far\"\n");
+    assert!(e.file.ends_with("p.toml"));
+    assert_eq!(e.line, None);
+    assert!(e.msg.contains("Far"));
+}
+
+#[test]
+fn restart_shutdown_rejected_on_long_and_double() {
+    for trig in ["long", "double"] {
+        for cmd in ["shutdown", "restart"] {
+            let e = load_err(&format!(
+                "[[tile]]\npos=[0,0]\nlabel=\"X\"\non.{trig} = {{ power = \"{cmd}\" }}\n"
+            ));
+            assert!(e.msg.contains(trig) && e.msg.contains("hold"), "{}", e.msg);
+        }
+    }
+    // hold is valid for both
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "", &[("p", &profile("[[tile]]\npos=[0,0]\non.hold = { power = \"restart\" }\n"))]);
+    load_dir(d.path()).unwrap();
+}
+
+#[test]
+fn unknown_key_is_error() {
+    let e = load_err("[[tile]]\npos=[0,0]\nlabl=\"typo\"\n");
+    assert!(e.msg.contains("labl"), "{}", e.msg);
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "[theme]\naccnt = \"#fff\"\n", &[]);
+    assert!(load_dir(d.path()).unwrap_err().msg.contains("accnt"));
+}
+
+#[test]
+fn malformed_widget_names_cause() {
+    let e = load_err("[[tile]]\npos=[0,0]\nwidget = { kind = \"nope\" }\n");
+    assert!(e.msg.contains("nope"), "{}", e.msg);
+    assert!(!e.msg.contains("untagged"), "{}", e.msg);
+    let e = load_err("[[tile]]\npos=[0,0]\nwidget = { kind = \"gauge\" }\n");
+    assert!(e.msg.contains("metric"), "{}", e.msg);
+    let e = load_err("[[tile]]\npos=[0,0]\nwidget = \"bogus\"\n");
+    assert!(e.msg.contains("bogus"), "{}", e.msg);
+}

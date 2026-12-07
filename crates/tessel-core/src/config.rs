@@ -12,6 +12,7 @@ fn d_span() -> [u8; 2] { [1, 1] }
 fn d_true() -> bool { true }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[serde(default)]
 pub struct Theme {
     pub accent: String,
@@ -27,18 +28,21 @@ impl Default for Theme {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DeviceCfg {
     #[serde(default)]
     pub start_profile: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ContextRule {
     pub app: String,
     pub profile: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[serde(default)]
 pub struct GlobalConfig {
     pub theme: Theme,
@@ -47,6 +51,7 @@ pub struct GlobalConfig {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Grid {
     pub cols: u8,
     pub rows: u8,
@@ -61,6 +66,7 @@ pub enum MediaCmd { PlayPause, Next, Prev, VolUp, VolDown, Mute }
 pub enum PowerCmd { Lock, Sleep, Restart, Shutdown }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Step {
     pub action: Action,
     #[serde(default)]
@@ -89,12 +95,14 @@ pub enum Action {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TileStyle {
     pub bg: Option<String>,
     pub fg: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Triggers {
     pub tap: Option<Action>,
     pub long: Option<Action>,
@@ -111,7 +119,7 @@ pub enum VisStyle { #[default] Bars, Mirror, Radial }
 pub enum Metric { Cpu, Ram, Gpu, GpuTemp, Net }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WidgetKind {
     NowPlaying,
     FlipClock {
@@ -130,29 +138,27 @@ pub enum WidgetKind {
 }
 
 /// Accepts `widget = "now_playing"` or `widget = { kind = "...", ... }`.
+/// Goes through `toml::Value` (not an untagged enum) so errors name the real cause.
 fn de_widget<'de, D: Deserializer<'de>>(d: D) -> Result<Option<WidgetKind>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Repr {
-        Name(String),
-        Full(WidgetKind),
-    }
-    match Option::<Repr>::deserialize(d)? {
-        None => Ok(None),
-        Some(Repr::Full(w)) => Ok(Some(w)),
-        Some(Repr::Name(n)) => match n.as_str() {
+    use serde::de::Error;
+    match toml::Value::deserialize(d)? {
+        toml::Value::String(n) => match n.as_str() {
             "now_playing" => Ok(Some(WidgetKind::NowPlaying)),
             "flip_clock" => Ok(Some(WidgetKind::FlipClock { seconds: false, h24: true })),
             "visualizer" => Ok(Some(WidgetKind::Visualizer { style: VisStyle::Bars })),
             "volume" => Ok(Some(WidgetKind::Volume)),
-            other => Err(serde::de::Error::custom(format!(
-                "widget \"{other}\" needs parameters; use widget = {{ kind = \"{other}\", ... }}"
+            "gauge" | "timer" => Err(D::Error::custom(format!(
+                "widget \"{n}\" needs parameters; use widget = {{ kind = \"{n}\", ... }}"
             ))),
+            other => Err(D::Error::custom(format!("unknown widget kind \"{other}\""))),
         },
+        v @ toml::Value::Table(_) => WidgetKind::deserialize(v).map(Some).map_err(D::Error::custom),
+        _ => Err(D::Error::custom("widget must be a string or a table with `kind`")),
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Folder {
     pub id: String,
     pub grid: Grid,
@@ -161,6 +167,7 @@ pub struct Folder {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Tile {
     pub pos: [u8; 2],
     #[serde(default = "d_span")]
@@ -176,6 +183,7 @@ pub struct Tile {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Profile {
     pub name: String,
     pub grid: Grid,
