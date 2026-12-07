@@ -1,0 +1,216 @@
+<script lang="ts">
+  import Banner from './components/Banner.svelte';
+  import TopBar from './components/TopBar.svelte';
+  import Agents from './screens/Agents.svelte';
+  import Deck from './screens/Deck.svelte';
+  import Pair from './screens/Pair.svelte';
+  import { buzz } from './lib/haptics';
+  import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, Theme } from './lib/protocol';
+  import { keepAwake } from './lib/wake';
+  import { connectDeck, TOKEN_KEY, type ConnStatus, type DeckSocket } from './lib/ws';
+
+  const TOAST_MS = 6000;
+
+  let token = $state<string | null>(/[#&]pair=\d{6}/.test(location.hash) ? null : localStorage.getItem(TOKEN_KEY));
+  let pairNotice = $state<string | null>(null);
+  let snap = $state<Snapshot | null>(null);
+  let sessions = $state<AgentSession[]>([]);
+  let pending = $state<Pending[]>([]);
+  let status = $state<ConnStatus>('connecting');
+  /** Host clock − local clock, from the latest snapshot. */
+  let offset = $state(0);
+  let toasts = $state<{ id: number; level: string; text: string }[]>([]);
+  let toastSeq = 0;
+
+  let sock: DeckSocket | null = null;
+  const send = (m: ClientMsg) => sock?.send(m);
+  const nav = (cmd: NavCmd) => send({ t: 'nav', cmd });
+
+  function onMessage(m: ServerMsg) {
+    switch (m.t) {
+      case 'snapshot': {
+        const { t: _, ...s } = m;
+        offset = s.server_time_ms - Date.now();
+        snap = s;
+        break;
+      }
+      case 'agents':
+        sessions = m.sessions;
+        pending = m.pending;
+        break;
+      case 'banner': {
+        const id = ++toastSeq;
+        toasts = [...toasts, { id, level: m.level, text: m.text }].slice(-3);
+        setTimeout(() => (toasts = toasts.filter((x) => x.id !== id)), TOAST_MS);
+        break;
+      }
+      case 'haptic':
+        buzz(m.pattern);
+        break;
+      case 'widget':
+        break; // widget data: rendered by the widget components (Task 11)
+    }
+  }
+
+  $effect(() => {
+    const tk = token;
+    if (!tk) return;
+    const s = connectDeck(tk, {
+      onMessage,
+      onStatus: (st) => (status = st),
+      onUnauthorized: () => {
+        localStorage.removeItem(TOKEN_KEY);
+        snap = null;
+        pairNotice = 'This device is no longer paired. Enter a new code.';
+        token = null;
+      },
+    });
+    sock = s;
+    return () => {
+      s.close();
+      if (sock === s) sock = null;
+    };
+  });
+
+  $effect(() => keepAwake());
+
+  // Theme → CSS variables.
+  const DEFAULT_ACCENT = '#7c5cff';
+  function applyTheme(th: Theme) {
+    const root = document.documentElement.style;
+    root.setProperty('--accent', CSS.supports('color', th.accent) ? th.accent : DEFAULT_ACCENT);
+    root.setProperty('--radius', `${Math.max(0, th.radius)}px`);
+    root.setProperty('--gap', `${Math.max(0, th.gap)}px`);
+    root.setProperty('--font', th.font ? `"${th.font.replace(/["\\]/g, '')}"` : "'Plus Jakarta Sans'");
+  }
+  $effect(() => { if (snap) applyTheme(snap.theme); });
+
+  // Tell the host which widgets are on screen (it only streams data for those).
+  let lastVisible = '';
+  $effect(() => {
+    if (status !== 'open') { lastVisible = ''; return; }
+    const ids = snap && snap.screen === 'deck' ? snap.tiles.filter((t) => t.widget).map((t) => t.id) : [];
+    const key = ids.join('\n');
+    if (key !== lastVisible) {
+      lastVisible = key;
+      send({ t: 'visible', widgets: ids });
+    }
+  });
+
+  function goHome() {
+    if (!snap) return;
+    if (snap.screen === 'agents') nav({ open_screen: 'deck' });
+    for (let i = 0; i < snap.path.length; i++) nav('back');
+  }
+  function toCrumb(depth: number) {
+    if (!snap) return;
+    for (let i = depth; i < snap.path.length; i++) nav('back');
+  }
+  function toggleAgents() {
+    nav({ open_screen: snap?.screen === 'agents' ? 'deck' : 'agents' });
+  }
+
+  function onPaired(tk: string) {
+    localStorage.setItem(TOKEN_KEY, tk);
+    pairNotice = null;
+    token = tk;
+  }
+</script>
+
+<div class="backdrop" aria-hidden="true"></div>
+
+<div class="shell">
+  {#if !token}
+    <Pair onpaired={onPaired} notice={pairNotice} />
+  {:else if !snap}
+    <div class="boot" role="status">
+      <svg class="boot-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect x="2" y="2" width="12.5" height="12.5" rx="3.5" />
+        <rect x="17.5" y="2" width="12.5" height="12.5" rx="3.5" />
+        <rect x="17.5" y="17.5" width="12.5" height="12.5" rx="3.5" />
+        <rect x="2" y="17.5" width="12.5" height="12.5" rx="3.5" />
+      </svg>
+      <p>{status === 'reconnecting' ? 'Waiting for your PC…' : 'Connecting…'}</p>
+    </div>
+  {:else}
+    <TopBar
+      profileName={snap.profile_name}
+      path={snap.path}
+      locked={snap.locked}
+      screen={snap.screen}
+      badge={snap.agents_badge}
+      {status}
+      onhome={goHome}
+      onlock={() => nav('toggle_lock')}
+      onagents={toggleAgents}
+      oncrumb={toCrumb}
+    />
+    {#if snap.screen === 'agents'}
+      <Agents {sessions} {pending} {offset} {send} onclose={() => nav({ open_screen: 'deck' })} />
+    {:else}
+      <Deck {snap} {send} />
+    {/if}
+  {/if}
+
+  {#if (snap?.banners.length ?? 0) > 0 || toasts.length > 0}
+    <div class="banners">
+      {#each snap?.banners ?? [] as b, i (`s${i}:${b.text}`)}
+        <Banner level={b.level} text={b.text} />
+      {/each}
+      {#each toasts as b (b.id)}
+        <Banner level={b.level} text={b.text} ondismiss={() => (toasts = toasts.filter((x) => x.id !== b.id))} />
+      {/each}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .shell {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding:
+      calc(var(--safe-t) + 10px)
+      calc(var(--safe-r) + 14px)
+      calc(var(--safe-b) + 14px)
+      calc(var(--safe-l) + 14px);
+  }
+  .banners {
+    position: absolute;
+    left: 50%;
+    bottom: calc(var(--safe-b) + 16px);
+    transform: translateX(-50%);
+    width: min(560px, calc(100% - 28px));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .boot {
+    flex: 1;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 18px;
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .boot p { margin: 0; }
+  .boot-mark { width: 44px; height: 44px; }
+  .boot-mark rect {
+    fill: var(--accent);
+    opacity: 0.15;
+    animation: boot 1.6s ease-in-out infinite;
+  }
+  .boot-mark rect:nth-child(2) { animation-delay: 200ms; }
+  .boot-mark rect:nth-child(3) { animation-delay: 400ms; }
+  .boot-mark rect:nth-child(4) { animation-delay: 600ms; }
+  @keyframes boot {
+    0%, 100% { opacity: 0.15; }
+    30% { opacity: 1; }
+  }
+</style>
