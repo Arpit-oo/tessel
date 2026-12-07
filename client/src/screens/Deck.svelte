@@ -4,6 +4,7 @@
   import Tile from '../components/Tile.svelte';
   import { createPressTracker, type GestureEvent } from '../lib/gesture';
   import { buzz } from '../lib/haptics';
+  import { layoutFor } from '../lib/layout';
   import type { ClientMsg, Snapshot } from '../lib/protocol';
 
   const HOLD_MS = 800;
@@ -15,8 +16,10 @@
   let activeTile = $state<string | null>(null);
   let flashes = $state<Record<string, number>>({});
 
-  const cols = $derived(Math.max(1, snap.grid.cols));
-  const rows = $derived(Math.max(1, snap.grid.rows));
+  /** Display layout: a wide grid on a portrait stage is drawn transposed (ids unchanged). */
+  const layout = $derived(layoutFor(snap.grid, snap.tiles, { width: stageW, height: stageH }));
+  const cols = $derived(Math.max(1, layout.grid.cols));
+  const rows = $derived(Math.max(1, layout.grid.rows));
   const gap = $derived(snap.theme.gap);
 
   /*
@@ -38,7 +41,7 @@
   /** Grid cells not covered by any tile: drawn as faint sockets. */
   const emptyCells = $derived.by(() => {
     const taken = new Set<string>();
-    for (const t of snap.tiles)
+    for (const t of layout.tiles)
       for (let dx = 0; dx < t.span[0]; dx++)
         for (let dy = 0; dy < t.span[1]; dy++) taken.add(`${t.pos[0] + dx},${t.pos[1] + dy}`);
     const out: [number, number][] = [];
@@ -128,7 +131,7 @@
       {#each emptyCells as [x, y] (`${x},${y}`)}
         <div class="socket" style:grid-column={x + 1} style:grid-row={y + 1}></div>
       {/each}
-      {#each snap.tiles as tile, i (tile.id)}
+      {#each layout.tiles as tile, i (tile.id)}
         <Tile {tile} index={i} pressed={activeTile === tile.id} flash={flashes[tile.id] ?? 0} holdMs={HOLD_MS} />
       {/each}
     </div>
