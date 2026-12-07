@@ -1,8 +1,10 @@
 pub mod actions;
+pub mod agents;
 pub mod app;
 pub mod context_watch;
 pub mod defaults;
 pub mod devices;
+pub mod install_hooks;
 pub mod pairing;
 pub mod paths;
 pub mod protocol;

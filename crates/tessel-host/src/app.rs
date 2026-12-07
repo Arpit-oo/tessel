@@ -1,3 +1,4 @@
+use crate::agents::{Agents, Change};
 use crate::devices::{DeviceId, Devices};
 use crate::pairing::Pairing;
 use crate::protocol::{Out, ServerMsg};
@@ -45,9 +46,6 @@ pub trait ClientHandler: Send + Sync {
     fn visible(&self, session: &Session, widgets: &[String]) {
         tracing::debug!("device {} visible widgets: {widgets:?}", session.device.0);
     }
-    fn agent_decision(&self, session: &Session, req_id: &str, allow: bool) {
-        tracing::info!("device {} decision {req_id}: allow={allow} (no agents handler yet)", session.device.0);
-    }
     fn slider(&self, session: &Session, tile: &str, value: f32) {
         tracing::info!("device {} slider {tile}={value} (no slider handler yet)", session.device.0);
     }
@@ -69,6 +67,8 @@ pub struct AppState {
     pub client_dir: PathBuf,
     /// Current config error, shown as a banner in every snapshot until a load succeeds.
     pub last_error: Mutex<Option<Banner>>,
+    /// Claude Code sessions and permission requests.
+    pub agents: Agents,
     next_session: AtomicU64,
     handler: RwLock<Arc<dyn ClientHandler>>,
 }
@@ -76,7 +76,7 @@ pub struct AppState {
 impl AppState {
     pub fn new(config_dir: PathBuf, config: Config, client_dir: PathBuf) -> anyhow::Result<Arc<Self>> {
         let devices = Devices::load(&config_dir)?;
-        Ok(Arc::new(Self {
+        let st = Arc::new(Self {
             config: ArcSwap::from_pointee(config),
             config_dir,
             devices,
@@ -86,7 +86,23 @@ impl AppState {
             last_error: Mutex::new(None),
             next_session: AtomicU64::new(1),
             handler: RwLock::new(Arc::new(LogOnly)),
-        }))
+            agents: Agents::new(),
+        });
+        let weak = Arc::downgrade(&st);
+        st.agents.set_listener(move |change| {
+            let Some(st) = weak.upgrade() else { return };
+            st.broadcast(st.agents.message());
+            if change == Change::NewRequest {
+                st.broadcast(ServerMsg::Haptic { pattern: "attention".into() });
+            }
+            st.refresh_all(); // agents_badge
+        });
+        Ok(st)
+    }
+
+    /// Live WebSocket sessions across all devices.
+    pub fn session_count(&self) -> usize {
+        self.sessions.lock().unwrap().len()
     }
 
     pub fn set_handler(&self, h: Arc<dyn ClientHandler>) {

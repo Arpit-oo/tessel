@@ -1,6 +1,7 @@
 //! WebSocket wire protocol. JSON text frames carry `{"t": "<type>", ...}`; binary frames are
 //! reserved for the visualizer (Task 10).
 use serde::{Deserialize, Serialize};
+use crate::agents::{AgentSession, Pending};
 use tessel_core::Snapshot;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -39,8 +40,8 @@ pub enum ClientMsg {
 pub enum ServerMsg {
     Snapshot(Box<Snapshot>),
     Widget { tile: String, data: serde_json::Value },
-    /// Shapes of `sessions` / `pending` are owned by the agents task.
-    Agents { sessions: serde_json::Value, pending: serde_json::Value },
+    /// Claude Code sessions and permission cards (pending and timed out).
+    Agents { sessions: Vec<AgentSession>, pending: Vec<Pending> },
     Banner { level: String, text: String },
     Haptic { pattern: String },
 }

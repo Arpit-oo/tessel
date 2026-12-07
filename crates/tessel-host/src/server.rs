@@ -1,5 +1,6 @@
 use crate::app::AppState;
 use axum::{
+    body::Bytes,
     extract::{
         ws::WebSocketUpgrade,
         ConnectInfo, Query, Request, State,
@@ -125,9 +126,36 @@ pub fn lan_router(st: Shared) -> Router {
     with_client(r, &st.client_dir)
 }
 
+/// Status hook: update the session store. Fire-and-forget for the hook.
+async fn hook_status(State(st): State<Shared>, body: Bytes) -> StatusCode {
+    match serde_json::from_slice::<serde_json::Value>(&body) {
+        Ok(v) => {
+            st.agents.status(&v);
+            StatusCode::NO_CONTENT
+        }
+        Err(_) => StatusCode::BAD_REQUEST,
+    }
+}
+
+#[derive(Serialize)]
+struct DecisionResp {
+    decision: crate::agents::Decision,
+}
+
+/// Permission hook: long-poll until a device answers or the timeout passes.
+async fn hook_permission(State(st): State<Shared>, body: Bytes) -> Response {
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let decision = st.agents.request(v, crate::agents::PERMISSION_TIMEOUT, st.session_count()).await;
+    Json(DecisionResp { decision }).into_response()
+}
+
 pub fn loopback_router(st: Shared, port: u16) -> Router {
     Router::new()
         .route("/api/pair-code", get(pair_code))
+        .route("/hooks/status", post(hook_status))
+        .route("/hooks/permission", post(hook_permission))
         .with_state(st)
         .layer(middleware::from_fn_with_state(port, loopback_only))
 }

@@ -15,6 +15,7 @@ pub async fn run_session(st: Arc<AppState>, device: DeviceId, mut sock: WebSocke
     let (sess, mut rx) = st.add_session(device);
     tracing::info!("device {} connected (session {})", sess.device.0, sess.id);
     let mut last: Option<Snapshot> = None;
+    sess.send(st.agents.message());
     sess.mark_dirty(); // initial snapshot
     loop {
         tokio::select! {
@@ -57,7 +58,7 @@ fn snapshot_for(st: &AppState, sess: &Session) -> Snapshot {
     let mut nav = sess.nav.lock().unwrap();
     nav.repair(&cfg, &fallback);
     let banners: Vec<Banner> = st.last_error.lock().unwrap().iter().cloned().collect();
-    build_snapshot(&cfg, &nav, &banners, 0)
+    build_snapshot(&cfg, &nav, &banners, st.agents.badge())
 }
 
 fn handle_text(st: &AppState, sess: &Session, text: &str) {
@@ -78,7 +79,11 @@ fn handle_text(st: &AppState, sess: &Session, text: &str) {
             *sess.visible.lock().unwrap() = widgets.clone();
             st.handler().visible(sess, &widgets);
         }
-        ClientMsg::AgentDecision { req_id, allow } => st.handler().agent_decision(sess, &req_id, allow),
+        ClientMsg::AgentDecision { req_id, allow } => {
+            if st.agents.decide(&req_id, allow, &sess.device.0).is_err() {
+                tracing::debug!("device {}: {req_id} already answered", sess.device.0);
+            }
+        }
         ClientMsg::Slider { tile, value } => st.handler().slider(sess, &tile, value),
     }
 }
