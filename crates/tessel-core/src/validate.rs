@@ -1,4 +1,4 @@
-use crate::config::{Action, Grid, PowerCmd, Profile, Tile};
+use crate::config::{Action, Config, Grid, PowerCmd, Profile, Tile};
 
 fn name(t: &Tile) -> String {
     match &t.label {
@@ -44,4 +44,19 @@ pub fn validate_tiles(grid: Grid, tiles: &[Tile]) -> Result<(), String> {
 
 pub fn validate_profile(p: &Profile) -> Result<(), String> {
     validate_tiles(p.grid, &p.tiles)
+}
+
+/// Cross-file checks: rules and start profiles must name profiles that exist.
+pub fn validate_config(cfg: &Config) -> Result<(), String> {
+    for (i, r) in cfg.global.context.iter().enumerate() {
+        if !cfg.profiles.contains_key(&r.profile) {
+            return Err(format!("[[context]] rule #{} (app \"{}\") names unknown profile \"{}\"", i + 1, r.app, r.profile));
+        }
+    }
+    for (dev, d) in &cfg.global.devices {
+        if !d.start_profile.is_empty() && !cfg.profiles.contains_key(&d.start_profile) {
+            return Err(format!("devices.{dev}.start_profile names unknown profile \"{}\"", d.start_profile));
+        }
+    }
+    Ok(())
 }

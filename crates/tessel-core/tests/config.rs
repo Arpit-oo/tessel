@@ -63,7 +63,7 @@ fn load_err(body: &str) -> tessel_core::ConfigError {
 #[test]
 fn parses_spec_example() {
     let d = tempfile::tempdir().unwrap();
-    write(d.path(), GLOBAL, &[("coding", CODING)]);
+    write(d.path(), GLOBAL, &[("coding", CODING), ("home", &profile(""))]);
     let c = load_dir(d.path()).unwrap();
     assert_eq!(c.global.theme.accent, "#7c5cff");
     assert_eq!(c.global.theme.idle_minutes, 5);
@@ -196,4 +196,33 @@ fn malformed_widget_names_cause() {
     assert!(e.msg.contains("metric"), "{}", e.msg);
     let e = load_err("[[tile]]\npos=[0,0]\nwidget = \"bogus\"\n");
     assert!(e.msg.contains("bogus"), "{}", e.msg);
+}
+
+#[test]
+fn context_rule_to_missing_profile_is_error() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "[[context]]\napp = \"Code.exe\"\nprofile = \"nope\"\n", &[("p", &profile(""))]);
+    let e = load_dir(d.path()).unwrap_err();
+    assert!(e.file.ends_with("tessel.toml"));
+    assert!(e.msg.contains("nope"), "{}", e.msg);
+}
+
+#[test]
+fn start_profile_missing_is_error() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "[devices.default]\nstart_profile = \"ghost\"\n", &[("p", &profile(""))]);
+    let e = load_dir(d.path()).unwrap_err();
+    assert!(e.file.ends_with("tessel.toml"));
+    assert!(e.msg.contains("ghost"), "{}", e.msg);
+}
+
+#[test]
+fn rules_naming_existing_profiles_are_fine() {
+    let d = tempfile::tempdir().unwrap();
+    write(
+        d.path(),
+        "[devices.default]\nstart_profile = \"p\"\n[[context]]\napp = \"a.exe\"\nprofile = \"p\"\n",
+        &[("p", &profile(""))],
+    );
+    load_dir(d.path()).unwrap();
 }

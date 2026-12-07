@@ -1,5 +1,9 @@
 pub mod app;
+pub mod defaults;
 pub mod devices;
 pub mod pairing;
 pub mod paths;
+pub mod protocol;
+pub mod reload;
 pub mod server;
+pub mod ws;

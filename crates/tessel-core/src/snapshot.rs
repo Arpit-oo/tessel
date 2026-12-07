@@ -81,6 +81,20 @@ fn view(t: &Tile, prefix: &str) -> TileView {
     }
 }
 
+fn tile_prefix(nav: &NavState) -> String {
+    let mut prefix = nav.profile.clone();
+    for id in &nav.folder_stack { prefix.push('/'); prefix.push_str(id); }
+    prefix
+}
+
+/// The tile on the current level whose snapshot id is `id`.
+pub fn tile_by_id<'a>(cfg: &'a Config, nav: &NavState, id: &str) -> Option<&'a Tile> {
+    let prefix = tile_prefix(nav);
+    level_tiles(cfg, &nav.profile, &nav.folder_stack)?
+        .iter()
+        .find(|t| id == format!("{prefix}/{},{}", t.pos[0], t.pos[1]))
+}
+
 /// Render the current level. Tile id = `profile[/folder...]/x,y`.
 /// A stale path (config reloaded) or unknown profile renders as an empty grid.
 pub fn build_snapshot(cfg: &Config, nav: &NavState, banners: &[Banner], agents_badge: u32) -> Snapshot {
@@ -97,8 +111,7 @@ pub fn build_snapshot(cfg: &Config, nav: &NavState, banners: &[Banner], agents_b
                     lvl = &f.tiles;
                 }
             }
-            let mut prefix = nav.profile.clone();
-            for id in &nav.folder_stack { prefix.push('/'); prefix.push_str(id); }
+            let prefix = tile_prefix(nav);
             (grid, tiles.iter().map(|t| view(t, &prefix)).collect())
         }
         _ => (Grid { cols: 0, rows: 0 }, vec![]),

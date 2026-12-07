@@ -1,0 +1,149 @@
+//! One task per WebSocket connection: reads client messages, pushes snapshots and host frames.
+use crate::app::{AppState, Session};
+use crate::devices::DeviceId;
+use crate::protocol::{ClientMsg, NavMsg, Out, PressKind, ServerMsg};
+use axum::extract::ws::{Message, WebSocket};
+use std::sync::Arc;
+use std::time::Duration;
+use tessel_core::config::Action;
+use tessel_core::{build_snapshot, tile_by_id, NavCmd, Screen, Snapshot};
+
+/// Snapshot pushes are coalesced over this window.
+const SNAPSHOT_DEBOUNCE: Duration = Duration::from_millis(16);
+
+pub async fn run_session(st: Arc<AppState>, device: DeviceId, mut sock: WebSocket) {
+    let (sess, mut rx) = st.add_session(device);
+    tracing::info!("device {} connected (session {})", sess.device.0, sess.id);
+    let mut last: Option<Snapshot> = None;
+    sess.mark_dirty(); // initial snapshot
+    loop {
+        tokio::select! {
+            msg = sock.recv() => match msg {
+                Some(Ok(Message::Text(t))) => handle_text(&st, &sess, t.as_str()),
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                Some(Ok(_)) => {} // ping/pong handled by axum; client binary ignored
+            },
+            Some(out) = rx.recv() => {
+                if send(&mut sock, out).await.is_err() { break; }
+            }
+            _ = sess.dirty() => {
+                tokio::time::sleep(SNAPSHOT_DEBOUNCE).await;
+                let snap = snapshot_for(&st, &sess);
+                if last.as_ref() != Some(&snap) {
+                    let out = Out::from(ServerMsg::Snapshot(Box::new(snap.clone())));
+                    last = Some(snap);
+                    if send(&mut sock, out).await.is_err() { break; }
+                }
+            }
+        }
+    }
+    st.remove_session(sess.id);
+    tracing::info!("device {} disconnected (session {})", sess.device.0, sess.id);
+}
+
+async fn send(sock: &mut WebSocket, out: Out) -> Result<(), axum::Error> {
+    sock.send(match out {
+        Out::Text(t) => Message::Text(t.into()),
+        Out::Binary(b) => Message::Binary(b.into()),
+    })
+    .await
+}
+
+/// Current snapshot for a session, first repairing its nav state against the live config.
+fn snapshot_for(st: &AppState, sess: &Session) -> Snapshot {
+    let cfg = st.config.load();
+    let fallback = st.start_profile(&sess.device);
+    let mut nav = sess.nav.lock().unwrap();
+    nav.repair(&cfg, &fallback);
+    build_snapshot(&cfg, &nav, &[], 0)
+}
+
+fn handle_text(st: &AppState, sess: &Session, text: &str) {
+    let msg: ClientMsg = match serde_json::from_str(text) {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::warn!("device {}: bad message: {e}", sess.device.0);
+            return;
+        }
+    };
+    match msg {
+        ClientMsg::Nav { cmd } => match nav_cmd(cmd) {
+            Ok(c) => navigate(st, sess, c),
+            Err(e) => sess.send(ServerMsg::banner("error", e)),
+        },
+        ClientMsg::Press { tile, kind } => press(st, sess, &tile, kind),
+        ClientMsg::Visible { widgets } => {
+            *sess.visible.lock().unwrap() = widgets.clone();
+            st.handler().visible(sess, &widgets);
+        }
+        ClientMsg::AgentDecision { req_id, allow } => st.handler().agent_decision(sess, &req_id, allow),
+        ClientMsg::Slider { tile, value } => st.handler().slider(sess, &tile, value),
+    }
+}
+
+fn nav_cmd(m: NavMsg) -> Result<NavCmd, String> {
+    Ok(match m {
+        NavMsg::Folder(id) => NavCmd::Folder(id),
+        NavMsg::Back => NavCmd::Back,
+        NavMsg::Profile(p) => NavCmd::Profile(p),
+        NavMsg::OpenScreen(s) => NavCmd::OpenScreen(screen(&s)?),
+        NavMsg::ToggleLock => NavCmd::ToggleLock,
+    })
+}
+
+fn screen(name: &str) -> Result<Screen, String> {
+    match name {
+        "agents" => Ok(Screen::Agents),
+        "deck" => Ok(Screen::Deck),
+        other => Err(format!("unknown screen \"{other}\"")),
+    }
+}
+
+/// Navigation actions from config; `None` for everything else.
+fn action_nav(a: &Action) -> Option<Result<NavCmd, String>> {
+    Some(Ok(match a {
+        Action::Folder(id) => NavCmd::Folder(id.clone()),
+        Action::Back => NavCmd::Back,
+        Action::Profile(p) => NavCmd::Profile(p.clone()),
+        Action::OpenScreen(s) => match screen(s) {
+            Ok(s) => NavCmd::OpenScreen(s),
+            Err(e) => return Some(Err(e)),
+        },
+        _ => return None,
+    }))
+}
+
+fn navigate(st: &AppState, sess: &Session, cmd: NavCmd) {
+    let cfg = st.config.load();
+    let res = sess.nav.lock().unwrap().apply(cmd, &cfg);
+    match res {
+        Ok(()) => sess.mark_dirty(),
+        Err(e) => sess.send(ServerMsg::banner("error", e)),
+    }
+}
+
+fn press(st: &AppState, sess: &Session, tile_id: &str, kind: PressKind) {
+    let action = {
+        let cfg = st.config.load();
+        let nav = sess.nav.lock().unwrap();
+        let Some(tile) = tile_by_id(&cfg, &nav, tile_id) else {
+            tracing::debug!("device {}: press on unknown tile {tile_id}", sess.device.0);
+            return;
+        };
+        let slot = match kind {
+            PressKind::Tap => &tile.on.tap,
+            PressKind::Long => &tile.on.long,
+            PressKind::Double => &tile.on.double,
+            PressKind::Hold => &tile.on.hold,
+        };
+        match slot {
+            Some(a) => a.clone(),
+            None => return,
+        }
+    };
+    match action_nav(&action) {
+        Some(Ok(cmd)) => navigate(st, sess, cmd),
+        Some(Err(e)) => sess.send(ServerMsg::banner("error", e)),
+        None => st.handler().action(sess, tile_id, action),
+    }
+}

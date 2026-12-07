@@ -38,6 +38,17 @@ impl NavState {
         NavState { profile: profile.into(), folder_stack: vec![], locked: false, screen: Screen::Deck }
     }
 
+    /// After a config reload: fall back to `fallback_profile` if our profile vanished, and
+    /// return to the profile root if the folder path no longer exists.
+    pub fn repair(&mut self, cfg: &Config, fallback_profile: &str) {
+        if !cfg.profiles.contains_key(&self.profile) {
+            self.profile = fallback_profile.to_string();
+            self.folder_stack.clear();
+        } else if level_tiles(cfg, &self.profile, &self.folder_stack).is_none() {
+            self.folder_stack.clear();
+        }
+    }
+
     pub fn apply(&mut self, cmd: NavCmd, cfg: &Config) -> Result<(), String> {
         match cmd {
             NavCmd::Folder(id) => {

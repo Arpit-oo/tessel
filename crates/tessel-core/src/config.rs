@@ -253,7 +253,9 @@ pub fn load_dir(dir: &Path) -> Result<Config, ConfigError> {
             profiles.insert(stem, p);
         }
     }
-    Ok(Config { global, profiles })
+    let cfg = Config { global, profiles };
+    crate::validate::validate_config(&cfg).map_err(|msg| ConfigError { file: gfile, line: None, msg })?;
+    Ok(cfg)
 }
 
 /// JSON Schema for a profile file (the root type users hand-edit).

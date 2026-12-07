@@ -1,24 +1,72 @@
 use crate::devices::{DeviceId, Devices};
 use crate::pairing::Pairing;
+use crate::protocol::{Out, ServerMsg};
 use arc_swap::ArcSwap;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use tessel_core::Config;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use tessel_core::{Config, NavState};
+use tokio::sync::{mpsc, Notify};
 
-/// Per-connected-device state. Task 4 fills this in (nav state, outbound channel, ...).
-#[derive(Default)]
-pub struct DeviceSession {}
+/// One WebSocket connection. Two connections from the same device are two independent sessions.
+pub struct Session {
+    pub id: u64,
+    pub device: DeviceId,
+    pub nav: Mutex<NavState>,
+    /// Tile ids of widgets currently on screen (from the client's `Visible` message).
+    pub visible: Mutex<Vec<String>>,
+    tx: mpsc::UnboundedSender<Out>,
+    dirty: Notify,
+}
+
+impl Session {
+    pub fn send(&self, msg: impl Into<Out>) {
+        let _ = self.tx.send(msg.into());
+    }
+
+    /// Ask the session loop to rebuild and (if changed) push a snapshot.
+    pub fn mark_dirty(&self) {
+        self.dirty.notify_one();
+    }
+
+    pub(crate) async fn dirty(&self) {
+        self.dirty.notified().await;
+    }
+}
+
+/// Where client messages that need work beyond navigation go. Later tasks provide the real
+/// implementation via [`AppState::set_handler`]; the default only logs.
+pub trait ClientHandler: Send + Sync {
+    /// A press whose action is not navigation (hotkey, launch, media, ...).
+    fn action(&self, session: &Session, tile: &str, action: tessel_core::config::Action) {
+        tracing::info!("device {} pressed {tile}: {action:?} (no action handler yet)", session.device.0);
+    }
+    fn visible(&self, session: &Session, widgets: &[String]) {
+        tracing::debug!("device {} visible widgets: {widgets:?}", session.device.0);
+    }
+    fn agent_decision(&self, session: &Session, req_id: &str, allow: bool) {
+        tracing::info!("device {} decision {req_id}: allow={allow} (no agents handler yet)", session.device.0);
+    }
+    fn slider(&self, session: &Session, tile: &str, value: f32) {
+        tracing::info!("device {} slider {tile}={value} (no slider handler yet)", session.device.0);
+    }
+}
+
+struct LogOnly;
+impl ClientHandler for LogOnly {}
 
 pub struct AppState {
     pub config: ArcSwap<Config>,
     pub config_dir: PathBuf,
     pub devices: Devices,
     pub pairing: Pairing,
-    /// Live sessions by device (placeholder until Task 4).
-    pub sessions: Mutex<HashMap<DeviceId, DeviceSession>>,
+    /// Live sessions by session id.
+    pub sessions: Mutex<HashMap<u64, Arc<Session>>>,
     /// Directory served at `/` when it exists.
     pub client_dir: PathBuf,
+    next_session: AtomicU64,
+    handler: RwLock<Arc<dyn ClientHandler>>,
 }
 
 impl AppState {
@@ -31,6 +79,94 @@ impl AppState {
             pairing: Pairing::new(),
             sessions: Mutex::new(HashMap::new()),
             client_dir,
+            next_session: AtomicU64::new(1),
+            handler: RwLock::new(Arc::new(LogOnly)),
         }))
+    }
+
+    pub fn set_handler(&self, h: Arc<dyn ClientHandler>) {
+        *self.handler.write().unwrap() = h;
+    }
+
+    pub fn handler(&self) -> Arc<dyn ClientHandler> {
+        self.handler.read().unwrap().clone()
+    }
+
+    /// Profile a new session of `device` starts on: its `[devices.<name>]` entry, else
+    /// `[devices.default]`, else `home`, else the first profile.
+    pub fn start_profile(&self, device: &DeviceId) -> String {
+        let cfg = self.config.load();
+        let devs = &cfg.global.devices;
+        let configured = self
+            .devices
+            .name_of(device)
+            .and_then(|n| devs.get(&n))
+            .or_else(|| devs.get("default"))
+            .map(|d| d.start_profile.as_str())
+            .filter(|p| !p.is_empty() && cfg.profiles.contains_key(*p));
+        match configured {
+            Some(p) => p.to_string(),
+            None if cfg.profiles.contains_key("home") => "home".into(),
+            None => cfg.profiles.keys().next().cloned().unwrap_or_default(),
+        }
+    }
+
+    /// Register a new session and the receiver for its outbound frames.
+    pub fn add_session(&self, device: DeviceId) -> (Arc<Session>, mpsc::UnboundedReceiver<Out>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let nav = NavState::new(self.start_profile(&device));
+        let s = Arc::new(Session {
+            id: self.next_session.fetch_add(1, Ordering::Relaxed),
+            device,
+            nav: Mutex::new(nav),
+            visible: Mutex::new(vec![]),
+            tx,
+            dirty: Notify::new(),
+        });
+        self.sessions.lock().unwrap().insert(s.id, s.clone());
+        (s, rx)
+    }
+
+    pub fn remove_session(&self, id: u64) {
+        self.sessions.lock().unwrap().remove(&id);
+    }
+
+    fn all_sessions(&self) -> Vec<Arc<Session>> {
+        self.sessions.lock().unwrap().values().cloned().collect()
+    }
+
+    /// Send to every connected session.
+    pub fn broadcast(&self, msg: impl Into<Out>) {
+        let out: Out = msg.into();
+        for s in self.all_sessions() {
+            s.send(out.clone());
+        }
+    }
+
+    /// Send to every session of one device.
+    pub fn send_to(&self, device: &DeviceId, msg: impl Into<Out>) {
+        let out: Out = msg.into();
+        for s in self.all_sessions().iter().filter(|s| &s.device == device) {
+            s.send(out.clone());
+        }
+    }
+
+    /// Sessions whose client reports `tile` as visible.
+    pub fn sessions_showing(&self, tile: &str) -> Vec<Arc<Session>> {
+        self.all_sessions()
+            .into_iter()
+            .filter(|s| s.visible.lock().unwrap().iter().any(|w| w == tile))
+            .collect()
+    }
+
+    /// Every session rebuilds its snapshot (after a config change).
+    pub fn refresh_all(&self) {
+        for s in self.all_sessions() {
+            s.mark_dirty();
+        }
+    }
+
+    pub fn banner_all(&self, level: &str, text: impl Into<String>) {
+        self.broadcast(ServerMsg::banner(level, text));
     }
 }

@@ -85,6 +85,10 @@ impl Devices {
         Some(id)
     }
 
+    pub fn name_of(&self, id: &DeviceId) -> Option<String> {
+        self.records.lock().unwrap().iter().find(|r| r.id == id.0).map(|r| r.name.clone())
+    }
+
     pub fn len(&self) -> usize {
         self.records.lock().unwrap().len()
     }

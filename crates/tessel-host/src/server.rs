@@ -1,7 +1,7 @@
 use crate::app::AppState;
 use axum::{
     extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
+        ws::WebSocketUpgrade,
         ConnectInfo, Query, Request, State,
     },
     http::{header, StatusCode},
@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
-use tessel_core::Config;
 use tokio::net::TcpListener;
 use tower_http::services::ServeDir;
 
@@ -70,21 +69,8 @@ async fn ws_handler(
         return StatusCode::UNAUTHORIZED.into_response();
     };
     match ws {
-        Ok(ws) => ws.on_upgrade(move |sock| async move {
-            tracing::info!("device {} connected", id.0);
-            hold_open(sock).await;
-            tracing::info!("device {} disconnected", id.0);
-        }),
+        Ok(ws) => ws.on_upgrade(move |sock| crate::ws::run_session(st, id, sock)),
         Err(rej) => rej.into_response(),
-    }
-}
-
-/// Keep the socket open until the peer closes it. Task 4 adds the protocol.
-async fn hold_open(mut sock: WebSocket) {
-    while let Some(Ok(msg)) = sock.recv().await {
-        if matches!(msg, Message::Close(_)) {
-            break;
-        }
     }
 }
 
@@ -165,16 +151,20 @@ pub struct TestHost {
     pub lo: SocketAddr,
     pub pair_code: String,
     pub state: Shared,
+    _watch: Option<crate::reload::Watch>,
 }
 
-/// Start a host on ephemeral loopback ports with an empty config. The server runs until the runtime ends.
+/// Start a host on ephemeral loopback ports. Writes the default config if `config_dir` has none,
+/// loads it (empty config if invalid) and hot-reloads it. The server runs until the runtime ends.
 pub async fn spawn_test(config_dir: &Path) -> TestHost {
-    let state = AppState::new(config_dir.to_path_buf(), Config::default(), config_dir.join("no-client"))
-        .expect("state");
+    crate::defaults::ensure(config_dir).expect("default config");
+    let config = tessel_core::load_dir(config_dir).unwrap_or_default();
+    let state = AppState::new(config_dir.to_path_buf(), config, config_dir.join("no-client")).expect("state");
+    let watch = crate::reload::watch(config_dir, state.clone()).expect("watch");
     let lan = TcpListener::bind("127.0.0.1:0").await.expect("bind lan");
     let lo = TcpListener::bind("127.0.0.1:0").await.expect("bind lo");
     let (lan_a, lo_a) = (lan.local_addr().unwrap(), lo.local_addr().unwrap());
     let pair_code = state.pairing.current().0;
     tokio::spawn(serve(state.clone(), lan, lo));
-    TestHost { lan: lan_a, lo: lo_a, pair_code, state }
+    TestHost { lan: lan_a, lo: lo_a, pair_code, state, _watch: Some(watch) }
 }
