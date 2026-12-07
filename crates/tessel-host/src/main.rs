@@ -14,6 +14,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let state = AppState::new(dir, config, paths::default_client_dir())?;
     *state.last_error.lock().unwrap() = err;
+    tessel_host::actions::ActionRunner::install(&state, std::sync::Arc::new(tessel_host::actions::RealBackend::new()?));
     let _watch = tessel_host::reload::watch(&state.config_dir, state.clone())?;
     let (code, _) = state.pairing.current();
     tracing::info!("pair code: {code}");

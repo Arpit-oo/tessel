@@ -37,6 +37,7 @@ pub async fn run_session(st: Arc<AppState>, device: DeviceId, mut sock: WebSocke
             }
         }
     }
+    st.handler().session_ended(&sess);
     st.remove_session(sess.id);
     tracing::info!("device {} disconnected (session {})", sess.device.0, sess.id);
 }
@@ -101,7 +102,7 @@ fn screen(name: &str) -> Result<Screen, String> {
 }
 
 /// Navigation actions from config; `None` for everything else.
-fn action_nav(a: &Action) -> Option<Result<NavCmd, String>> {
+pub(crate) fn action_nav(a: &Action) -> Option<Result<NavCmd, String>> {
     Some(Ok(match a {
         Action::Folder(id) => NavCmd::Folder(id.clone()),
         Action::Back => NavCmd::Back,
@@ -114,7 +115,7 @@ fn action_nav(a: &Action) -> Option<Result<NavCmd, String>> {
     }))
 }
 
-fn navigate(st: &AppState, sess: &Session, cmd: NavCmd) {
+pub(crate) fn navigate(st: &AppState, sess: &Session, cmd: NavCmd) {
     let cfg = st.config.load();
     let res = sess.nav.lock().unwrap().apply(cmd, &cfg);
     match res {

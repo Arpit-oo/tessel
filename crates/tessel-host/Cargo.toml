@@ -19,8 +19,16 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 anyhow = "1"
 notify = "8"
+enigo = { version = "0.6.1", default-features = false }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Security", "Win32_System_Threading", "Win32_System_Power", "Win32_System_Shutdown", "Win32_UI_Input_KeyboardAndMouse"] }
+
+[features]
+# Exposes RecordingBackend to integration tests.
+test-util = []
 
 [dev-dependencies]
+tessel-host = { path = ".", features = ["test-util"] }
 futures-util = "0.3.34"
 tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
 tokio-tungstenite = "0.26"

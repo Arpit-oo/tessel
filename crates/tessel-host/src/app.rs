@@ -51,6 +51,8 @@ pub trait ClientHandler: Send + Sync {
     fn slider(&self, session: &Session, tile: &str, value: f32) {
         tracing::info!("device {} slider {tile}={value} (no slider handler yet)", session.device.0);
     }
+    /// The session's WebSocket ended; drop any work still running on its behalf.
+    fn session_ended(&self, _session: &Session) {}
 }
 
 struct LogOnly;
