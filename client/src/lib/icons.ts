@@ -22,12 +22,20 @@ import Volume2 from 'lucide/dist/esm/icons/volume-2.mjs';
 import Gauge from 'lucide/dist/esm/icons/gauge.mjs';
 import Timer from 'lucide/dist/esm/icons/timer.mjs';
 import Square from 'lucide/dist/esm/icons/square.mjs';
+import Volume1 from 'lucide/dist/esm/icons/volume-1.mjs';
+import VolumeX from 'lucide/dist/esm/icons/volume-x.mjs';
+import Cpu from 'lucide/dist/esm/icons/cpu.mjs';
+import MemoryStick from 'lucide/dist/esm/icons/memory-stick.mjs';
+import Microchip from 'lucide/dist/esm/icons/microchip.mjs';
+import Thermometer from 'lucide/dist/esm/icons/thermometer.mjs';
+import ArrowDownUp from 'lucide/dist/esm/icons/arrow-down-up.mjs';
 
 export type IconNode = [string, Record<string, string | number>][];
 
 export const ui = {
   Bot, House, Lock, X, ChevronRight, ChevronLeft, Terminal, ShieldAlert, Check, CircleAlert,
   TriangleAlert, Info, WifiOff, Clock, Music, AudioLines, Volume2, Gauge, Timer, Square,
+  Volume1, VolumeX, Cpu, MemoryStick, Microchip, Thermometer, ArrowDownUp,
 } satisfies Record<string, IconNode>;
 
 /** "arrow-left" / "arrow_left" / "ArrowLeft" → "ArrowLeft". */

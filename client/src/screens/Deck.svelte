@@ -6,6 +6,7 @@
   import { buzz } from '../lib/haptics';
   import { layoutFor } from '../lib/layout';
   import type { ClientMsg, Snapshot } from '../lib/protocol';
+  import { splitSub, widgetHas } from '../lib/widgets';
 
   const HOLD_MS = 800;
 
@@ -64,9 +65,16 @@
     flashes[e.tile] = (flashes[e.tile] ?? 0) + 1;
   }
 
+  /** Triggers for a press id: a tile, or a widget sub-target `"<tile>#next"` (tap only). */
+  function hasFor(id: string) {
+    const [tileId, sub] = splitSub(id);
+    const t = byId.get(tileId);
+    return t ? widgetHas(t, sub) : undefined;
+  }
+
   const tracker = createPressTracker({
     holdMs: HOLD_MS,
-    has: (id) => byId.get(id)?.has,
+    has: hasFor,
     emit: onGesture,
     onActive: (id) => (activeTile = id),
   });
@@ -132,7 +140,16 @@
         <div class="socket" style:grid-column={x + 1} style:grid-row={y + 1}></div>
       {/each}
       {#each layout.tiles as tile, i (tile.id)}
-        <Tile {tile} index={i} pressed={activeTile === tile.id} flash={flashes[tile.id] ?? 0} holdMs={HOLD_MS} />
+        <Tile
+          {tile}
+          index={i}
+          pressed={activeTile === tile.id}
+          activeSub={activeTile?.startsWith(`${tile.id}#`) ? activeTile.slice(tile.id.length + 1) : null}
+          flash={flashes[tile.id] ?? 0}
+          {flashes}
+          holdMs={HOLD_MS}
+          {send}
+        />
       {/each}
     </div>
   {/key}

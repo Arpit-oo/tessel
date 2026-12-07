@@ -1,11 +1,12 @@
 <!-- One deck tile. Gestures are handled by the Deck (one tracker for the whole grid); this only renders. -->
 <script lang="ts">
-  import type { TileView } from '../lib/protocol';
+  import { live } from '../lib/live.svelte';
+  import type { ClientMsg, TileView } from '../lib/protocol';
   import HoldRing from './HoldRing.svelte';
   import Icon from './Icon.svelte';
   import WidgetSlot from './WidgetSlot.svelte';
 
-  let { tile, pressed = false, flash = 0, index = 0, holdMs = 800 }: {
+  let { tile, pressed = false, flash = 0, index = 0, holdMs = 800, send, activeSub = null, flashes = {} }: {
     tile: TileView;
     pressed?: boolean;
     /** Bumped each time this tile fires: replays the fire flash. */
@@ -13,7 +14,17 @@
     /** Entrance stagger order. */
     index?: number;
     holdMs?: number;
+    send: (m: ClientMsg) => void;
+    /** Widget sub-target under the finger (`next`, `mute`, ...). */
+    activeSub?: string | null;
+    /** Fire counters by press id, for widget sub-target flashes. */
+    flashes?: Record<string, number>;
   } = $props();
+
+  /** Music tiles glow in the album art's colour. */
+  const tint = $derived(
+    tile.widget?.kind === 'now_playing' || tile.widget?.kind === 'visualizer' ? live.tint : null,
+  );
 
   const interactive = $derived(tile.has.tap || tile.has.long || tile.has.double || tile.has.hold);
   const holdOnly = $derived(tile.has.hold && !tile.has.tap && !tile.has.long && !tile.has.double);
@@ -27,6 +38,7 @@
   class:interactive
   class:custom={styleBg != null}
   class:widget={tile.widget != null}
+  class:tinted={tint != null}
   data-tile={tile.id}
   role={interactive ? 'button' : undefined}
   aria-label={tile.label ?? tile.widget?.kind ?? undefined}
@@ -35,10 +47,11 @@
   style:--tile-bg={styleBg}
   style:--tile-fg={styleFg}
   style:--i={index}
+  style:--accent={tint}
 >
   <div class="face">
     {#if tile.widget}
-      <WidgetSlot {tile} widget={tile.widget} />
+      <WidgetSlot {tile} widget={tile.widget} {send} {activeSub} {flashes} />
     {:else}
       <div class="content">
         {#if tile.icon}
@@ -99,6 +112,24 @@
       inset 0 1px 0 rgb(255 255 255 / 0.07),
       0 1px 0 rgb(0 0 0 / 0.5),
       0 10px 24px -12px rgb(0 0 0 / 0.8);
+  }
+  /* Album-art tint: re-derive the accent family from the tile's own --accent. */
+  .tinted {
+    --accent-soft: color-mix(in oklab, var(--accent) 22%, transparent);
+    --accent-glow: color-mix(in oklab, var(--accent) 55%, transparent);
+    --accent-ink: color-mix(in oklab, var(--accent) 70%, white);
+  }
+  .tinted .face { border-color: color-mix(in oklab, var(--accent) 30%, var(--line)); }
+  .tinted::before {
+    /* Resting glow in the art colour. */
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: 0 0 32px -8px var(--accent-glow);
+    opacity: 0.8;
+    transition: opacity 600ms var(--ease-out);
   }
   .custom .face { border-color: color-mix(in oklab, var(--tile-bg) 60%, white 12%); }
   .face::before {

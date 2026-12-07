@@ -4,7 +4,10 @@
   import Agents from './screens/Agents.svelte';
   import Deck from './screens/Deck.svelte';
   import Pair from './screens/Pair.svelte';
+  import Screensaver from './screens/Screensaver.svelte';
   import { buzz } from './lib/haptics';
+  import { createIdleTimer } from './lib/idle';
+  import { hostClock, ingestBinary, live } from './lib/live.svelte';
   import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, Theme } from './lib/protocol';
   import { keepAwake } from './lib/wake';
   import { connectDeck, TOKEN_KEY, type ConnStatus, type DeckSocket } from './lib/ws';
@@ -31,6 +34,8 @@
       case 'snapshot': {
         const { t: _, ...s } = m;
         offset = s.server_time_ms - Date.now();
+        hostClock.offset = offset;
+        live.retain(s.tiles.filter((t) => t.widget).map((t) => t.id));
         snap = s;
         break;
       }
@@ -46,9 +51,11 @@
       }
       case 'haptic':
         buzz(m.pattern);
+        if (m.pattern === 'finish') wake(); // a timer finished: show it
         break;
       case 'widget':
-        break; // widget data: rendered by the widget components (Task 11)
+        live.ingest(m.tile, snap?.tiles.find((t) => t.id === m.tile)?.widget?.kind, m.data);
+        break;
     }
   }
 
@@ -57,6 +64,7 @@
     if (!tk) return;
     const s = connectDeck(tk, {
       onMessage,
+      onBinary: ingestBinary,
       onStatus: (st) => (status = st),
       onUnauthorized: () => {
         localStorage.removeItem(TOKEN_KEY);
@@ -85,16 +93,50 @@
   }
   $effect(() => { if (snap) applyTheme(snap.theme); });
 
-  // Tell the host which widgets are on screen (it only streams data for those).
-  let lastVisible = '';
+  // ── Screensaver: after theme.idle_minutes without a touch; never while a permission card waits.
+  let asleep = $state(false);
+  const idle = createIdleTimer({ minutes: 5, onIdle: () => (asleep = true) });
+  function wake() {
+    asleep = false;
+    idle.touch();
+  }
+  const cardsWaiting = $derived(pending.some((p) => p.state === 'pending'));
+  $effect(() => idle.setMinutes(snap?.theme.idle_minutes ?? 5));
+  $effect(() => idle.setPaused(!snap || cardsWaiting));
+  // A permission prompt must never sit behind the screensaver.
+  $effect(() => { if (cardsWaiting) asleep = false; });
   $effect(() => {
-    if (status !== 'open') { lastVisible = ''; return; }
-    const ids = snap && snap.screen === 'deck' ? snap.tiles.filter((t) => t.widget).map((t) => t.id) : [];
-    const key = ids.join('\n');
-    if (key !== lastVisible) {
-      lastVisible = key;
-      send({ t: 'visible', widgets: ids });
-    }
+    const touch = () => idle.touch();
+    window.addEventListener('pointerdown', touch, true);
+    window.addEventListener('keydown', touch, true);
+    return () => {
+      window.removeEventListener('pointerdown', touch, true);
+      window.removeEventListener('keydown', touch, true);
+      idle.stop();
+    };
+  });
+  const saverClock = $derived.by(() => {
+    const w = snap?.tiles.find((t) => t.widget?.kind === 'flip_clock')?.widget;
+    return w?.kind === 'flip_clock' ? { seconds: w.seconds, h24: w.h24 } : { seconds: false, h24: true };
+  });
+
+  let pageHidden = $state(document.hidden);
+  $effect(() => {
+    const on = () => (pageHidden = document.hidden);
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  });
+
+  /*
+   * Tell the host which widgets are on screen (it only streams data for those). Sent after every
+   * snapshot, because the host resolves the ids against the session's level when this arrives.
+   * Hidden page or agents screen: none. Screensaver: only now playing (its strip shows it).
+   */
+  $effect(() => {
+    if (status !== 'open' || !snap) return;
+    let tiles = snap.screen === 'deck' && !pageHidden ? snap.tiles.filter((t) => t.widget) : [];
+    if (asleep) tiles = tiles.filter((t) => t.widget?.kind === 'now_playing');
+    send({ t: 'visible', widgets: tiles.map((t) => t.id) });
   });
 
   function goHome() {
@@ -150,6 +192,10 @@
     {:else}
       <Deck {snap} {send} />
     {/if}
+  {/if}
+
+  {#if asleep && token && snap}
+    <Screensaver seconds={saverClock.seconds} h24={saverClock.h24} onwake={wake} />
   {/if}
 
   {#if (snap?.banners.length ?? 0) > 0 || toasts.length > 0}

@@ -14,6 +14,8 @@ export type ConnStatus = 'connecting' | 'open' | 'reconnecting';
 
 export interface DeckHandlers {
   onMessage(msg: ServerMsg): void;
+  /** Binary frame (visualizer bands). */
+  onBinary?(data: ArrayBuffer): void;
   onStatus(s: ConnStatus): void;
   /** The host rejected the token (HTTP 401): forget it and pair again. */
   onUnauthorized(): void;
@@ -53,10 +55,14 @@ export function connectDeck(token: string, h: DeckHandlers): DeckSocket {
     h.onStatus(attempt === 0 ? 'connecting' : 'reconnecting');
     let opened = false;
     const sock = new WebSocket(wsUrl(token));
+    sock.binaryType = 'arraybuffer';
     ws = sock;
     sock.onopen = () => { opened = true; attempt = 0; h.onStatus('open'); };
     sock.onmessage = (ev) => {
-      if (typeof ev.data !== 'string') return; // binary frames: visualizer (later task)
+      if (typeof ev.data !== 'string') {
+        if (ev.data instanceof ArrayBuffer) h.onBinary?.(ev.data);
+        return;
+      }
       let msg: ServerMsg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       h.onMessage(msg);

@@ -2,6 +2,8 @@
 const PATTERNS: Record<string, number | number[]> = {
   attention: [30, 60, 30],
   press: 10,
+  /** A timer reached zero. */
+  finish: [180, 90, 180, 90, 420],
 };
 
 export function buzz(pattern: string): void {

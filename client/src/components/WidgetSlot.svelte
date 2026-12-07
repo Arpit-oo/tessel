@@ -1,55 +1,33 @@
-<!--
-  Widget seam. Task 11 replaces this component with the real widgets; it receives the tile and its
-  widget config and nothing else, so the swap is local.
--->
+<!-- Renders a tile's widget. Data comes from the live store (keyed by tile id), not the snapshot. -->
 <script lang="ts">
-  import type { TileView, WidgetKind } from '../lib/protocol';
-  import { ui, type IconNode } from '../lib/icons';
-  import Icon from './Icon.svelte';
+  import type { ClientMsg, TileView, WidgetKind } from '../lib/protocol';
+  import FlipClock from '../widgets/FlipClock.svelte';
+  import Gauge from '../widgets/Gauge.svelte';
+  import NowPlaying from '../widgets/NowPlaying.svelte';
+  import Timer from '../widgets/Timer.svelte';
+  import Visualizer from '../widgets/Visualizer.svelte';
+  import Volume from '../widgets/Volume.svelte';
 
-  let { tile, widget }: { tile: TileView; widget: WidgetKind } = $props();
-
-  const META: Record<WidgetKind['kind'], { icon: IconNode; name: string }> = {
-    now_playing: { icon: ui.Music, name: 'Now playing' },
-    flip_clock: { icon: ui.Clock, name: 'Flip clock' },
-    visualizer: { icon: ui.AudioLines, name: 'Visualizer' },
-    volume: { icon: ui.Volume2, name: 'Volume' },
-    gauge: { icon: ui.Gauge, name: 'Gauge' },
-    timer: { icon: ui.Timer, name: 'Timer' },
-  };
-  const meta = $derived(META[widget.kind] ?? { icon: ui.Square, name: widget.kind });
-  const detail = $derived(
-    widget.kind === 'gauge' ? widget.metric.replace('_', ' ')
-    : widget.kind === 'timer' ? `${widget.minutes} min`
-    : widget.kind === 'visualizer' ? widget.style
-    : null,
-  );
+  let { tile, widget, send, activeSub = null, flashes = {} }: {
+    tile: TileView;
+    widget: WidgetKind;
+    send: (m: ClientMsg) => void;
+    /** Sub-target (`prev`, `mute`, ...) currently under the finger. */
+    activeSub?: string | null;
+    flashes?: Record<string, number>;
+  } = $props();
 </script>
 
-<div class="slot" data-kind={widget.kind} title={tile.label ?? meta.name}>
-  <div class="glyph"><Icon node={meta.icon} size="100%" stroke={1.6} /></div>
-  <div class="name">{meta.name}</div>
-  {#if detail}<div class="detail">{detail}</div>{/if}
-</div>
-
-<style>
-  .slot {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-content: center;
-    justify-items: center;
-    gap: 4cqmin;
-    color: var(--faint);
-    background:
-      repeating-linear-gradient(135deg, rgb(255 255 255 / 0.018) 0 6px, transparent 6px 12px);
-  }
-  .glyph { width: clamp(18px, 22cqmin, 44px); aspect-ratio: 1; color: var(--muted); opacity: 0.75; }
-  .name {
-    font-size: clamp(10px, 9cqmin, 13px);
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-  .detail { font-size: clamp(9px, 7.5cqmin, 12px); text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.7; }
-</style>
+{#if widget.kind === 'flip_clock'}
+  <FlipClock seconds={widget.seconds} h24={widget.h24} />
+{:else if widget.kind === 'now_playing'}
+  <NowPlaying id={tile.id} {activeSub} {flashes} />
+{:else if widget.kind === 'visualizer'}
+  <Visualizer style={widget.style} />
+{:else if widget.kind === 'volume'}
+  <Volume id={tile.id} {send} {activeSub} />
+{:else if widget.kind === 'gauge'}
+  <Gauge id={tile.id} metric={widget.metric} />
+{:else if widget.kind === 'timer'}
+  <Timer id={tile.id} minutes={widget.minutes} />
+{/if}
