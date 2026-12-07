@@ -30,6 +30,8 @@ pub type Result<T> = std::result::Result<T, ActionError>;
 pub enum ActionError {
     /// Foreground window is elevated; Windows (UIPI) would silently drop our input.
     Elevated,
+    /// Another action held the input gate for too long; this press was dropped, not queued.
+    Busy,
     BadHotkey(String),
     Failed(String),
 }
@@ -38,6 +40,7 @@ impl fmt::Display for ActionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ActionError::Elevated => f.write_str("target window is admin; Tessel can't send keys to it"),
+            ActionError::Busy => f.write_str("busy: another action is sending keys"),
             ActionError::BadHotkey(m) | ActionError::Failed(m) => f.write_str(m),
         }
     }
@@ -63,6 +66,29 @@ pub trait NavSink: Send {
     fn nav(&mut self, cmd: NavCmd) -> std::result::Result<(), String>;
 }
 
+/// Serialises input emission across devices. Held only around one atomic input step (a hotkey
+/// press/hold/release, or one `text`), never across `delay_ms` waits. A step that can't get it
+/// within [`GATE_WAIT`] fails with [`ActionError::Busy`] instead of queueing, so a stale tap can't
+/// fire seconds later into whatever window is focused by then.
+#[derive(Default)]
+pub struct InputGate(tokio::sync::Mutex<()>);
+
+/// How long a step waits for the [`InputGate`] before the press is dropped.
+pub const GATE_WAIT: Duration = Duration::from_millis(500);
+
+impl InputGate {
+    pub async fn acquire(&self) -> Result<tokio::sync::MutexGuard<'_, ()>> {
+        tokio::time::timeout(GATE_WAIT, self.0.lock()).await.map_err(|_| ActionError::Busy)
+    }
+}
+
+async fn enter<'g>(gate: Option<&'g InputGate>) -> Result<Option<tokio::sync::MutexGuard<'g, ()>>> {
+    match gate {
+        Some(g) => g.acquire().await.map(Some),
+        None => Ok(None),
+    }
+}
+
 fn failed(e: impl fmt::Display) -> ActionError {
     ActionError::Failed(e.to_string())
 }
@@ -78,10 +104,24 @@ pub fn run_action<'a>(
     a: &'a Action,
     nav: &'a mut dyn NavSink,
 ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+    run_action_gated(backend, a, nav, None)
+}
+
+/// [`run_action`] with input steps serialised through `gate`.
+///
+/// Known limit: elevation is checked once per step, so if focus moves to an elevated window
+/// during the [`KEY_HOLD`] the key-ups can be dropped by UIPI. The window is ~15 ms.
+pub fn run_action_gated<'a>(
+    backend: &'a dyn Backend,
+    a: &'a Action,
+    nav: &'a mut dyn NavSink,
+    gate: Option<&'a InputGate>,
+) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
     Box::pin(async move {
         match a {
             Action::Hotkey(spec) => {
                 let keys = parse_hotkey(spec)?;
+                let _turn = enter(gate).await?;
                 guard_elevated(backend)?;
                 let mut guard = KeyGuard::new(backend);
                 for k in keys {
@@ -92,6 +132,7 @@ pub fn run_action<'a>(
                 Ok(())
             }
             Action::Text(s) => {
+                let _turn = enter(gate).await?;
                 guard_elevated(backend)?;
                 backend.text(s);
                 Ok(())
@@ -105,7 +146,7 @@ pub fn run_action<'a>(
                     if step.delay_ms > 0 {
                         tokio::time::sleep(Duration::from_millis(step.delay_ms)).await;
                     }
-                    run_action(backend, &step.action, nav).await?;
+                    run_action_gated(backend, &step.action, nav, gate).await?;
                 }
                 Ok(())
             }
@@ -127,6 +168,13 @@ pub struct RealBackend {
 }
 
 impl RealBackend {
+    /// Never panics on a poisoned lock: key releases must still go out after a panic elsewhere.
+    fn kb(&self) -> std::sync::MutexGuard<'_, enigo::Enigo> {
+        self.keyboard.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl RealBackend {
     pub fn new() -> anyhow::Result<Self> {
         let e = enigo::Enigo::new(&enigo::Settings::default())?;
         Ok(Self { keyboard: std::sync::Mutex::new(e) })
@@ -135,13 +183,13 @@ impl RealBackend {
 
 impl Backend for RealBackend {
     fn key_down(&self, k: Key) {
-        input::send_key(&mut self.keyboard.lock().unwrap(), k, enigo::Direction::Press);
+        input::send_key(&mut self.kb(), k, enigo::Direction::Press);
     }
     fn key_up(&self, k: Key) {
-        input::send_key(&mut self.keyboard.lock().unwrap(), k, enigo::Direction::Release);
+        input::send_key(&mut self.kb(), k, enigo::Direction::Release);
     }
     fn text(&self, s: &str) {
-        input::send_text(&mut self.keyboard.lock().unwrap(), s);
+        input::send_text(&mut self.kb(), s);
     }
     fn launch(&self, path: &str, args: &[String]) -> anyhow::Result<()> {
         system::launch(path, args)
@@ -150,7 +198,7 @@ impl Backend for RealBackend {
         system::open_url(u)
     }
     fn media(&self, c: MediaCmd) -> anyhow::Result<()> {
-        media::send(&mut self.keyboard.lock().unwrap(), c)
+        media::send(&mut self.kb(), c)
     }
     fn power(&self, c: PowerCmd) -> anyhow::Result<()> {
         power::run(c)
@@ -192,13 +240,13 @@ mod recording {
             Self::default()
         }
         pub fn calls(&self) -> Vec<Call> {
-            self.calls.lock().unwrap().clone()
+            self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
         }
         pub fn set_elevated(&self, v: bool) {
             self.elevated.store(v, Ordering::SeqCst);
         }
         fn rec(&self, c: Call) {
-            self.calls.lock().unwrap().push(c);
+            self.calls.lock().unwrap_or_else(|e| e.into_inner()).push(c);
         }
     }
 

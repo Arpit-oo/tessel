@@ -5,7 +5,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use tessel_core::config::{Action, MediaCmd, PowerCmd, Step};
 use tessel_core::NavCmd;
-use tessel_host::actions::{parse_hotkey, run_action, ActionRunner, Backend, Call, Key, NavSink, RecordingBackend};
+use tessel_host::actions::{
+    parse_hotkey, run_action, run_action_gated, ActionError, ActionRunner, Backend, Call, InputGate, Key, NavSink,
+    RecordingBackend,
+};
 use tessel_host::server::spawn_test;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -136,6 +139,108 @@ async fn failing_step_stops_multi_and_releases_keys() {
     assert_eq!(b.calls().len(), 4); // ctrl, a down; a, ctrl up
 }
 
+
+// ---- gate + panic safety ----
+
+#[tokio::test(start_paused = true)]
+async fn delay_does_not_hold_gate() {
+    let b = Arc::new(RecordingBackend::new());
+    let gate = Arc::new(InputGate::default());
+    let a = Action::Multi(vec![
+        Step { action: Action::Text("a".into()), delay_ms: 0 },
+        Step { action: Action::Text("late".into()), delay_ms: 60_000 },
+    ]);
+    let (b2, g2) = (b.clone(), gate.clone());
+    let slow = tokio::spawn(async move { run_action_gated(&*b2, &a, &mut Nav::default(), Some(&g2)).await });
+    tokio::time::sleep(Duration::from_millis(100)).await; // A is now inside its 60 s delay
+    let start = tokio::time::Instant::now();
+    run_action_gated(&*b, &hotkey("ctrl+c"), &mut Nav::default(), Some(&gate)).await.unwrap();
+    assert!(start.elapsed() < Duration::from_millis(100), "B ran immediately, not after A's delay");
+    slow.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn stale_press_dropped_with_busy_error() {
+    let b = RecordingBackend::new();
+    let gate = InputGate::default();
+    let _held = gate.acquire().await.unwrap();
+    let start = tokio::time::Instant::now();
+    let e = run_action_gated(&b, &hotkey("ctrl+c"), &mut Nav::default(), Some(&gate)).await.unwrap_err();
+    assert_eq!(e, ActionError::Busy);
+    assert_eq!(e.to_string(), "busy: another action is sending keys");
+    assert_eq!(start.elapsed(), Duration::from_millis(500));
+    assert!(b.calls().is_empty());
+}
+
+#[tokio::test]
+async fn stale_press_dropped_with_banner() {
+    let d = tempfile::tempdir().unwrap();
+    let (h, mut ws) = connect(d.path()).await;
+    let b = Arc::new(RecordingBackend::new());
+    let runner = ActionRunner::new(&h.state, b.clone());
+    h.state.set_handler(runner.clone());
+    expect(&mut ws, "snapshot").await;
+    let _held = runner.gate().acquire().await.unwrap(); // another action is mid-keystroke
+    press(&mut ws, "home/0,0").await;
+    let banner = expect(&mut ws, "banner").await;
+    assert_eq!(banner["level"], "warn");
+    assert_eq!(banner["text"], "busy: another action is sending keys");
+    drop(_held);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(b.calls().is_empty(), "dropped press must not run later");
+}
+
+/// Wraps RecordingBackend; panics on chosen keys.
+struct Panicky {
+    inner: RecordingBackend,
+    down_panics: Option<Key>,
+    up_panics: Option<Key>,
+}
+impl Backend for Panicky {
+    fn key_down(&self, k: Key) {
+        if Some(k) == self.down_panics {
+            panic!("boom down");
+        }
+        self.inner.key_down(k)
+    }
+    fn key_up(&self, k: Key) {
+        self.inner.key_up(k);
+        if Some(k) == self.up_panics {
+            panic!("boom up");
+        }
+    }
+    fn text(&self, s: &str) { self.inner.text(s) }
+    fn launch(&self, p: &str, a: &[String]) -> anyhow::Result<()> { self.inner.launch(p, a) }
+    fn open_url(&self, u: &str) -> anyhow::Result<()> { self.inner.open_url(u) }
+    fn media(&self, c: MediaCmd) -> anyhow::Result<()> { self.inner.media(c) }
+    fn power(&self, c: PowerCmd) -> anyhow::Result<()> { self.inner.power(c) }
+    fn foreground_elevated(&self) -> bool { false }
+}
+
+#[tokio::test(start_paused = true)]
+async fn guard_releases_after_panic_in_step() {
+    let gate = Arc::new(InputGate::default());
+    // A step panics after pressing ctrl: ctrl must still be released, and the gate stays usable.
+    let b = Arc::new(Panicky { inner: RecordingBackend::new(), down_panics: Some(Key::Unicode('b')), up_panics: None });
+    let (b2, g2) = (b.clone(), gate.clone());
+    let r = tokio::spawn(async move {
+        run_action_gated(&*b2, &hotkey("ctrl+b"), &mut Nav::default(), Some(&g2)).await
+    })
+    .await;
+    assert!(r.unwrap_err().is_panic());
+    assert_eq!(b.inner.calls(), vec![Call::KeyDown(Key::Control), Call::KeyUp(Key::Control)]);
+    run_action_gated(&*b, &hotkey("ctrl+a"), &mut Nav::default(), Some(&gate)).await.unwrap();
+    assert_eq!(b.inner.calls().len(), 6, "host keeps working after the panic");
+
+    // A release that panics must not stop the remaining releases (and must not abort the host).
+    let b = Panicky { inner: RecordingBackend::new(), down_panics: None, up_panics: Some(Key::Unicode('a')) };
+    run_action_gated(&b, &hotkey("ctrl+shift+a"), &mut Nav::default(), Some(&gate)).await.unwrap();
+    assert_eq!(
+        b.inner.calls()[3..],
+        [Call::KeyUp(Key::Unicode('a')), Call::KeyUp(Key::Shift), Call::KeyUp(Key::Control)]
+    );
+}
+
 // ---- end to end through the WS handler ----
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -262,5 +367,4 @@ async fn session_end_aborts_in_flight_actions_and_releases_keys() {
     assert_eq!(runner.in_flight(sid), 0);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(b.calls().len(), 4, "the delayed text step must never run");
-    let _: &dyn Backend = &*b;
 }

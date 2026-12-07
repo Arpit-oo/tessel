@@ -21,8 +21,12 @@ impl<'a> KeyGuard<'a> {
 
 impl Drop for KeyGuard<'_> {
     fn drop(&mut self) {
+        // Attempt every release even if one panics (and never panic out of drop).
         while let Some(k) = self.down.pop() {
-            self.backend.key_up(k);
+            let b = self.backend;
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| b.key_up(k))).is_err() {
+                tracing::error!("releasing {k:?} panicked");
+            }
         }
     }
 }
@@ -63,6 +67,7 @@ fn key_named(name: &str) -> Option<Key> {
         "right" => Key::RightArrow,
         "capslock" => Key::CapsLock,
         "printscreen" | "prtsc" => Key::PrintScr,
+        // Layout-dependent: sends whatever key produces '+' (the =/+ key on US layouts).
         "plus" => Key::Unicode('+'),
         _ => return fkey(&n).or_else(|| single_char(&n)),
     };
