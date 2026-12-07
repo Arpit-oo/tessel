@@ -518,3 +518,39 @@ fn install_creates_missing_settings_and_rejects_invalid() {
     assert!(install_hooks::install(&bad, std::path::Path::new("C:\\t\\tessel-hook.exe")).is_err());
     assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{ not json", "invalid settings left untouched");
 }
+
+/// The CLI and the tray both report the install with this text.
+#[test]
+fn install_report_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("settings.json");
+    std::fs::write(&settings, "{}").unwrap();
+    let missing = dir.path().join("tessel-hook.exe");
+    let first = install_hooks::install_and_describe(&settings, &missing).unwrap();
+    assert!(first.contains("not found"), "{first}");
+    assert!(first.contains("Installed Tessel hooks in") && first.contains("Backup:"), "{first}");
+    std::fs::write(&missing, "").unwrap();
+    let again = install_hooks::install_and_describe(&settings, &missing).unwrap();
+    assert!(again.starts_with("Tessel hooks already installed"), "{again}");
+}
+
+/// Quitting the host releases waiting hooks with no decision even while a device is connected.
+#[tokio::test]
+async fn host_shutdown_releases_waiting_hooks() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = tessel_host::server::spawn_test(dir.path()).await;
+    let _ws = connect_device(&h, "phone").await;
+    let port = h.lo.port();
+    let body = perm("s1", "Bash", json!({"command":"ls"})).to_string();
+    let req = tokio::spawn(async move { post(port, "/hooks/permission", &body).await });
+    for _ in 0..100 {
+        if !h.state.agents.pending().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(h.state.agents.pending().len(), 1);
+    h.state.shutdown();
+    let (_, resp) = tokio::time::timeout(Duration::from_secs(2), req).await.unwrap().unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&resp).unwrap(), json!({"decision":"none"}));
+}

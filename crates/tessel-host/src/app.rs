@@ -104,8 +104,8 @@ pub struct AppState {
     pub pairing: Pairing,
     /// Live sessions by session id.
     pub sessions: Mutex<HashMap<u64, Arc<Session>>>,
-    /// Directory served at `/` when it exists.
-    pub client_dir: PathBuf,
+    /// Client served from disk instead of the embedded copy (`TESSEL_CLIENT_DIR`).
+    pub client_dir: Option<PathBuf>,
     /// Current config error, shown as a banner in every snapshot until a load succeeds.
     pub last_error: Mutex<Option<Banner>>,
     /// Claude Code sessions and permission requests.
@@ -114,12 +114,15 @@ pub struct AppState {
     pub liveness: RwLock<Liveness>,
     /// Live widget data (now playing, volume, gauges, timers).
     pub widgets: crate::widgets::Manager,
+    /// Exe of the most recent foreground window, so a device that connects later starts on its
+    /// context profile.
+    pub foreground: Mutex<Option<String>>,
     next_session: AtomicU64,
     handler: RwLock<Arc<dyn ClientHandler>>,
 }
 
 impl AppState {
-    pub fn new(config_dir: PathBuf, config: Config, client_dir: PathBuf) -> anyhow::Result<Arc<Self>> {
+    pub fn new(config_dir: PathBuf, config: Config, client_dir: Option<PathBuf>) -> anyhow::Result<Arc<Self>> {
         let devices = Devices::load(&config_dir)?;
         let st = Arc::new(Self {
             config: ArcSwap::from_pointee(config),
@@ -134,6 +137,7 @@ impl AppState {
             agents: Agents::new(),
             liveness: RwLock::new(Liveness::default()),
             widgets: crate::widgets::Manager::new(),
+            foreground: Mutex::new(None),
         });
         st.widgets.bind(&st);
         let weak = Arc::downgrade(&st);
@@ -185,7 +189,10 @@ impl AppState {
     /// Register a new session and the receiver for its outbound frames.
     pub fn add_session(&self, device: DeviceId) -> (Arc<Session>, mpsc::UnboundedReceiver<Out>) {
         let (tx, rx) = mpsc::unbounded_channel();
-        let nav = NavState::new(self.start_profile(&device));
+        let mut nav = NavState::new(self.start_profile(&device));
+        if let Some(exe) = self.foreground.lock().unwrap().as_deref() {
+            nav.follow_context(exe, &self.config.load().global.context);
+        }
         let s = Arc::new(Session {
             id: self.next_session.fetch_add(1, Ordering::Relaxed),
             device,
@@ -247,6 +254,17 @@ impl AppState {
     pub fn set_config_error(&self, e: Option<Banner>) {
         *self.last_error.lock().unwrap() = e;
         self.refresh_all();
+    }
+
+    /// Host is quitting: abort every session's in-flight actions (their key guards release any
+    /// held keys) and give every waiting permission hook "no decision" so Claude Code falls back
+    /// to its terminal prompt.
+    pub fn shutdown(&self) {
+        let handler = self.handler();
+        for s in self.all_sessions() {
+            handler.session_ended(&s);
+        }
+        self.agents.abandon_all();
     }
 
     pub fn banner_all(&self, level: &str, text: impl Into<String>) {

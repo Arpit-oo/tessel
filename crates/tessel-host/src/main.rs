@@ -1,59 +1,304 @@
-use std::net::SocketAddr;
-use tessel_host::{app::AppState, paths, server};
+// Release builds have no console window; CLI use attaches to the parent console instead.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-/// `tessel install-hooks [--settings <path>]`: merge Tessel's Claude Code hooks, then exit.
-fn install_hooks(args: &[String]) -> anyhow::Result<()> {
-    use tessel_host::install_hooks::{default_hook_exe, default_settings_path, install, Outcome};
-    let settings = match args {
-        [] => default_settings_path()?,
-        [flag, path] if flag == "--settings" => path.into(),
-        _ => anyhow::bail!("usage: tessel install-hooks [--settings <path>]"),
-    };
-    let exe = default_hook_exe()?;
-    if !exe.exists() {
-        eprintln!("warning: {} not found; hooks will do nothing until it is there", exe.display());
-    }
-    match install(&settings, &exe)? {
-        Outcome::Unchanged => println!("Tessel hooks already installed in {}", settings.display()),
-        Outcome::Written { backup } => {
-            println!("Installed Tessel hooks in {}", settings.display());
-            if let Some(b) = backup {
-                println!("Backup: {}", b.display());
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tessel_host::{app::AppState, paths, server, tray};
+
+const USAGE: &str = "\
+usage:
+  tessel                      run with a tray icon
+  tessel --no-tray            run without a tray icon (Ctrl+C quits)
+  tessel install-hooks [--settings <path>]
+                              add Tessel's hooks to Claude Code's settings.json
+
+options for running:
+  --config-dir <path>         config folder (default %APPDATA%\\Tessel)
+  --lan-port <n>              phone port (default 7420)
+  --loopback-port <n>         hooks/pair-page port (default 7421; tessel-hook reads
+                              TESSEL_LOOPBACK_PORT)
+
+env: RUST_LOG (default warn,tessel=info), TESSEL_CLIENT_DIR (serve the client from disk)";
+
+#[derive(Debug, PartialEq)]
+struct RunOpts {
+    tray: bool,
+    config_dir: Option<PathBuf>,
+    lan_port: u16,
+    loopback_port: u16,
+}
+
+#[derive(Debug, PartialEq)]
+enum Cmd {
+    Run(RunOpts),
+    InstallHooks { settings: Option<PathBuf> },
+    Help,
+}
+
+fn parse(args: &[String]) -> Result<Cmd, String> {
+    match args.first().map(String::as_str) {
+        Some("install-hooks") => match &args[1..] {
+            [] => Ok(Cmd::InstallHooks { settings: None }),
+            [flag, path] if flag == "--settings" => Ok(Cmd::InstallHooks { settings: Some(path.into()) }),
+            _ => Err("install-hooks takes only --settings <path>".into()),
+        },
+        Some("-h" | "--help" | "help") => Ok(Cmd::Help),
+        _ => {
+            let mut o = RunOpts { tray: true, config_dir: None, lan_port: 7420, loopback_port: 7421 };
+            let mut it = args.iter();
+            while let Some(a) = it.next() {
+                let mut value = || it.next().ok_or_else(|| format!("{a} needs a value"));
+                let port = |v: &String| v.parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(|| format!("bad port \"{v}\""));
+                match a.as_str() {
+                    "--no-tray" => o.tray = false,
+                    "--config-dir" => o.config_dir = Some(value()?.into()),
+                    "--lan-port" => o.lan_port = port(value()?)?,
+                    "--loopback-port" => o.loopback_port = port(value()?)?,
+                    other => return Err(format!("unknown argument \"{other}\"")),
+                }
             }
+            if o.lan_port == o.loopback_port {
+                return Err("--lan-port and --loopback-port must differ".into());
+            }
+            Ok(Cmd::Run(o))
         }
     }
+}
+
+/// Whether stdout/stderr go somewhere. A release (GUI) build started from a terminal attaches to
+/// that terminal's console; started from Explorer it has none.
+fn attach_console() -> bool {
+    use windows::Win32::System::Console::{AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE};
+    let has_stderr = || unsafe { GetStdHandle(STD_ERROR_HANDLE) }.is_ok_and(|h| !h.is_invalid() && !h.0.is_null());
+    has_stderr() || (unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_ok() && has_stderr())
+}
+
+/// Logs go to the console when there is one, else to `<config dir>\tessel.log`.
+fn init_logging(console: bool, dir: &std::path::Path) {
+    use tracing_subscriber::{fmt::writer::BoxMakeWriter, EnvFilter};
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn,tessel=info"));
+    let file = (!console).then(|| std::fs::File::create(dir.join("tessel.log")).ok()).flatten();
+    let (writer, ansi) = match file {
+        Some(f) => (BoxMakeWriter::new(std::sync::Mutex::new(f)), false),
+        None => (BoxMakeWriter::new(std::io::stderr), std::io::IsTerminal::is_terminal(&std::io::stderr())),
+    };
+    tracing_subscriber::fmt().with_env_filter(filter).with_writer(writer).with_ansi(ansi).init();
+}
+
+/// Is a Tessel host answering on the loopback port?
+fn tessel_running(loopback_port: u16) -> bool {
+    use std::io::{Read, Write};
+    let addr = SocketAddr::from(([127, 0, 0, 1], loopback_port));
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else { return false };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+    let req = format!("GET /api/pair-code HTTP/1.1\r\nHost: 127.0.0.1:{loopback_port}\r\nConnection: close\r\n\r\n");
+    let mut resp = Vec::new();
+    if s.write_all(req.as_bytes()).is_err() || s.read_to_end(&mut resp).is_err() {
+        return false;
+    }
+    let resp = String::from_utf8_lossy(&resp);
+    resp.starts_with("HTTP/1.1 200") && resp.contains("\"code\"")
+}
+
+enum Bound {
+    Listeners(TcpListener, TcpListener),
+    AlreadyRunning,
+}
+
+fn bind(o: &RunOpts) -> anyhow::Result<Bound> {
+    let lan = TcpListener::bind(("0.0.0.0", o.lan_port));
+    let lo = TcpListener::bind(("127.0.0.1", o.loopback_port));
+    match (lan, lo) {
+        (Ok(lan), Ok(lo)) => Ok(Bound::Listeners(lan, lo)),
+        (lan, lo) => {
+            if tessel_running(o.loopback_port) {
+                return Ok(Bound::AlreadyRunning);
+            }
+            let (port, e) = match (lan, lo) {
+                (Err(e), _) => (o.lan_port, e),
+                (_, Err(e)) => (o.loopback_port, e),
+                _ => unreachable!(),
+            };
+            anyhow::bail!("can't listen on port {port}: {e} (is another program using it?)")
+        }
+    }
+}
+
+fn install_hooks(settings: Option<PathBuf>) -> anyhow::Result<()> {
+    use tessel_host::install_hooks::{default_hook_exe, default_settings_path, install_and_describe};
+    let settings = match settings {
+        Some(s) => s,
+        None => default_settings_path()?,
+    };
+    println!("{}", install_and_describe(&settings, &default_hook_exe()?)?);
     Ok(())
 }
 
-fn main() -> anyhow::Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        Some("install-hooks") => install_hooks(&args[1..]),
-        Some(other) => anyhow::bail!("unknown command \"{other}\" (try: install-hooks)"),
-        None => serve(),
-    }
-}
+fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
+    let dir = match &o.config_dir {
+        Some(d) => {
+            std::fs::create_dir_all(d)?;
+            d.clone()
+        }
+        None => paths::config_dir()?,
+    };
+    init_logging(console, &dir);
+    let pair_url = format!("http://127.0.0.1:{}/pair", o.loopback_port);
+    let (lan, lo) = match bind(&o)? {
+        Bound::Listeners(lan, lo) => (lan, lo),
+        Bound::AlreadyRunning => {
+            tracing::info!("Tessel is already running; opening its pair page {pair_url}");
+            if o.tray {
+                tessel_host::actions::system::open_url(&pair_url)?;
+            }
+            return Ok(());
+        }
+    };
 
-#[tokio::main]
-async fn serve() -> anyhow::Result<()> {
-    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
-    let dir = paths::config_dir()?;
     if tessel_host::defaults::ensure(&dir)? {
         tracing::info!("wrote default config to {}", dir.display());
     }
     let (config, err) = tessel_host::reload::load_initial(&dir);
-    if config.profiles.is_empty() {
-        tracing::info!("no profiles in {} yet", dir.display());
-    }
-    let state = AppState::new(dir, config, paths::default_client_dir())?;
+    let state = AppState::new(dir.clone(), config, tessel_host::embed::client_dir_override())?;
     *state.last_error.lock().unwrap() = err;
-    tessel_host::actions::ActionRunner::install(&state, std::sync::Arc::new(tessel_host::actions::RealBackend::new()?));
-    tessel_host::widgets::install_real(&state);
-    tessel_host::context_watch::spawn(state.clone());
-    let _watch = tessel_host::reload::watch(&state.config_dir, state.clone())?;
+    if let Some(d) = &state.client_dir {
+        tracing::info!("serving the client from {}", d.display());
+    }
+
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().thread_name("tessel-rt").build()?;
+    let reload_watch = {
+        let _rt = rt.enter();
+        tessel_host::actions::ActionRunner::install(&state, Arc::new(tessel_host::actions::RealBackend::new()?));
+        tessel_host::widgets::install_real(&state);
+        tessel_host::context_watch::spawn(state.clone());
+        tessel_host::reload::watch(&state.config_dir, state.clone())?
+    };
+    let mdns = tessel_host::mdns::advertise(o.lan_port);
+    let ip = tessel_host::mdns::lan_ips().first().copied();
+    if ip.is_none() {
+        tracing::warn!("no LAN address found; phones can't reach this PC until it joins a network");
+    }
+    let ip = ip.unwrap_or(std::net::Ipv4Addr::LOCALHOST);
     let (code, _) = state.pairing.current();
-    tracing::info!("pair code: {code}");
-    let lan: SocketAddr = "0.0.0.0:7420".parse()?;
-    let lo: SocketAddr = "127.0.0.1:7421".parse()?;
-    server::run(state, lan, lo).await
+    tracing::info!("pair page {pair_url} — or open http://{ip}:{}/ on the phone and enter {code}", o.lan_port);
+
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let result = if o.tray {
+        let quit = tray::QuitHandle::current();
+        let server = {
+            let (st, rt) = (state.clone(), rt.handle().clone());
+            std::thread::Builder::new().name("tessel-server".into()).spawn(move || {
+                let r = rt.block_on(server::run(st, lan, lo, stop_rx));
+                quit.quit(); // if the server stops on its own, take the tray down too
+                r
+            })?
+        };
+        rt.spawn(async move {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                quit.quit();
+            }
+        });
+        if state.devices.is_empty() {
+            let _ = tessel_host::actions::system::open_url(&pair_url);
+        }
+        let tray_result = tray::run(tray::TrayConfig { pair_url, config_dir: dir }, quit);
+        tracing::info!("quitting");
+        state.shutdown();
+        let _ = stop_tx.send(true);
+        let server_result = server.join().unwrap_or_else(|_| Err(anyhow::anyhow!("server thread panicked")));
+        server_result.and(tray_result)
+    } else {
+        let st = state.clone();
+        rt.block_on(async move {
+            tokio::spawn(async move {
+                if tokio::signal::ctrl_c().await.is_ok() {
+                    tracing::info!("Ctrl+C: quitting");
+                    st.shutdown();
+                    let _ = stop_tx.send(true);
+                }
+            });
+            server::run(state.clone(), lan, lo, stop_rx).await
+        })
+    };
+    drop(reload_watch);
+    drop(mdns);
+    // Dropping the remaining tasks drops their key guards, releasing any held keys.
+    rt.shutdown_timeout(Duration::from_secs(1));
+    result
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let console = attach_console();
+    let cmd = match parse(&args) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}\n\n{USAGE}");
+            if !console {
+                tray::message_box(&format!("{e}\n\n{USAGE}"), true);
+            }
+            std::process::exit(2);
+        }
+    };
+    let (result, gui) = match cmd {
+        Cmd::Help => {
+            println!("{USAGE}");
+            (Ok(()), false)
+        }
+        Cmd::InstallHooks { settings } => (install_hooks(settings), !console),
+        Cmd::Run(o) => {
+            let tray = o.tray;
+            (run(o, console), tray)
+        }
+    };
+    if let Err(e) = result {
+        tracing::error!("{e:#}");
+        eprintln!("error: {e:#}");
+        if gui {
+            tray::message_box(&format!("Tessel couldn't start:\n\n{e:#}"), true);
+        }
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(args: &[&str]) -> Result<Cmd, String> {
+        parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn defaults_run_with_tray() {
+        assert_eq!(p(&[]), Ok(Cmd::Run(RunOpts { tray: true, config_dir: None, lan_port: 7420, loopback_port: 7421 })));
+    }
+
+    #[test]
+    fn headless_with_dir_and_ports() {
+        let got = p(&["--no-tray", "--config-dir", "C:\\t\\cfg", "--lan-port", "17420", "--loopback-port", "17421"]);
+        assert_eq!(
+            got,
+            Ok(Cmd::Run(RunOpts { tray: false, config_dir: Some("C:\\t\\cfg".into()), lan_port: 17420, loopback_port: 17421 }))
+        );
+    }
+
+    #[test]
+    fn install_hooks_forms() {
+        assert_eq!(p(&["install-hooks"]), Ok(Cmd::InstallHooks { settings: None }));
+        assert_eq!(p(&["install-hooks", "--settings", "x.json"]), Ok(Cmd::InstallHooks { settings: Some("x.json".into()) }));
+        assert!(p(&["install-hooks", "--bogus"]).is_err());
+    }
+
+    #[test]
+    fn bad_args_rejected() {
+        assert!(p(&["--config-dir"]).is_err());
+        assert!(p(&["--lan-port", "0"]).is_err());
+        assert!(p(&["--lan-port", "abc"]).is_err());
+        assert!(p(&["--lan-port", "7421"]).is_err()); // same as loopback
+        assert!(p(&["serve"]).is_err());
+        assert_eq!(p(&["--help"]), Ok(Cmd::Help));
+    }
 }

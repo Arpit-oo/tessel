@@ -56,7 +56,8 @@ pub(super) fn launch(path: &str, args: &[String]) -> anyhow::Result<()> {
     shell_open(path, (!args.is_empty()).then_some(joined.as_str()))
 }
 
-pub(super) fn open_url(u: &str) -> anyhow::Result<()> {
+/// Open a URL, file or folder with its default handler.
+pub fn open_url(u: &str) -> anyhow::Result<()> {
     shell_open(u, None)
 }
 

@@ -9,8 +9,3 @@ pub fn config_dir() -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
-
-/// Built client (`client/dist`) relative to the workspace root. Task 12 replaces this with an embedded copy.
-pub fn default_client_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../client/dist")
-}

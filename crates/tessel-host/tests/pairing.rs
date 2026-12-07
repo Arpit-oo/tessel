@@ -104,15 +104,6 @@ async fn loopback_route_not_on_lan() {
 }
 
 #[tokio::test]
-async fn root_serves_placeholder_without_client() {
-    let dir = tempfile::tempdir().unwrap();
-    let h = spawn_test(dir.path()).await;
-    let (status, body) = http(h.lan, "GET", "/", "", "").await;
-    assert_eq!(status, 200);
-    assert!(body.contains("client not built"));
-}
-
-#[tokio::test]
 async fn loopback_rejects_foreign_host_header() {
     let dir = tempfile::tempdir().unwrap();
     let h = spawn_test(dir.path()).await;

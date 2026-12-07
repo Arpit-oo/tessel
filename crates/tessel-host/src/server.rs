@@ -8,20 +8,21 @@ use axum::{
     http::{header, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::{get, post},
+    routing::{any, get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::net::TcpListener;
-use tower_http::services::ServeDir;
+use tokio::sync::watch;
 
 type Shared = Arc<AppState>;
 
-const NO_CLIENT_HTML: &str =
-    "<!doctype html><meta charset=utf-8><title>Tessel</title><body style=\"font-family:sans-serif;background:#111;color:#eee;padding:2em\"><h1>Tessel host running</h1><p>client not built</p>";
+/// After shutdown is requested, open connections (e.g. a hook's long-poll) get this long to finish.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Deserialize)]
 struct PairReq {
@@ -119,12 +120,17 @@ async fn loopback_only(
     }
 }
 
-fn with_client(router: Router, client_dir: &Path) -> Router {
-    if client_dir.is_dir() {
-        router.fallback_service(ServeDir::new(client_dir))
-    } else {
-        router.route("/", get(|| async { Html(NO_CLIENT_HTML) }))
-    }
+/// The pair page (QR + code) for a phone on the LAN listener at `lan_port`.
+async fn pair_page(st: Shared, lan_port: u16) -> Response {
+    let (code, expires_in_s) = st.pairing.current();
+    let ips = crate::mdns::lan_ips();
+    let html = crate::pair_page::render(&crate::pair_page::PairInfo { code: &code, expires_in_s, ips: &ips, lan_port });
+    ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response()
+}
+
+/// Embedded static files on loopback (the pair page's font).
+async fn loopback_asset(axum::extract::Path(path): axum::extract::Path<String>) -> Response {
+    crate::embed::file(&format!("assets/{path}")).unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
 pub fn lan_router(st: Shared) -> Router {
@@ -132,8 +138,11 @@ pub fn lan_router(st: Shared) -> Router {
         .route("/api/pair", post(pair))
         .route("/api/whoami", get(whoami))
         .route("/ws", get(ws_handler))
+        // Unknown API paths are 404, not the client's SPA fallback.
+        .route("/api/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
+        .route("/hooks/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
         .with_state(st.clone());
-    with_client(r, &st.client_dir)
+    crate::embed::with_client(r, st.client_dir.as_ref())
 }
 
 /// Status hook: update the session store. Fire-and-forget for the hook.
@@ -161,8 +170,11 @@ async fn hook_permission(State(st): State<Shared>, body: Bytes) -> Response {
     Json(DecisionResp { decision }).into_response()
 }
 
-pub fn loopback_router(st: Shared, port: u16) -> Router {
+/// Loopback-only routes on `port`; `lan_port` is the LAN listener's port (for the pair URL).
+pub fn loopback_router(st: Shared, port: u16, lan_port: u16) -> Router {
     Router::new()
+        .route("/pair", get(move |State(st): State<Shared>| pair_page(st, lan_port)))
+        .route("/assets/{*path}", get(loopback_asset))
         .route("/api/pair-code", get(pair_code))
         .route("/hooks/status", post(hook_status))
         .route("/hooks/permission", post(hook_permission))
@@ -170,18 +182,37 @@ pub fn loopback_router(st: Shared, port: u16) -> Router {
         .layer(middleware::from_fn_with_state(port, loopback_only))
 }
 
-async fn serve(st: Shared, lan: TcpListener, lo: TcpListener) -> anyhow::Result<()> {
+/// Serve both listeners until `stop` turns true, then allow [`SHUTDOWN_GRACE`] for open requests.
+async fn serve(st: Shared, lan: TcpListener, lo: TcpListener, stop: watch::Receiver<bool>) -> anyhow::Result<()> {
+    let lan_port = lan.local_addr()?.port();
     let lan_app = lan_router(st.clone()).into_make_service_with_connect_info::<SocketAddr>();
-    let lo_app = loopback_router(st, lo.local_addr()?.port()).into_make_service_with_connect_info::<SocketAddr>();
-    tokio::try_join!(axum::serve(lan, lan_app), axum::serve(lo, lo_app))?;
+    let lo_app = loopback_router(st, lo.local_addr()?.port(), lan_port).into_make_service_with_connect_info::<SocketAddr>();
+    let stopped = |mut rx: watch::Receiver<bool>| async move {
+        let _ = rx.wait_for(|v| *v).await;
+    };
+    let servers = async {
+        tokio::try_join!(
+            axum::serve(lan, lan_app).with_graceful_shutdown(stopped(stop.clone())),
+            axum::serve(lo, lo_app).with_graceful_shutdown(stopped(stop.clone()))
+        )
+    };
+    tokio::select! {
+        r = servers => { r?; }
+        _ = async { stopped(stop.clone()).await; tokio::time::sleep(SHUTDOWN_GRACE).await } => {
+            tracing::info!("open connections did not close in {SHUTDOWN_GRACE:?}; dropping them");
+        }
+    }
     Ok(())
 }
 
-pub async fn run(st: Shared, lan_addr: SocketAddr, loop_addr: SocketAddr) -> anyhow::Result<()> {
-    let lan = TcpListener::bind(lan_addr).await?;
-    let lo = TcpListener::bind(loop_addr).await?;
+/// Serve on already-bound listeners (bound by the caller so it can detect a second instance)
+/// until `stop` turns true.
+pub async fn run(st: Shared, lan: std::net::TcpListener, lo: std::net::TcpListener, stop: watch::Receiver<bool>) -> anyhow::Result<()> {
+    lan.set_nonblocking(true)?;
+    lo.set_nonblocking(true)?;
+    let (lan, lo) = (TcpListener::from_std(lan)?, TcpListener::from_std(lo)?);
     tracing::info!("LAN listener on {}, loopback listener on {}", lan.local_addr()?, lo.local_addr()?);
-    serve(st, lan, lo).await
+    serve(st, lan, lo, stop).await
 }
 
 pub struct TestHost {
@@ -195,15 +226,25 @@ pub struct TestHost {
 /// Start a host on ephemeral loopback ports. Writes the default config if `config_dir` has none,
 /// loads it (empty config if invalid) and hot-reloads it. The server runs until the runtime ends.
 pub async fn spawn_test(config_dir: &Path) -> TestHost {
+    spawn_test_with_client(config_dir, None).await
+}
+
+/// [`spawn_test`] serving the client from `client_dir` instead of the embedded copy.
+pub async fn spawn_test_with_client(config_dir: &Path, client_dir: Option<PathBuf>) -> TestHost {
     crate::defaults::ensure(config_dir).expect("default config");
     let (config, err) = crate::reload::load_initial(config_dir);
-    let state = AppState::new(config_dir.to_path_buf(), config, config_dir.join("no-client")).expect("state");
+    let state = AppState::new(config_dir.to_path_buf(), config, client_dir).expect("state");
     *state.last_error.lock().unwrap() = err;
     let watch = crate::reload::watch(config_dir, state.clone()).expect("watch");
     let lan = TcpListener::bind("127.0.0.1:0").await.expect("bind lan");
     let lo = TcpListener::bind("127.0.0.1:0").await.expect("bind lo");
     let (lan_a, lo_a) = (lan.local_addr().unwrap(), lo.local_addr().unwrap());
     let pair_code = state.pairing.current().0;
-    tokio::spawn(serve(state.clone(), lan, lo));
+    let (stop_tx, stop) = watch::channel(false);
+    let st = state.clone();
+    tokio::spawn(async move {
+        let _keep = stop_tx; // never signalled: runs until the runtime ends
+        serve(st, lan, lo, stop).await
+    });
     TestHost { lan: lan_a, lo: lo_a, pair_code, state, _watch: Some(watch) }
 }

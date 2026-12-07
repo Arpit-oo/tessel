@@ -17,8 +17,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// Let every unlocked session follow the context rule for `exe`; sessions whose profile changed
-/// are marked dirty (so they push a new snapshot). Returns how many changed.
+/// are marked dirty (so they push a new snapshot). The exe is remembered for sessions that start
+/// later. Returns how many changed.
 pub fn apply_foreground(state: &AppState, exe: &str) -> usize {
+    *state.foreground.lock().unwrap() = Some(exe.to_string());
     let cfg = state.config.load();
     let sessions: Vec<_> = state.sessions.lock().unwrap().values().cloned().collect();
     let mut changed = 0;

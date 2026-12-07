@@ -60,7 +60,7 @@ fn write_config(dir: &std::path::Path) {
 fn state(dir: &std::path::Path) -> Arc<AppState> {
     write_config(dir);
     let cfg = tessel_core::load_dir(dir).unwrap();
-    AppState::new(dir.to_path_buf(), cfg, dir.join("no-client")).unwrap()
+    AppState::new(dir.to_path_buf(), cfg, None).unwrap()
 }
 
 fn session(st: &AppState) -> (Arc<Session>, UnboundedReceiver<Out>) {

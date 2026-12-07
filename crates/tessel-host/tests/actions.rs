@@ -368,3 +368,29 @@ async fn session_end_aborts_in_flight_actions_and_releases_keys() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(b.calls().len(), 4, "the delayed text step must never run");
 }
+
+/// Quitting the host aborts in-flight actions (releasing held keys) while devices are connected.
+#[tokio::test]
+async fn host_shutdown_aborts_in_flight_actions() {
+    let d = tempfile::tempdir().unwrap();
+    let (h, mut ws) = connect(d.path()).await;
+    let b = Arc::new(RecordingBackend::new());
+    let runner = ActionRunner::new(&h.state, b.clone());
+    h.state.set_handler(runner.clone());
+    expect(&mut ws, "snapshot").await;
+    let sid = *h.state.sessions.lock().unwrap().keys().next().unwrap();
+    press(&mut ws, "home/2,0").await; // hotkey, then a 60 s wait
+    wait_for(&b, 4).await;
+    assert_eq!(runner.in_flight(sid), 1);
+    h.state.shutdown();
+    for _ in 0..300 {
+        if runner.in_flight(sid) == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(runner.in_flight(sid), 0);
+    let downs = b.calls().iter().filter(|c| matches!(c, Call::KeyDown(_))).count();
+    let ups = b.calls().iter().filter(|c| matches!(c, Call::KeyUp(_))).count();
+    assert_eq!(downs, ups, "every pressed key released");
+}

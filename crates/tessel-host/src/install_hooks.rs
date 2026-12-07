@@ -114,6 +114,25 @@ pub fn install(settings_path: &Path, hook_exe: &Path) -> anyhow::Result<Outcome>
     Ok(Outcome::Written { backup })
 }
 
+/// [`install`], then describe the outcome for a person (shown by the CLI and the tray).
+pub fn install_and_describe(settings_path: &Path, hook_exe: &Path) -> anyhow::Result<String> {
+    let mut lines = Vec::new();
+    if !hook_exe.exists() {
+        lines.push(format!("Warning: {} not found; hooks will do nothing until it is there.", hook_exe.display()));
+    }
+    match install(settings_path, hook_exe)? {
+        Outcome::Unchanged => lines.push(format!("Tessel hooks already installed in {}", settings_path.display())),
+        Outcome::Written { backup } => {
+            lines.push(format!("Installed Tessel hooks in {}", settings_path.display()));
+            if let Some(b) = backup {
+                lines.push(format!("Backup: {}", b.display()));
+            }
+        }
+    }
+    Ok(lines.join("
+"))
+}
+
 fn write_backup(settings_path: &Path, bytes: &[u8]) -> anyhow::Result<PathBuf> {
     let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let name = settings_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

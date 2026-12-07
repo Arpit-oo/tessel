@@ -74,3 +74,12 @@ async fn same_exe_twice_no_extra_push() {
     // Unmatched exes leave the profile alone.
     assert_eq!(apply_foreground(&h.state, "notepad.exe"), 0);
 }
+
+/// A device that connects after the foreground app changed starts on that app's profile.
+#[tokio::test]
+async fn new_device_follows_current_foreground() {
+    let (_d, h) = host().await;
+    assert_eq!(apply_foreground(&h.state, "Code.exe"), 0); // nobody connected yet
+    let mut ws = connect(&h, "late").await;
+    assert_eq!(snapshot(&mut ws, 3).await.unwrap()["profile"], "coding");
+}

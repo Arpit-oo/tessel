@@ -3,11 +3,15 @@ name = "tessel-host"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "tessel"
+path = "src/main.rs"
+
 [dependencies]
 tessel-core = { path = "../tessel-core" }
 axum = { version = "0.8", features = ["ws"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
-tower-http = { version = "0.6", features = ["fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
+tower-http = { version = "0.6", features = ["compression-br", "compression-gzip", "fs"] }
 arc-swap = "1"
 rand = "0.9"
 sha2 = "0.10"
@@ -16,17 +20,22 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 tracing = "0.1"
-tracing-subscriber = "0.3"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
 notify = "8"
 enigo = { version = "0.6.1", default-features = false }
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Security", "Win32_System_Threading", "Win32_System_Power", "Win32_System_Shutdown", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Accessibility", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Foundation", "Media_Control", "Storage_Streams"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Security", "Win32_System_Threading", "Win32_System_Power", "Win32_System_Shutdown", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Accessibility", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Console", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Foundation", "Media_Control", "Storage_Streams"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "bmp"] }
 base64 = "0.23.1"
 sysinfo = "0.40.5"
 nvml-wrapper = "0.13.0"
 cpal = "0.18.2"
 rustfft = "6.4.1"
+rust-embed = { version = "8.14.0", features = ["mime-guess"] }
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+tray-icon = "0.28.0"
+mdns-sd = "0.22.1"
+if-addrs = "0.15"
 
 [features]
 # Exposes RecordingBackend to integration tests.
