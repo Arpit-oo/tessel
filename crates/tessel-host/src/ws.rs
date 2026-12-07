@@ -6,7 +6,7 @@ use axum::extract::ws::{Message, WebSocket};
 use std::sync::Arc;
 use std::time::Duration;
 use tessel_core::config::Action;
-use tessel_core::{build_snapshot, tile_by_id, NavCmd, Screen, Snapshot};
+use tessel_core::{build_snapshot, Banner, tile_by_id, NavCmd, Screen, Snapshot};
 
 /// Snapshot pushes are coalesced over this window.
 const SNAPSHOT_DEBOUNCE: Duration = Duration::from_millis(16);
@@ -55,7 +55,8 @@ fn snapshot_for(st: &AppState, sess: &Session) -> Snapshot {
     let fallback = st.start_profile(&sess.device);
     let mut nav = sess.nav.lock().unwrap();
     nav.repair(&cfg, &fallback);
-    build_snapshot(&cfg, &nav, &[], 0)
+    let banners: Vec<Banner> = st.last_error.lock().unwrap().iter().cloned().collect();
+    build_snapshot(&cfg, &nav, &banners, 0)
 }
 
 fn handle_text(st: &AppState, sess: &Session, text: &str) {

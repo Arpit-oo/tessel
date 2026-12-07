@@ -140,16 +140,84 @@ async fn bad_edit_keeps_old_and_banners() {
     let mut ws = connect(&h, "a").await;
     expect(&mut ws, "snapshot", 3).await;
     std::fs::write(d.path().join("profiles/home.toml"), "name = \"Home\"\ngrid = = 3\n").unwrap();
-    let b = expect(&mut ws, "banner", 3).await;
+    let s = expect_snapshot_where(&mut ws, |s| !s["banners"].as_array().unwrap().is_empty()).await;
+    let b = &s["banners"][0];
     assert_eq!(b["level"], "error");
     let text = b["text"].as_str().unwrap();
     assert!(text.starts_with("profiles/home.toml:2 "), "{text}");
-    // Old config still serves: a fresh nav change shows the old profile intact.
+    // Old config still serves.
+    assert_eq!(s["profile"], "home");
+    assert_eq!(s["tiles"][0]["label"], "Go");
     say(&mut ws, json!({"t":"nav","cmd":"toggle_lock"})).await;
     let s = expect(&mut ws, "snapshot", 3).await;
-    assert_eq!(s["profile"], "home");
     assert_eq!(s["locked"], true);
+    assert_eq!(s["profile"], "home");
     assert_eq!(s["tiles"][0]["label"], "Go");
+}
+
+/// Next snapshot satisfying `pred`, within 3 s.
+async fn expect_snapshot_where(ws: &mut Ws, pred: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..10 {
+        let s = expect(ws, "snapshot", 3).await;
+        if pred(&s) {
+            return s;
+        }
+    }
+    panic!("no matching snapshot");
+}
+
+fn no_banners(s: &Value) -> bool {
+    s["banners"].as_array().unwrap().is_empty()
+}
+
+#[tokio::test]
+async fn late_device_sees_config_error() {
+    let (d, h) = host().await;
+    let mut early = connect(&h, "a").await;
+    expect(&mut early, "snapshot", 3).await;
+    std::fs::write(d.path().join("profiles/home.toml"), "name = \"Home\"
+grid = = 3
+").unwrap();
+    expect_snapshot_where(&mut early, |s| !no_banners(s)).await;
+    let mut late = connect(&h, "b").await;
+    let s = expect(&mut late, "snapshot", 3).await;
+    assert_eq!(s["banners"][0]["level"], "error");
+    assert_eq!(s["profile"], "home");
+    assert_eq!(s["tiles"][0]["label"], "Go");
+}
+
+#[tokio::test]
+async fn fixing_file_clears_banner() {
+    let (d, h) = host().await;
+    let mut ws = connect(&h, "a").await;
+    expect(&mut ws, "snapshot", 3).await;
+    std::fs::write(d.path().join("profiles/home.toml"), "name = \"Home\"
+grid = = 3
+").unwrap();
+    expect_snapshot_where(&mut ws, |s| !no_banners(s)).await;
+    // Fix back to the identical previous content: banner must still clear.
+    std::fs::write(d.path().join("profiles/home.toml"), home("Go")).unwrap();
+    let s = expect_snapshot_where(&mut ws, no_banners).await;
+    assert_eq!(s["tiles"][0]["label"], "Go");
+}
+
+#[tokio::test]
+async fn startup_with_invalid_config_shows_banner() {
+    let dir = tempfile::tempdir().unwrap();
+    write_cfg(dir.path());
+    std::fs::write(dir.path().join("profiles/home.toml"), "name = \"Home\"
+grid = = 3
+").unwrap();
+    let h = spawn_test(dir.path()).await;
+    let mut ws = connect(&h, "a").await;
+    let s = expect(&mut ws, "snapshot", 3).await;
+    assert_eq!(s["banners"][0]["level"], "error");
+    assert!(s["banners"][0]["text"].as_str().unwrap().starts_with("profiles/home.toml:2 "));
+    // Fixing the file recovers.
+    std::fs::write(dir.path().join("profiles/home.toml"), home("Go")).unwrap();
+    let s = expect_snapshot_where(&mut ws, no_banners).await;
+    assert_eq!(s["profile"], "home");
+    assert_eq!(s["tiles"].as_array().unwrap().len(), 3);
 }
 
 #[tokio::test]

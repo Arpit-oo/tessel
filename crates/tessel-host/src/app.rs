@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use tessel_core::{Config, NavState};
+use tessel_core::{Banner, Config, NavState};
 use tokio::sync::{mpsc, Notify};
 
 /// One WebSocket connection. Two connections from the same device are two independent sessions.
@@ -65,6 +65,8 @@ pub struct AppState {
     pub sessions: Mutex<HashMap<u64, Arc<Session>>>,
     /// Directory served at `/` when it exists.
     pub client_dir: PathBuf,
+    /// Current config error, shown as a banner in every snapshot until a load succeeds.
+    pub last_error: Mutex<Option<Banner>>,
     next_session: AtomicU64,
     handler: RwLock<Arc<dyn ClientHandler>>,
 }
@@ -79,6 +81,7 @@ impl AppState {
             pairing: Pairing::new(),
             sessions: Mutex::new(HashMap::new()),
             client_dir,
+            last_error: Mutex::new(None),
             next_session: AtomicU64::new(1),
             handler: RwLock::new(Arc::new(LogOnly)),
         }))
@@ -164,6 +167,12 @@ impl AppState {
         for s in self.all_sessions() {
             s.mark_dirty();
         }
+    }
+
+    /// Set or clear the config-error banner and refresh every session.
+    pub fn set_config_error(&self, e: Option<Banner>) {
+        *self.last_error.lock().unwrap() = e;
+        self.refresh_all();
     }
 
     pub fn banner_all(&self, level: &str, text: impl Into<String>) {

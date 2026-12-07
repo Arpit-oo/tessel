@@ -158,8 +158,9 @@ pub struct TestHost {
 /// loads it (empty config if invalid) and hot-reloads it. The server runs until the runtime ends.
 pub async fn spawn_test(config_dir: &Path) -> TestHost {
     crate::defaults::ensure(config_dir).expect("default config");
-    let config = tessel_core::load_dir(config_dir).unwrap_or_default();
+    let (config, err) = crate::reload::load_initial(config_dir);
     let state = AppState::new(config_dir.to_path_buf(), config, config_dir.join("no-client")).expect("state");
+    *state.last_error.lock().unwrap() = err;
     let watch = crate::reload::watch(config_dir, state.clone()).expect("watch");
     let lan = TcpListener::bind("127.0.0.1:0").await.expect("bind lan");
     let lo = TcpListener::bind("127.0.0.1:0").await.expect("bind lo");

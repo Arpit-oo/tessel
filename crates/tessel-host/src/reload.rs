@@ -4,7 +4,7 @@ use notify::{RecursiveMode, Watcher};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use tessel_core::ConfigError;
+use tessel_core::{Banner, ConfigError};
 use tokio::sync::mpsc;
 
 const DEBOUNCE: Duration = Duration::from_millis(200);
@@ -34,12 +34,28 @@ pub fn error_text(dir: &Path, e: &ConfigError) -> String {
     }
 }
 
-/// Re-read the config now. On success swap it in and refresh every session; on failure keep the
-/// old config and broadcast an error banner.
+/// Load the config at startup. An invalid config yields an empty one plus the error banner to show.
+pub fn load_initial(dir: &Path) -> (tessel_core::Config, Option<Banner>) {
+    match tessel_core::load_dir(dir) {
+        Ok(c) => (c, None),
+        Err(e) => {
+            tracing::error!("invalid config, starting empty: {e}");
+            (tessel_core::Config::default(), Some(error_banner(dir, &e)))
+        }
+    }
+}
+
+pub fn error_banner(dir: &Path, e: &ConfigError) -> Banner {
+    Banner { level: "error".into(), text: error_text(dir, e) }
+}
+
+/// Re-read the config now. On success swap it in and clear any error; on failure keep the old
+/// config and show the error as a banner in every snapshot.
 pub fn reload_now(st: &AppState) {
     match tessel_core::load_dir(&st.config_dir) {
         Ok(cfg) => {
-            if **st.config.load() != cfg {
+            let had_error = st.last_error.lock().unwrap().take().is_some();
+            if had_error || **st.config.load() != cfg {
                 tracing::info!("config reloaded");
                 st.config.store(Arc::new(cfg));
                 st.refresh_all();
@@ -47,7 +63,7 @@ pub fn reload_now(st: &AppState) {
         }
         Err(e) => {
             tracing::error!("config error, keeping previous config: {e}");
-            st.banner_all("error", error_text(&st.config_dir, &e));
+            st.set_config_error(Some(error_banner(&st.config_dir, &e)));
         }
     }
 }
