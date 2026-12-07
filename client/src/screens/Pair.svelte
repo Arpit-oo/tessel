@@ -46,15 +46,22 @@
     if (code.length === 6) void submit();
   }
 
-  onMount(() => {
+  /** `#pair=<code>` (QR link): take the code, clean the URL, submit. */
+  function fromHash(): boolean {
     const m = /(?:^#|&)pair=(\d{6})\b/.exec(location.hash);
-    if (m) {
-      history.replaceState(null, '', location.pathname + location.search);
-      code = m[1];
-      void submit();
-    } else {
-      input?.focus();
-    }
+    if (!m) return false;
+    history.replaceState(null, '', location.pathname + location.search);
+    code = m[1];
+    void submit();
+    return true;
+  }
+
+  onMount(() => {
+    if (!fromHash()) input?.focus();
+    // A QR link opened in this tab while it already shows Pair only changes the hash.
+    const onHash = () => void fromHash();
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
   });
 </script>
 

@@ -32,10 +32,17 @@
   let pressing = $state<Record<string, boolean>>({});
   let closeActive = $state(false);
 
+  // Forget decisions for cards the host no longer lists.
+  $effect(() => {
+    const live = new Set(pending.map((p) => p.req_id));
+    for (const id of Object.keys(sent)) if (!live.has(id)) delete sent[id];
+  });
+
   const waiting = $derived(pending.filter((p) => p.state === 'pending').length);
 
   function decide(p: Pending, allow: boolean) {
-    if (sent[p.req_id]) return;
+    // A hold that started just before expiry may finish after it: send nothing, show nothing.
+    if (sent[p.req_id] || p.state !== 'pending' || p.expires_at_ms <= hostNow(offset)) return;
     sent[p.req_id] = allow ? 'allow' : 'deny';
     buzz('press');
     send({ t: 'agent_decision', req_id: p.req_id, allow });
@@ -350,7 +357,8 @@
     transform: scaleX(0);
     transition: transform 200ms var(--ease-out);
   }
-  .allow.hold.active .fill { transform: scaleX(1); transition: transform var(--hold-ms) linear; }
+  /* !important beats the reduced-motion override: the bar must track the real hold time. */
+  .allow.hold.active .fill { transform: scaleX(1); transition: transform var(--hold-ms) linear !important; }
   .ring, .btn-label { position: relative; }
   .ring :global(.fill) { stroke: white; }
 

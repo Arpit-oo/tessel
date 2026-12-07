@@ -151,3 +151,14 @@ async fn http_host(addr: SocketAddr, host: &str, extra: &str, path: &str) -> (u1
     let text = String::from_utf8_lossy(&buf).into_owned();
     (text.split(' ').nth(1).unwrap().parse().unwrap(), text)
 }
+
+/// Browsers cannot read the status of a failed WebSocket handshake; the client asks this instead.
+#[tokio::test]
+async fn whoami_rejects_bad_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = spawn_test(dir.path()).await;
+    let token = token_of(&pair(h.lan, &h.pair_code).await.1);
+    assert_eq!(http(h.lan, "GET", &format!("/api/whoami?token={token}"), "", "").await.0, 204);
+    assert_eq!(http(h.lan, "GET", "/api/whoami?token=bogus", "", "").await.0, 401);
+    assert_eq!(http(h.lan, "GET", "/api/whoami", "", "").await.0, 401);
+}

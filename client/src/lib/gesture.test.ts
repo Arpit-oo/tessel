@@ -108,4 +108,37 @@ describe('press tracker', () => {
     t.up(4050);
     expect(events).toEqual([{ tile: 's', kind: 'tap' }]);
   });
+
+  it('cancel_drops_pending_double_tap', () => {
+    const { t, events } = setup({ d: { tap: true, double: true } });
+    t.down('d', 0, 0, 0);
+    t.up(50);
+    t.cancel(); // e.g. level change or pointercancel inside the double-tap window
+    vi.advanceTimersByTime(1000);
+    expect(events).toEqual([]);
+  });
+
+  it('long_and_hold_on_same_tile', () => {
+    const { t, events } = setup({ a: { tap: true, long: true, hold: true } });
+    // Lift between 500 and 800 ms → long (not at 500 ms: hold may still come).
+    t.down('a', 0, 0, 0);
+    vi.advanceTimersByTime(600);
+    expect(events).toEqual([]);
+    t.up(600);
+    expect(events).toEqual([{ tile: 'a', kind: 'long' }]);
+
+    // Kept down to 800 ms → hold only.
+    events.length = 0;
+    t.down('a', 0, 0, 1000);
+    vi.advanceTimersByTime(800);
+    t.up(1900);
+    vi.advanceTimersByTime(500);
+    expect(events).toEqual([{ tile: 'a', kind: 'hold' }]);
+
+    // Short press → tap.
+    events.length = 0;
+    t.down('a', 0, 0, 3000);
+    t.up(3100);
+    expect(events).toEqual([{ tile: 'a', kind: 'tap' }]);
+  });
 });

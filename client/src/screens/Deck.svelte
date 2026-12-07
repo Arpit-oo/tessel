@@ -19,12 +19,19 @@
   const rows = $derived(Math.max(1, snap.grid.rows));
   const gap = $derived(snap.theme.gap);
 
-  /* Cells fill the stage, but never get absurdly tall (phone portrait) or wide (tablet landscape). */
+  /*
+   * Cells fill the stage. Landscape keeps them near square (h ≤ 1.15w, w ≤ 1.6h); portrait lets
+   * rows stretch to use the height, up to h = 1.6w, and centres what is left.
+   */
+  const MAX_TALL_LANDSCAPE = 1.15;
+  const MAX_TALL_PORTRAIT = 1.6;
+  const MAX_WIDE = 1.6;
   const cell = $derived.by(() => {
     let w = (stageW - gap * (cols - 1)) / cols;
     let h = (stageH - gap * (rows - 1)) / rows;
-    if (h > w * 1.15) h = w * 1.15;
-    if (w > h * 1.6) w = h * 1.6;
+    const maxTall = stageH > stageW ? MAX_TALL_PORTRAIT : MAX_TALL_LANDSCAPE;
+    if (h > w * maxTall) h = w * maxTall;
+    if (w > h * MAX_WIDE) w = h * MAX_WIDE;
     return { w: Math.max(0, Math.floor(w)), h: Math.max(0, Math.floor(h)) };
   });
 
@@ -66,7 +73,7 @@
 
   // Moves and lifts are followed on window so the press keeps tracking wherever the finger goes.
   function down(e: PointerEvent) {
-    if (pointer != null) return; // one finger drives the deck
+    if (pointer != null || e.button !== 0) return; // one finger (or primary button) drives the deck
     pointer = e.pointerId;
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);

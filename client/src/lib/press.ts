@@ -41,7 +41,7 @@ export const pressable: Action<HTMLElement, PressableOpts> = (el, initial) => {
     window.removeEventListener('pointercancel', cancel);
   }
   const down = (e: PointerEvent) => {
-    if (pointer != null || o.disabled) return;
+    if (pointer != null || o.disabled || e.button !== 0) return; // primary button / touch only
     pointer = e.pointerId;
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);

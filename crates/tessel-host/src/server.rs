@@ -75,6 +75,15 @@ async fn ws_handler(
     }
 }
 
+/// Token check for the client: a browser cannot read the status of a failed WebSocket handshake,
+/// so after one it asks here whether its token was revoked. 204 = valid, 401 = unknown.
+async fn whoami(State(st): State<Shared>, Query(q): Query<WsQuery>) -> StatusCode {
+    match q.token.as_deref().and_then(|t| st.devices.verify(t)) {
+        Some(_) => StatusCode::NO_CONTENT,
+        None => StatusCode::UNAUTHORIZED,
+    }
+}
+
 #[derive(Serialize)]
 struct PairCodeResp {
     code: String,
@@ -121,6 +130,7 @@ fn with_client(router: Router, client_dir: &Path) -> Router {
 pub fn lan_router(st: Shared) -> Router {
     let r = Router::new()
         .route("/api/pair", post(pair))
+        .route("/api/whoami", get(whoami))
         .route("/ws", get(ws_handler))
         .with_state(st.clone());
     with_client(r, &st.client_dir)

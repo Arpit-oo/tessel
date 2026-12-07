@@ -30,12 +30,12 @@ function wsUrl(token: string): string {
 }
 
 /**
- * Browsers hide the HTTP status of a failed WebSocket handshake, so after a handshake failure
- * ask over plain HTTP: the host checks the token before the upgrade and answers 401 for a bad one.
+ * Browsers hide the HTTP status of a failed WebSocket handshake, so after a handshake failure ask
+ * `GET /api/whoami?token=` (204 valid, 401 unknown) whether the token was revoked.
  */
 async function tokenRejected(token: string): Promise<boolean> {
   try {
-    const r = await fetch(`/ws?token=${encodeURIComponent(token)}`, { cache: 'no-store' });
+    const r = await fetch(`/api/whoami?token=${encodeURIComponent(token)}`, { cache: 'no-store' });
     return r.status === 401;
   } catch {
     return false; // host unreachable: keep the token and retry

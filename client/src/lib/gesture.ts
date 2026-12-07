@@ -135,8 +135,10 @@ export function createPressTracker(opts: PressOpts): PressTracker {
     if (has.tap) opts.emit({ tile, kind: 'tap' });
   }
 
+  /** Drop everything, including a tap still waiting for a possible second tap. */
   function cancel() {
     clearTimers();
+    if (pendingTap) { clearTimeout(pendingTap.timer); pendingTap = null; }
     cur = null;
     active(null);
   }
