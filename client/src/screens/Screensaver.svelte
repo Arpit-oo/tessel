@@ -75,11 +75,13 @@
   onpointermove={stop}
   onclick={stop}
   oncontextmenu={stop}
-  onkeydown={(e) => { stop(e); onwake(); }}
-  transition:fade={{ duration: 450 }}
+  onkeydown={stop}
+  in:fade={{ duration: 450 }}
+  out:fade={{ duration: 200 }}
+  onoutrostart={(e) => ((e.currentTarget as HTMLElement).style.pointerEvents = 'none')}
 >
   {#if np?.artUrl}
-    {#key np.artHash}<div class="wash" style:background-image="url({np.artUrl})" aria-hidden="true"></div>{/key}
+    {#key np.artHash}<div class="wash" style:background-image={`url("${np.artUrl}")`} aria-hidden="true"></div>{/key}
   {/if}
   <div class="glow" aria-hidden="true"></div>
 

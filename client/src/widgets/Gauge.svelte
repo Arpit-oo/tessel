@@ -5,6 +5,8 @@
 <script module lang="ts">
   /** Recent values per tile, kept across re-mounts (navigation) for the sparkline. */
   const histories = new Map<string, number[]>();
+  /** Last payload appended per tile: a remount (wake, back from agents) must not append it again. */
+  const appended = new Map<string, unknown>();
   const HISTORY = 60;
 </script>
 
@@ -32,7 +34,8 @@
   let history = $state<number[]>(untrack(() => histories.get(id) ?? []));
   $effect(() => {
     const d = data;
-    if (!d) return;
+    if (!d || appended.get(id) === d) return;
+    appended.set(id, d);
     const hostCpu = (d.history as { cpu?: number[] } | undefined)?.cpu;
     let h: number[];
     if (metric === 'cpu' && Array.isArray(hostCpu) && hostCpu.length > 1) {

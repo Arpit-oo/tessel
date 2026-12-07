@@ -66,7 +66,7 @@
     dragging = true;
     const v = Math.round(Math.min(1, Math.max(0, start.v + d / start.len)) * 100) / 100;
     if (v !== local) {
-      if ((v === 0 || v === 1) && local !== v) buzz('press');
+      if (v === 0 || v === 1) buzz('press');
       local = v;
       throttle.push(v);
     }

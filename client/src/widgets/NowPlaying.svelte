@@ -34,7 +34,7 @@
 <div class="np" class:empty={!has} class:playing={np?.playing}>
   {#if np?.artUrl}
     {#key np.artHash}
-      <div class="wash" style:background-image="url({np.artUrl})" aria-hidden="true"></div>
+      <div class="wash" style:background-image={`url("${np.artUrl}")`} aria-hidden="true"></div>
     {/key}
   {/if}
   <div class="scrim" aria-hidden="true"></div>

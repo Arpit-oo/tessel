@@ -5,6 +5,7 @@
   album art). Colours: album-art tint while music with colourful art plays, else the accent.
 -->
 <script lang="ts">
+  import { createFrameLoop } from '../lib/frameLoop';
   import { live, onFrame } from '../lib/live.svelte';
   import { BANDS } from '../lib/widgets';
 
@@ -26,9 +27,6 @@
   const level = new Float32Array(BANDS);
   const target = new Float32Array(BANDS);
   const peak = new Float32Array(BANDS);
-  let lastFrameAt = 0;
-  let raf = 0;
-  let lastT = 0;
   let spin = 0;
 
   // Colours, resolved to rgb so they can be mixed.
@@ -84,18 +82,17 @@
     kick();
   }
 
-  /** Make sure one more frame is drawn (and the loop runs while anything moves). */
+  /**
+   * Draws only while frames arrive or levels are still easing; stops ~250 ms after the stream
+   * goes quiet (host silent, visualizer hidden, screensaver) and restarts on the next frame.
+   */
+  const loop = createFrameLoop({ step, idleMs: 250 });
+  /** Draw once more (resize, colours, art) without waiting for a frame. */
   function kick() {
-    if (!raf && canvas) {
-      lastT = 0;
-      raf = requestAnimationFrame(loop);
-    }
+    if (canvas) loop.kick();
   }
 
-  function loop(t: number) {
-    raf = 0;
-    const dt = lastT ? Math.min(100, t - lastT) : 16;
-    lastT = t;
+  function step(dt: number): boolean {
     const up = 1 - Math.exp(-dt / ATTACK_MS);
     const down = 1 - Math.exp(-dt / RELEASE_MS);
     let moving = false;
@@ -105,12 +102,10 @@
       peak[i] = level[i] > peak[i] ? level[i] : Math.max(0, peak[i] - dt * PEAK_FALL_PER_MS);
       if (level[i] > SETTLED || peak[i] > SETTLED || Math.abs(d) > SETTLED) moving = true;
     }
+    // The record spins only while the loop runs, i.e. while sound is streaming.
     if (playing && art) spin += dt * 0.00012;
     draw();
-    // Frames stop when the host goes silent or hides us: decay to rest, then stop drawing.
-    if (moving || performance.now() - lastFrameAt < 250 || (style === 'radial' && playing && art)) {
-      raf = requestAnimationFrame(loop);
-    }
+    return moving;
   }
 
   /** Band values for `n` bars (48, or pairs averaged to 24 when space is tight). */
@@ -292,14 +287,12 @@
     ro.observe(wrap);
     const off = onFrame((f) => {
       target.set(f);
-      lastFrameAt = performance.now();
-      kick();
+      loop.frame();
     });
     return () => {
       ro.disconnect();
       off();
-      cancelAnimationFrame(raf);
-      raf = 0;
+      loop.stop();
     };
   });
 </script>

@@ -107,11 +107,13 @@
   $effect(() => { if (cardsWaiting) asleep = false; });
   $effect(() => {
     const touch = () => idle.touch();
+    // A key wakes the screensaver too (hardware keyboard, tablet remote): it is never focused.
+    const key = () => { if (asleep) wake(); else idle.touch(); };
     window.addEventListener('pointerdown', touch, true);
-    window.addEventListener('keydown', touch, true);
+    window.addEventListener('keydown', key, true);
     return () => {
       window.removeEventListener('pointerdown', touch, true);
-      window.removeEventListener('keydown', touch, true);
+      window.removeEventListener('keydown', key, true);
       idle.stop();
     };
   });
@@ -189,7 +191,8 @@
     />
     {#if snap.screen === 'agents'}
       <Agents {sessions} {pending} {offset} {send} onclose={() => nav({ open_screen: 'deck' })} />
-    {:else}
+    {:else if !asleep}
+      <!-- Unmounted while the screensaver covers it: nothing animates behind the opaque layer. -->
       <Deck {snap} {send} />
     {/if}
   {/if}
