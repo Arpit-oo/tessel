@@ -243,7 +243,8 @@ impl Agents {
     }
 
     /// A status hook (`SessionStart`, `PreToolUse`, ...). Any event for a session also clears its
-    /// cards: if it is still running, the prompt was answered in the terminal.
+    /// timed-out cards (the prompt was answered in the terminal). Pending cards are left alone:
+    /// subagents and parallel tools send events for the same session while a hook still waits.
     pub fn status(&self, hook: &Value) {
         let tool = || str_field(hook, "tool_name").unwrap_or("?").to_string();
         let state = match str_field(hook, "hook_event_name").unwrap_or("") {
@@ -259,14 +260,7 @@ impl Agents {
             let mut st = self.store();
             let touched = Self::touch(&mut st, hook, state);
             if let Some((id, _)) = &touched {
-                let Store { pending, waiters, .. } = &mut *st;
-                pending.retain(|p| {
-                    let keep = &p.session_id != id;
-                    if !keep {
-                        waiters.remove(&p.req_id); // dropping the sender answers "none"
-                    }
-                    keep
-                });
+                st.pending.retain(|p| !(&p.session_id == id && p.state == PendingState::TimedOut));
             }
             touched
         };
@@ -282,6 +276,8 @@ impl Agents {
                     if current {
                         st.sessions.remove(&id);
                         st.generation.remove(&id);
+                        let Store { pending, waiters, .. } = &mut *st;
+                        pending.retain(|p| p.session_id != id || waiters.contains_key(&p.req_id));
                     }
                     current
                 };
@@ -344,6 +340,15 @@ impl Agents {
         let _ = tx.send(allow);
         self.changed(Change::Updated);
         Ok(())
+    }
+
+    /// No device can answer any more (the last one left): every waiting hook gets "none" now and
+    /// its card turns "timed out".
+    pub fn abandon_all(&self) {
+        let ids: Vec<String> = self.store().waiters.keys().cloned().collect();
+        for id in ids {
+            self.time_out(&id);
+        }
     }
 
     fn time_out(&self, req_id: &str) {

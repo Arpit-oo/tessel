@@ -2,6 +2,7 @@ use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::time::Duration;
 use tessel_host::agents::{Agents, AlreadyAnswered, Decision, PendingState, SessionState};
+use tessel_host::app::Liveness;
 use tessel_host::install_hooks;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::Instant;
@@ -221,6 +222,56 @@ async fn status_event_clears_timed_out_card() {
 }
 
 #[tokio::test]
+async fn status_event_does_not_cancel_pending_card() {
+    let a = Agents::new();
+    let h = tokio::spawn({
+        let a = a.clone();
+        async move { a.request(perm("s1", "WebFetch", json!({"url":"https://x"})), T, 1).await }
+    });
+    let id = wait_card(&a).await;
+    a.status(&status("s1", "PreToolUse", json!({"tool_name":"Grep"})));
+    a.status(&status("s1", "SubagentStart", json!({})));
+    a.status(&status("s1", "PostToolUse", json!({"tool_name":"Grep"})));
+    let cards = a.pending();
+    assert_eq!(cards.len(), 1, "pending card survives same-session status events");
+    assert_eq!(cards[0].state, PendingState::Pending);
+    assert!(!h.is_finished());
+    a.decide(&id, true, "phone").unwrap();
+    assert_eq!(h.await.unwrap(), Decision::Allow);
+}
+
+#[tokio::test(start_paused = true)]
+async fn done_session_removal_drops_its_cards() {
+    let a = Agents::new();
+    let h = tokio::spawn({
+        let a = a.clone();
+        async move { a.request(perm("s1", "Bash", json!({"command":"ls"})), T, 1).await }
+    });
+    wait_card(&a).await;
+    a.status(&status("s1", "SessionEnd", json!({})));
+    assert_eq!(a.pending()[0].state, PendingState::Pending);
+    h.abort(); // hook process went away after the session ended: card times out, no event follows
+    let _ = h.await;
+    assert_eq!(a.pending()[0].state, PendingState::TimedOut);
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert!(a.sessions().is_empty());
+    assert!(a.pending().is_empty());
+}
+
+#[tokio::test]
+async fn abandon_all_times_out_waiters() {
+    let a = Agents::new();
+    let h = tokio::spawn({
+        let a = a.clone();
+        async move { a.request(perm("s1", "Bash", json!({"command":"ls"})), T, 1).await }
+    });
+    wait_card(&a).await;
+    a.abandon_all();
+    assert_eq!(h.await.unwrap(), Decision::None);
+    assert_eq!(a.pending()[0].state, PendingState::TimedOut);
+}
+
+#[tokio::test]
 async fn dropped_request_marks_card_timed_out() {
     let a = Agents::new();
     let h = tokio::spawn({
@@ -318,6 +369,74 @@ async fn loopback_permission_round_trip() {
     assert_eq!(serde_json::from_str::<Value>(&resp).unwrap(), json!({"decision":"deny"}));
     let cleared: Pred = Box::new(|v| v["t"] == "agents" && v["pending"].as_array().is_some_and(|p| p.is_empty()));
     expect_all(&mut ws, vec![cleared, badge(0)]).await;
+}
+
+const FAST: Liveness = Liveness { ping_every: Duration::from_millis(50), stale_after: Duration::from_millis(250) };
+
+/// Connect a device and drain its first frames, then return the socket (unread from here on).
+async fn connect_device(h: &tessel_host::server::TestHost, name: &str) -> Ws {
+    let (_, token) = h.state.devices.add(name).unwrap();
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{}/ws?token={token}", h.lan)).await.unwrap();
+    expect_all(&mut ws, vec![is("agents"), is("snapshot")]).await;
+    ws
+}
+
+#[tokio::test]
+async fn stale_session_not_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = tessel_host::server::spawn_test(dir.path()).await;
+    *h.state.liveness.write().unwrap() = FAST;
+    let _ws = connect_device(&h, "phone").await; // never read again: no pongs
+    assert_eq!(h.state.live_session_count(), 1);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(h.state.live_session_count(), 0);
+    let start = std::time::Instant::now();
+    let body = perm("s1", "Bash", json!({"command":"ls"})).to_string();
+    let (code, resp) = post(h.lo.port(), "/hooks/permission", &body).await;
+    assert_eq!(code, 200);
+    assert_eq!(serde_json::from_str::<Value>(&resp).unwrap(), json!({"decision":"none"}));
+    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(h.state.agents.pending().is_empty());
+}
+
+#[tokio::test]
+async fn stale_session_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = tessel_host::server::spawn_test(dir.path()).await;
+    *h.state.liveness.write().unwrap() = FAST;
+    let _dead = connect_device(&h, "dead").await;
+    let mut alive = connect_device(&h, "alive").await;
+    // The live client keeps reading, so its stack answers pings.
+    let reader = tokio::spawn(async move { while let Some(Ok(_)) = alive.next().await {} });
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let names: Vec<String> = h.state.sessions.lock().unwrap().values().map(|s| s.device.0.clone()).collect();
+    assert_eq!(names.len(), 1, "silent session closed and removed");
+    assert_eq!(h.state.live_session_count(), 1);
+    assert_eq!(h.state.devices.name_of(&tessel_host::devices::DeviceId(names[0].clone())).as_deref(), Some("alive"));
+    reader.abort();
+}
+
+#[tokio::test]
+async fn last_device_leaving_releases_waiting_hooks() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = tessel_host::server::spawn_test(dir.path()).await;
+    *h.state.liveness.write().unwrap() = FAST;
+    let ws = connect_device(&h, "phone").await;
+    let port = h.lo.port();
+    let body = perm("s1", "Bash", json!({"command":"ls"})).to_string();
+    let start = std::time::Instant::now();
+    let req = tokio::spawn(async move { post(port, "/hooks/permission", &body).await });
+    for _ in 0..100 {
+        if !h.state.agents.pending().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(h.state.agents.pending().len(), 1);
+    drop(ws); // device goes silent (no close frame read by us; server sees EOF or staleness)
+    let (_, resp) = req.await.unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&resp).unwrap(), json!({"decision":"none"}));
+    assert!(start.elapsed() < Duration::from_secs(3), "released well before the 20 s timeout");
 }
 
 #[test]

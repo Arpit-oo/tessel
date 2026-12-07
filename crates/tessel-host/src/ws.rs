@@ -15,15 +15,33 @@ pub async fn run_session(st: Arc<AppState>, device: DeviceId, mut sock: WebSocke
     let (sess, mut rx) = st.add_session(device);
     tracing::info!("device {} connected (session {})", sess.device.0, sess.id);
     let mut last: Option<Snapshot> = None;
-    sess.send(st.agents.message());
+    let liveness = *st.liveness.read().unwrap();
+    let mut heartbeat = tokio::time::interval(liveness.ping_every);
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Current agents state first, written directly so it always precedes the first snapshot.
+    let greeted = send(&mut sock, Out::from(st.agents.message())).await.is_ok();
     sess.mark_dirty(); // initial snapshot
     loop {
+        if !greeted {
+            break;
+        }
         tokio::select! {
             msg = sock.recv() => match msg {
-                Some(Ok(Message::Text(t))) => handle_text(&st, &sess, t.as_str()),
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
-                Some(Ok(_)) => {} // ping/pong handled by axum; client binary ignored
+                Some(Ok(m)) => {
+                    sess.seen();
+                    if let Message::Text(t) = m {
+                        handle_text(&st, &sess, t.as_str());
+                    } // pings answered by axum; pongs only count as liveness; binary ignored
+                }
             },
+            _ = heartbeat.tick() => {
+                if !sess.is_live(liveness.stale_after) {
+                    tracing::info!("device {} silent for {:?}, closing (session {})", sess.device.0, liveness.stale_after, sess.id);
+                    break;
+                }
+                if sock.send(Message::Ping(Vec::new().into())).await.is_err() { break; }
+            }
             Some(out) = rx.recv() => {
                 if send(&mut sock, out).await.is_err() { break; }
             }

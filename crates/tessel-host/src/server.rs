@@ -147,7 +147,7 @@ async fn hook_permission(State(st): State<Shared>, body: Bytes) -> Response {
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let decision = st.agents.request(v, crate::agents::PERMISSION_TIMEOUT, st.session_count()).await;
+    let decision = st.agents.request(v, crate::agents::PERMISSION_TIMEOUT, st.live_session_count()).await;
     Json(DecisionResp { decision }).into_response()
 }
 

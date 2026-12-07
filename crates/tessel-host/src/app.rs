@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 use tessel_core::{Banner, Config, NavState};
 use tokio::sync::{mpsc, Notify};
 
@@ -17,6 +18,8 @@ pub struct Session {
     pub nav: Mutex<NavState>,
     /// Tile ids of widgets currently on screen (from the client's `Visible` message).
     pub visible: Mutex<Vec<String>>,
+    /// When the last frame of any kind (including Pong) arrived from the client.
+    last_seen: Mutex<Instant>,
     tx: mpsc::UnboundedSender<Out>,
     dirty: Notify,
 }
@@ -24,6 +27,16 @@ pub struct Session {
 impl Session {
     pub fn send(&self, msg: impl Into<Out>) {
         let _ = self.tx.send(msg.into());
+    }
+
+    /// Record that the client sent something.
+    pub fn seen(&self) {
+        *self.last_seen.lock().unwrap() = Instant::now();
+    }
+
+    /// Whether the client sent anything within `stale_after`.
+    pub fn is_live(&self, stale_after: Duration) -> bool {
+        self.last_seen.lock().unwrap().elapsed() <= stale_after
     }
 
     /// Ask the session loop to rebuild and (if changed) push a snapshot.
@@ -53,6 +66,20 @@ pub trait ClientHandler: Send + Sync {
     fn session_ended(&self, _session: &Session) {}
 }
 
+/// WebSocket heartbeat: the host pings every `ping_every`; a session that sent nothing for
+/// `stale_after` is not counted as a device and is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Liveness {
+    pub ping_every: Duration,
+    pub stale_after: Duration,
+}
+
+impl Default for Liveness {
+    fn default() -> Self {
+        Self { ping_every: Duration::from_secs(5), stale_after: Duration::from_secs(15) }
+    }
+}
+
 struct LogOnly;
 impl ClientHandler for LogOnly {}
 
@@ -69,6 +96,8 @@ pub struct AppState {
     pub last_error: Mutex<Option<Banner>>,
     /// Claude Code sessions and permission requests.
     pub agents: Agents,
+    /// Heartbeat timing, read when a session starts (tests shorten it).
+    pub liveness: RwLock<Liveness>,
     next_session: AtomicU64,
     handler: RwLock<Arc<dyn ClientHandler>>,
 }
@@ -87,6 +116,7 @@ impl AppState {
             next_session: AtomicU64::new(1),
             handler: RwLock::new(Arc::new(LogOnly)),
             agents: Agents::new(),
+            liveness: RwLock::new(Liveness::default()),
         });
         let weak = Arc::downgrade(&st);
         st.agents.set_listener(move |change| {
@@ -100,9 +130,11 @@ impl AppState {
         Ok(st)
     }
 
-    /// Live WebSocket sessions across all devices.
-    pub fn session_count(&self) -> usize {
-        self.sessions.lock().unwrap().len()
+    /// Sessions (any device) that sent a frame within the liveness window; a half-open socket
+    /// from a sleeping phone does not count.
+    pub fn live_session_count(&self) -> usize {
+        let stale_after = self.liveness.read().unwrap().stale_after;
+        self.all_sessions().iter().filter(|s| s.is_live(stale_after)).count()
     }
 
     pub fn set_handler(&self, h: Arc<dyn ClientHandler>) {
@@ -141,6 +173,7 @@ impl AppState {
             device,
             nav: Mutex::new(nav),
             visible: Mutex::new(vec![]),
+            last_seen: Mutex::new(Instant::now()),
             tx,
             dirty: Notify::new(),
         });
@@ -150,6 +183,9 @@ impl AppState {
 
     pub fn remove_session(&self, id: u64) {
         self.sessions.lock().unwrap().remove(&id);
+        if self.live_session_count() == 0 {
+            self.agents.abandon_all();
+        }
     }
 
     fn all_sessions(&self) -> Vec<Arc<Session>> {
