@@ -51,7 +51,7 @@
     display: grid;
     place-items: center;
     padding: calc(var(--safe-t) + 16px) calc(var(--safe-r) + 16px) calc(var(--safe-b) + 16px) calc(var(--safe-l) + 16px);
-    background: rgb(0 0 0 / 0.6);
+    background: var(--backdrop-dim);
     animation: fade 220ms var(--ease-out) backwards;
   }
   .sheet {
@@ -63,7 +63,7 @@
     border-radius: 28px;
     background: var(--bg-2);
     border: 1px solid var(--line-2);
-    box-shadow: 0 40px 90px -30px rgb(0 0 0 / 0.8);
+    box-shadow: 0 40px 90px -30px var(--shadow-deep);
     outline: none;
     animation: rise 320ms var(--ease-out) backwards;
   }

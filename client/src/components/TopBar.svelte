@@ -131,7 +131,7 @@
     padding: 0 5px;
     border-radius: 99px;
     background: var(--accent);
-    color: white;
+    color: var(--on-accent);
     font-size: 11px;
     font-weight: 800;
     line-height: 19px;

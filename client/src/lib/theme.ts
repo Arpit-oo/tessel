@@ -2,7 +2,7 @@
  * Theme engine: the snapshot's resolved theme → CSS variables and attributes on the root element,
  * plus the colour helpers behind "accent from wallpaper / album art".
  *
- * Variables: --accent --radius --gap --font --tile-opacity --blur --icon-scale --text --muted.
+ * Variables: --accent --on-accent --radius --gap --font --tile-opacity --blur --icon-scale --text --muted.
  * Attributes: data-tile-style (glass|solid|outline|minimal), data-scheme (dark|light, from the
  * text colour), data-labels (on|off). Everything derived (glow, edges, glass fill) is in theme.css.
  */
@@ -36,7 +36,10 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, N
 export function applyTheme(t: Theme, root: HTMLElement): void {
   const set = (k: string, v: string) => root.style.setProperty(k, v);
   const text = safeColor(t.text, DEFAULT_TEXT);
-  set('--accent', safeColor(t.accent, DEFAULT_ACCENT));
+  const accent = safeColor(t.accent, DEFAULT_ACCENT);
+  set('--accent', accent);
+  // Ink on accent fills (Allow button, badges): dark on a light accent (Mono), else white.
+  set('--on-accent', isLightColor(accent) ? '#111318' : '#ffffff');
   set('--radius', `${clamp(t.radius, 0, 64)}px`);
   set('--gap', `${clamp(t.gap, 0, 48)}px`);
   set('--font', fontStack(t.font));

@@ -23,9 +23,9 @@
     gap: 10px;
     padding: 10px 12px 10px 12px;
     border-radius: 14px;
-    background: color-mix(in oklab, var(--tone) 12%, rgb(12 12 16 / 0.92));
+    background: color-mix(in oklab, var(--tone) 12%, var(--card));
     border: 1px solid color-mix(in oklab, var(--tone) 35%, transparent);
-    box-shadow: 0 10px 30px rgb(0 0 0 / 0.45);
+    box-shadow: 0 10px 30px var(--shadow-soft);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
     font-size: 13.5px;

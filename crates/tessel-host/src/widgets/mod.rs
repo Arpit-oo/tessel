@@ -1,6 +1,7 @@
 //! Live widget data (now playing, volume, gauges, timers) pushed to the devices that show it.
 //!
-//! The client reports which widget tiles are on screen with `Visible`. A [`WidgetSource`] runs
+//! The client reports which widget tiles are on screen with `Visible` (plus, optionally, the
+//! [`NOW_PLAYING_FEED`] subscription for album-art looks). A [`WidgetSource`] runs
 //! only while at least one session shows a tile of its kind; each changed value goes out as
 //! `Widget{tile,data}` to exactly the sessions showing that tile. Timers are per tile and keep
 //! ticking while any is running, visible or not, so they can announce when they finish.
@@ -57,6 +58,11 @@ pub fn kind_name(k: &WidgetKind) -> &'static str {
         WidgetKind::Timer { .. } => "timer",
     }
 }
+
+/// Reserved `Visible` entry: "send me now-playing data" without a now-playing tile on screen
+/// (the album-art wallpaper or accent). Data arrives as `Widget { tile: "@now_playing", .. }`.
+/// It is a subscription only: it can't be pressed or slid.
+pub const NOW_PLAYING_FEED: &str = "@now_playing";
 
 /// Widget sub-targets a client may append to a tile id as `"<tile>#<sub>"`.
 pub const SUB_TARGETS: [&str; 4] = ["prev", "play", "next", "mute"];
@@ -293,6 +299,9 @@ impl Manager {
             tiles
                 .iter()
                 .filter_map(|id| {
+                    if id == NOW_PLAYING_FEED {
+                        return Some(View { tile: id.clone(), kind: WidgetKind::NowPlaying });
+                    }
                     let kind = tile_by_id(&cfg, &device, &nav, id)?.widget.clone()?;
                     Some(View { tile: id.clone(), kind })
                 })

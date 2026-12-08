@@ -107,7 +107,7 @@
   }
   .knob { display: block; width: 26px; height: 26px; border-radius: 50%; background: var(--text); transition: transform 200ms var(--ease-out); }
   .switch[aria-checked='true'] { background: var(--accent); border-color: transparent; }
-  .switch[aria-checked='true'] .knob { transform: translateX(28px); }
+  .switch[aria-checked='true'] .knob { transform: translateX(28px); background: var(--on-accent); }
 
   .actions { display: flex; flex-wrap: wrap; gap: 16px; }
   .btn {
@@ -127,7 +127,7 @@
   .btn:active:not(:disabled) { transform: scale(0.97); }
   .btn:disabled { opacity: 0.6; cursor: default; }
   .btn.danger { color: var(--danger); border-color: color-mix(in oklab, var(--danger) 40%, transparent); }
-  .btn.solid { background: var(--danger); color: white; border-color: transparent; }
+  .btn.solid { background: var(--danger); color: #fff; border-color: transparent; }
 
   .confirm {
     display: flex;

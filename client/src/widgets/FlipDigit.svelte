@@ -75,10 +75,10 @@
     font-variant-numeric: tabular-nums;
     letter-spacing: -0.02em;
     line-height: var(--dh);
-    color: var(--flip-ink, #f4f4f7);
+    color: var(--flip-ink);
     box-shadow:
-      0 calc(var(--dh) * 0.04) calc(var(--dh) * 0.1) -2px rgb(0 0 0 / 0.75),
-      0 1px 0 rgb(255 255 255 / 0.05);
+      0 calc(var(--dh) * 0.04) calc(var(--dh) * 0.1) -2px var(--shadow-deep),
+      0 1px 0 var(--edge-lo);
   }
   .layer { position: absolute; inset: 0; }
 
@@ -101,15 +101,15 @@
   .top {
     top: 0;
     border-radius: calc(var(--dh) * 0.09) calc(var(--dh) * 0.09) 0 0;
-    background: linear-gradient(180deg, #26262e, #1d1d24);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07);
+    background: linear-gradient(180deg, var(--flip-hi), var(--flip-lo));
+    box-shadow: inset 0 1px 0 var(--sheen);
     transform-origin: 50% 100%;
   }
   .top span { top: 0; }
   .bottom {
     bottom: 0;
     border-radius: 0 0 calc(var(--dh) * 0.09) calc(var(--dh) * 0.09);
-    background: linear-gradient(180deg, #19191f, #141419);
+    background: linear-gradient(180deg, var(--flip-back-hi), var(--flip-back-lo));
     transform-origin: 50% 0%;
   }
   .bottom span { bottom: 0; }
@@ -119,7 +119,7 @@
     position: absolute;
     inset: 0 0 auto 0;
     height: 18%;
-    background: linear-gradient(180deg, rgb(0 0 0 / 0.35), transparent);
+    background: linear-gradient(180deg, color-mix(in oklab, var(--flip-shade) 60%, transparent), transparent);
     z-index: 1;
     pointer-events: none;
   }
@@ -133,10 +133,10 @@
   }
   /* Old top half folds down to the hinge: accelerates like a falling card. */
   .fold { animation: fold 300ms cubic-bezier(0.55, 0, 1, 0.45) both; }
-  .fold::after { background: rgb(0 0 0 / 0.6); animation: shade-in 300ms ease-in both; }
+  .fold::after { background: var(--flip-shade); animation: shade-in 300ms ease-in both; }
   /* New bottom half lands from the hinge and settles with an ease-out (no overshoot). */
   .unfold { animation: unfold 300ms var(--ease-out) 300ms both; }
-  .unfold::after { background: rgb(0 0 0 / 0.6); animation: shade-out 300ms var(--ease-out) 300ms both; }
+  .unfold::after { background: var(--flip-shade); animation: shade-out 300ms var(--ease-out) 300ms both; }
 
   @keyframes fold {
     from { transform: rotateX(0deg); }
@@ -156,7 +156,7 @@
     top: 50%;
     height: max(1px, calc(var(--dh) * 0.012));
     transform: translateY(-50%);
-    background: rgb(0 0 0 / 0.85);
+    background: color-mix(in oklab, var(--flip-shade) 140%, transparent);
     z-index: 3;
   }
   .hinge::before,
@@ -169,7 +169,7 @@
     height: calc(var(--dh) * 0.09);
     transform: translateY(-50%);
     border-radius: 2px;
-    background: linear-gradient(180deg, #3a3a44, #121216);
+    background: linear-gradient(180deg, color-mix(in oklab, var(--flip-hi) 70%, var(--text)), var(--flip-back-lo));
   }
   .hinge::before { left: calc(var(--dh) * -0.012); }
   .hinge::after { right: calc(var(--dh) * -0.012); }

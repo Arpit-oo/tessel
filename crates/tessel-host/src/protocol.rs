@@ -30,6 +30,7 @@ pub enum NavMsg {
 pub enum ClientMsg {
     Press { tile: String, kind: PressKind },
     Nav { cmd: NavMsg },
+    /// Widget tile ids on screen; may include `widgets::NOW_PLAYING_FEED` (album-art looks).
     Visible { widgets: Vec<String> },
     AgentDecision { req_id: String, allow: bool },
     Slider { tile: String, value: f32 },

@@ -64,6 +64,33 @@
   /* Top-bar chrome floats over the wallpaper like the tiles do. */
   --chrome-bg: rgb(var(--glass-rgb) / calc(0.35 + var(--tile-opacity) * 0.4));
 
+  /* Panels, cards and overlays (sheets, banners, Agents, widgets, screensaver). */
+  --on-accent: #fff;
+  --backdrop-dim: rgb(0 0 0 / 0.6);
+  --shadow-deep: rgb(0 0 0 / 0.8);
+  --shadow-soft: rgb(0 0 0 / 0.6);
+  --card: rgb(18 18 24 / 0.82);
+  --card-2: rgb(18 18 22 / 0.6);
+  --well: rgb(0 0 0 / 0.42);
+  --chip-bg: rgb(255 255 255 / 0.1);
+  --float-bg: rgb(10 10 14 / 0.45);
+  --danger-ink: #ffd5da;
+  --text-shadow: 0 1px 8px rgb(0 0 0 / 0.5);
+  /* Album-art veil on the now-playing card: rgb triple + three alphas (top, middle, bottom). */
+  --veil: 8 8 12;
+  --veil-0: 0.15;
+  --veil-1: 0.55;
+  --veil-2: 0.75;
+  --wash-bright: 0.75;
+  /* Flip clock cards. */
+  --flip-hi: #26262e;
+  --flip-lo: #1d1d24;
+  --flip-back-hi: #19191f;
+  --flip-back-lo: #141419;
+  --flip-ink: #f4f4f7;
+  --flip-shade: rgb(0 0 0 / 0.6);
+  --saver-bg: #030305;
+
   /* Glass blur after the quality tier (data-tier) and the live-wallpaper cap (data-wall). */
   --blur-k: 1;
   --blur-cap: 64px;
@@ -95,6 +122,33 @@
   --edge-lo: rgb(28 35 51 / 0.07);
   --tile-shadow: 0 12px 26px -16px rgb(60 45 20 / 0.4), 0 1px 2px rgb(60 45 20 / 0.12);
   --outline: color-mix(in oklab, var(--text) 30%, transparent);
+  /* Status colours dark enough for text on the paper background (all >= 5.4:1). */
+  --danger: #b5243a;
+  --warn: #8a5305;
+  --ok: #146c46;
+  --info: #2559b8;
+  --backdrop-dim: rgb(52 44 30 / 0.32);
+  --shadow-deep: rgb(60 45 20 / 0.3);
+  --shadow-soft: rgb(60 45 20 / 0.22);
+  --card: rgb(255 255 255 / 0.94);
+  --card-2: rgb(255 255 255 / 0.7);
+  --well: rgb(28 35 51 / 0.06);
+  --chip-bg: rgb(28 35 51 / 0.08);
+  --float-bg: rgb(255 255 255 / 0.85);
+  --danger-ink: #9b1c2c;
+  --text-shadow: none;
+  --veil: 251 248 242;
+  --veil-0: 0.6;
+  --veil-1: 0.82;
+  --veil-2: 0.9;
+  --wash-bright: 1.1;
+  --flip-hi: #ffffff;
+  --flip-lo: #f4f0e8;
+  --flip-back-hi: #f1ece2;
+  --flip-back-lo: #e9e3d7;
+  --flip-ink: var(--text);
+  --flip-shade: rgb(60 45 20 / 0.22);
+  --saver-bg: var(--bg);
   color-scheme: light;
 }
 

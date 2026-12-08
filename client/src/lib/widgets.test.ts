@@ -7,7 +7,9 @@ import {
   gaugeReading,
   mergeNowPlaying,
   pickTint,
+  NOW_PLAYING_FEED,
   splitSub,
+  visibleWidgets,
   widgetHas,
 } from './widgets';
 
@@ -124,5 +126,26 @@ describe('gauges', () => {
     expect(formatRate(900)).toEqual(['900', 'B/s']);
     expect(formatRate(15_360)).toEqual(['15', 'KB/s']);
     expect(formatRate(1_572_864)).toEqual(['1.5', 'MB/s']);
+  });
+});
+
+describe('visible widgets', () => {
+  const gauge = { ...tile({ kind: 'gauge', metric: 'cpu' }), id: 'g' };
+  const np = { ...tile({ kind: 'now_playing' }), id: 'np' };
+  const plain = { ...tile(null), id: 'p' };
+  const base = { onDeck: true, hidden: false, asleep: false, needsArt: false };
+
+  it('album_art_look_subscribes_to_the_feed_without_a_card', () => {
+    expect(visibleWidgets({ ...base, shown: [gauge, plain] })).toEqual(['g']);
+    expect(visibleWidgets({ ...base, shown: [gauge, plain], needsArt: true })).toEqual(['g', NOW_PLAYING_FEED]);
+    // A now-playing card on screen already brings the art.
+    expect(visibleWidgets({ ...base, shown: [gauge, np], needsArt: true })).toEqual(['g', 'np']);
+    // Agents screen: no cards, but the wallpaper behind it still wants the art.
+    expect(visibleWidgets({ ...base, shown: [gauge, np], onDeck: false, needsArt: true })).toEqual([NOW_PLAYING_FEED]);
+    // Screensaver: only now playing.
+    expect(visibleWidgets({ ...base, shown: [gauge, np], asleep: true })).toEqual(['np']);
+    expect(visibleWidgets({ ...base, shown: [gauge], asleep: true, needsArt: true })).toEqual([NOW_PLAYING_FEED]);
+    // Hidden page: nothing at all.
+    expect(visibleWidgets({ ...base, shown: [gauge, np], hidden: true, needsArt: true })).toEqual([]);
   });
 });

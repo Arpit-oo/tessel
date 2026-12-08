@@ -76,6 +76,14 @@ describe('applyTheme', () => {
     expect(r.attrs.get('data-scheme')).toBe('light');
   });
 
+  it('on_accent_ink_follows_accent_lightness', () => {
+    const r = fakeRoot();
+    applyTheme(theme({ accent: '#1f3a5f' }), r.el); // Paper navy
+    expect(r.vars.get('--on-accent')).toBe('#ffffff');
+    applyTheme(theme({ accent: '#e8e8e8' }), r.el); // Mono light grey
+    expect(r.vars.get('--on-accent')).toBe('#111318');
+  });
+
   it('accent_overrides_win_over_manual', () => {
     expect(resolveAccent(theme(), { wallpaper: wall() })).toBe('#7c5cff');
     // Album art: the now-playing palette's most colourful swatch, else the manual accent.

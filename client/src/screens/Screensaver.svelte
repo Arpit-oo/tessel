@@ -112,7 +112,7 @@
     inset: 0;
     z-index: 50;
     overflow: hidden;
-    background: #030305; /* opaque: the deck under it neither shows nor burns in */
+    background: var(--saver-bg); /* opaque: the deck under it neither shows nor burns in */
     touch-action: none;
     cursor: none;
   }
@@ -148,7 +148,7 @@
     flex: 1;
     min-height: 0;
     /* Dimmer cards than on the deck: easy on the eyes and the panel. */
-    --flip-ink: rgb(236 236 242 / 0.92);
+    --flip-ink: color-mix(in oklab, var(--text) 92%, transparent);
   }
 
   .strip {
@@ -160,8 +160,8 @@
     gap: 14px;
     padding: 10px 14px 10px 10px;
     border-radius: 18px;
-    background: rgb(255 255 255 / 0.04);
-    border: 1px solid rgb(255 255 255 / 0.06);
+    background: var(--surface);
+    border: 1px solid var(--line);
   }
   .art {
     width: 52px;
@@ -169,14 +169,14 @@
     flex: none;
     border-radius: 10px;
     overflow: hidden;
-    background: rgb(255 255 255 / 0.06);
+    background: var(--surface-2);
   }
   .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .meta { flex: 1; min-width: 0; display: grid; gap: 3px; }
   .title, .artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .title { font-size: 15px; font-weight: 700; color: rgb(243 243 246 / 0.9); }
+  .title { font-size: 15px; font-weight: 700; color: var(--text); }
   .artist { font-size: 13px; font-weight: 500; color: var(--muted); }
-  .track { margin-top: 4px; height: 3px; border-radius: 2px; background: rgb(255 255 255 / 0.1); overflow: hidden; }
+  .track { margin-top: 4px; height: 3px; border-radius: 2px; background: var(--track); overflow: hidden; }
   .fill {
     height: 100%;
     transform-origin: 0 50%;

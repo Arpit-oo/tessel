@@ -16,6 +16,7 @@
   import { loadPerfMode, QualityGovernor, type Tier } from './lib/quality';
   import { applyTheme, pickAccent, resolveAccent } from './lib/theme';
   import { keepAwake } from './lib/wake';
+  import { NOW_PLAYING_FEED, visibleWidgets } from './lib/widgets';
   import { connectDeck, TOKEN_KEY, type ConnStatus, type DeckSocket } from './lib/ws';
 
   const TOAST_MS = 6000;
@@ -49,7 +50,7 @@
         const { t: _, ...s } = m;
         offset = s.server_time_ms - Date.now();
         hostClock.offset = offset;
-        live.retain(levelTiles(s).filter((t) => t.widget).map((t) => t.id));
+        live.retain([...levelTiles(s).filter((t) => t.widget).map((t) => t.id), NOW_PLAYING_FEED]);
         snap = s;
         break;
       }
@@ -68,7 +69,11 @@
         if (m.pattern === 'finish') wake(); // a timer finished: show it
         break;
       case 'widget':
-        live.ingest(m.tile, snap ? levelTiles(snap).find((t) => t.id === m.tile)?.widget?.kind : undefined, m.data);
+        live.ingest(
+          m.tile,
+          m.tile === NOW_PLAYING_FEED ? 'now_playing' : snap ? levelTiles(snap).find((t) => t.id === m.tile)?.widget?.kind : undefined,
+          m.data,
+        );
         break;
     }
   }
@@ -146,8 +151,14 @@
       if (!seen.has(t.id)) seen.set(t.id, t);
     return [...seen.values()];
   }
-  /** Album art drives the look (wallpaper or accent): keep now-playing data coming. */
-  const needsArt = $derived(!!snap && (wallpaper.kind === 'album_art' || snap.theme.accent_from === 'album_art'));
+  /**
+   * Album art drives the look (wallpaper in either orientation, so it's ready on rotation, or
+   * the accent): keep now-playing data coming.
+   */
+  const needsArt = $derived(
+    !!snap && (snap.wallpaper.landscape.kind === 'album_art' || snap.wallpaper.portrait.kind === 'album_art'
+      || snap.theme.accent_from === 'album_art'),
+  );
 
   // ── Screensaver: after theme.idle_minutes without a touch; never while a permission card waits.
   let asleep = $state(false);
@@ -188,21 +199,20 @@
   /*
    * Tell the host which widgets are on screen (it only streams data for those). Sent after every
    * snapshot, because the host resolves the ids against the session's level when this arrives.
-   * Hidden page or agents screen: none. Screensaver: only now playing (its strip shows it).
-   * Ids are those of the layout on screen (portrait has its own).
+   * Hidden page or agents screen: no cards. Screensaver: only now playing (its strip shows it).
+   * Ids are those of the layout on screen (portrait has its own). An album-art look adds the
+   * now-playing feed when no now-playing card brings the art.
    */
   $effect(() => {
     if (status !== 'open' || !snap) return;
-    const shown = layoutFor(snap, viewport).tiles;
-    let tiles = snap.screen === 'deck' && !pageHidden ? shown.filter((t) => t.widget) : [];
-    if (asleep) tiles = tiles.filter((t) => t.widget?.kind === 'now_playing');
-    // The wallpaper/accent needs album art even with no now-playing card on screen: any
-    // now-playing card of this level will do (the host only streams widgets of the level).
-    if (needsArt && !pageHidden && !tiles.some((t) => t.widget?.kind === 'now_playing')) {
-      const np = levelTiles(snap).find((t) => t.widget?.kind === 'now_playing');
-      if (np) tiles = [...tiles, np];
-    }
-    send({ t: 'visible', widgets: tiles.map((t) => t.id) });
+    const widgets = visibleWidgets({
+      shown: layoutFor(snap, viewport).tiles,
+      onDeck: snap.screen === 'deck',
+      hidden: pageHidden,
+      asleep,
+      needsArt,
+    });
+    send({ t: 'visible', widgets });
   });
 
   function goHome() {

@@ -34,6 +34,35 @@ export function widgetHas(tile: TileView, sub: SubTarget | null): Has | undefine
   return tile.has;
 }
 
+// ── Visible widgets ──────────────────────────────────────────────────────────
+
+/**
+ * Reserved `visible` entry (host widgets::NOW_PLAYING_FEED): now-playing data with no
+ * now-playing card on screen, for the album-art wallpaper and accent. Arrives as a `widget`
+ * message for this id.
+ */
+export const NOW_PLAYING_FEED = '@now_playing';
+
+/**
+ * The `visible` list: widget tiles on screen (none while the page is hidden or the agents screen
+ * is up; only now playing under the screensaver), plus the now-playing feed when the look needs
+ * album art and no now-playing card already brings it.
+ */
+export function visibleWidgets(o: {
+  shown: readonly TileView[];
+  onDeck: boolean;
+  hidden: boolean;
+  asleep: boolean;
+  needsArt: boolean;
+}): string[] {
+  if (o.hidden) return [];
+  let tiles = o.onDeck ? o.shown.filter((t) => t.widget) : [];
+  if (o.asleep) tiles = tiles.filter((t) => t.widget?.kind === 'now_playing');
+  const ids = tiles.map((t) => t.id);
+  if (o.needsArt && !tiles.some((t) => t.widget?.kind === 'now_playing')) ids.push(NOW_PLAYING_FEED);
+  return ids;
+}
+
 // ── Visualizer frames ────────────────────────────────────────────────────────
 
 export const BANDS = 48;

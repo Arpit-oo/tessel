@@ -17,7 +17,7 @@ use tessel_host::widgets::gauges::threshold_colour;
 use tessel_host::widgets::now_playing::{MediaInfo, MediaSource, NowPlaying};
 use tessel_host::widgets::timer::Timers;
 use tessel_host::widgets::volume::{VolumeControl, VolumeState};
-use tessel_host::widgets::{palette_from_image, BoxFut, WidgetPress, WidgetSource};
+use tessel_host::widgets::{palette_from_image, BoxFut, WidgetPress, WidgetSource, NOW_PLAYING_FEED};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::Message;
@@ -329,6 +329,52 @@ async fn now_playing_art_sent_once_per_session() {
     assert!(got[1].get("art").is_none(), "art omitted while its hash is unchanged");
     assert_eq!(got[0]["art_hash"], got[1]["art_hash"]);
     assert_eq!(got[1]["pos_ms"], 1000);
+}
+
+/// The album-art wallpaper/accent needs now-playing data with no now-playing card on screen: the
+/// client lists the reserved feed id in `Visible` and gets the data under that id.
+#[tokio::test(start_paused = true)]
+async fn now_playing_feed_without_a_tile() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let media = Arc::new(FakeMedia {
+        info: Mutex::new(Some(track(0, Some(png(&[[200, 40, 40]]))))),
+        changed: Arc::default(),
+    });
+    st.widgets.add_source(Box::new(NowPlaying::new(media.clone())));
+    let (a, mut rx_a) = session(&st);
+    let (b, mut rx_b) = session(&st);
+    // `b` shows only a gauge: it must not get the feed.
+    st.widgets.visible(&b, &["home/3,0".into()]);
+    st.widgets.visible(&a, &[NOW_PLAYING_FEED.into()]);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let got = widgets_for(&drain(&mut rx_a), NOW_PLAYING_FEED);
+    assert!(!got.is_empty(), "feed subscriber gets now-playing data");
+    assert_eq!(got[0]["title"], "Song");
+    assert!(got[0]["art"].is_string(), "art comes with the first frame");
+    assert!(got[0]["palette"].is_array());
+    assert!(widgets_for(&drain(&mut rx_b), NOW_PLAYING_FEED).is_empty());
+
+    // Alongside a real now-playing tile, both ids get the data (each tracks its own art).
+    st.widgets.visible(&a, &["home/0,0".into(), NOW_PLAYING_FEED.into()]);
+    *media.info.lock().unwrap() = Some(track(5000, Some(png(&[[200, 40, 40]]))));
+    media.changed.notify_one();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let msgs = drain(&mut rx_a);
+    assert!(!widgets_for(&msgs, "home/0,0").is_empty());
+    assert!(!widgets_for(&msgs, NOW_PLAYING_FEED).is_empty());
+
+    // Dropped from `Visible`: the source stops once nobody wants it.
+    st.widgets.visible(&a, &[]);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    drain(&mut rx_a);
+    *media.info.lock().unwrap() = Some(track(9000, None));
+    media.changed.notify_one();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(widgets_for(&drain(&mut rx_a), NOW_PLAYING_FEED).is_empty());
+
+    // The feed id is not a tile: pressing it does nothing.
+    assert_eq!(st.widgets.press(&a, NOW_PLAYING_FEED, Some("play"), PressKind::Tap), WidgetPress::Ignored);
 }
 
 async fn ws_host(dir: &std::path::Path) -> (tessel_host::server::TestHost, Ws) {
