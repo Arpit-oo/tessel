@@ -186,6 +186,30 @@
     return () => probe.stop();
   });
 
+  // Freezing a drift (tier 2+, asleep): the drifting layer stops being an animated, GPU-promoted
+  // layer. A paused CSS animation stays promoted, and on the Tab A8 every repaint of anything (a
+  // clock tick, a gauge) then re-composites that oversized layer under all the glass: 50–70 ms
+  // frames. So the animation is dropped; it holds where it was (--frozen-at), read just before the
+  // `frozen` class lands.
+  let classicEl = $state<HTMLDivElement>();
+  let artEl = $state<HTMLDivElement>();
+  $effect.pre(() => {
+    if (drifting) return;
+    untrack(() => {
+      const hold = (el: HTMLElement | undefined, pseudo: string | null) => {
+        if (!el || el.style.getPropertyValue('--frozen-at')) return;
+        const t = getComputedStyle(el, pseudo).transform;
+        if (t && t !== 'none') el.style.setProperty('--frozen-at', t);
+      };
+      hold(classicEl, '::before');
+      hold(artEl, null);
+    });
+    return () => {
+      classicEl?.style.removeProperty('--frozen-at');
+      artEl?.style.removeProperty('--frozen-at');
+    };
+  });
+
   // ── Tilt parallax. ──
 
   let layer = $state<HTMLDivElement>();
@@ -197,7 +221,7 @@
 
 <div class="backdrop" class:still class:frozen={!drifting} aria-hidden="true">
   {#if kind === 'none'}
-    <div class="classic" transition:fade={{ duration: 500 }}></div>
+    <div class="classic" bind:this={classicEl} transition:fade={{ duration: 500 }}></div>
   {:else}
     <div class="layer" bind:this={layer}>
       {#key kind}
@@ -209,7 +233,7 @@
         {/key}
       {:else if kind === 'album_art' && art}
         {#key art}
-          <div class="art" style:background-image="url('{art}')" transition:fade={{ duration: 1200 }}></div>
+          <div class="art" bind:this={artEl} style:background-image="url('{art}')" transition:fade={{ duration: 1200 }}></div>
         {/key}
       {:else if kind === 'live'}
         <div class="live-box" class:failed={glFailed} bind:this={liveBox}></div>
@@ -259,8 +283,17 @@
     animation: art-drift 72s linear infinite;
     will-change: transform;
   }
-  .frozen .art,
-  .frozen .classic::before { animation-play-state: paused; }
+  /* Frozen: a still, unpromoted layer held where the drift was (see the script). */
+  .frozen .art {
+    animation: none;
+    will-change: auto;
+    transform: var(--frozen-at, translate3d(0, -2.5%, 0) scale(1.04));
+  }
+  .frozen .classic::before {
+    animation: none;
+    will-change: auto;
+    transform: var(--frozen-at, translate3d(-3%, -2%, 0));
+  }
   @keyframes art-drift {
     0% { transform: translate3d(0, -2.5%, 0) scale(1.04); }
     25% { transform: translate3d(2.5%, 0, 0) scale(1.08); }

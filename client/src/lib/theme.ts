@@ -122,6 +122,15 @@ export function inkOn(fill: string): string {
   return '#000000';
 }
 
+/**
+ * Text colour for a card: its own `fg`, else (when it has its own `bg`) ink that reads on that bg,
+ * else null = the theme's text. A hand-picked dark card must stay readable on the light Paper theme.
+ */
+export function tileInk(bg: string | null, fg: string | null): string | null {
+  if (fg) return fg;
+  return bg && parseHex(bg) ? inkOn(bg) : null;
+}
+
 /** Light enough to carry dark text. Unparseable colours count as light (the dark default). */
 export function isLightColor(c: string): boolean {
   const rgb = parseHex(c);

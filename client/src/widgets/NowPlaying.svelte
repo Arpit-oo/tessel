@@ -204,7 +204,9 @@
     transform-origin: 0 50%;
     background: var(--accent-ink);
     box-shadow: 0 0 10px var(--accent-glow);
-    transition: transform 1s linear;
+    /* Steps once a second, no gliding transition: a bar that is always animating makes the WebView
+       repaint every frame, and with glass cards that halves the frame rate on the Tab A8. On a
+       song the step is a pixel or two. */
   }
   .times {
     display: flex;

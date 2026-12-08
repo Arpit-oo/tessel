@@ -62,6 +62,26 @@ describe('QualityGovernor', () => {
     expect(s.tier).toBe(3);
   });
 
+  it('quality_steps_up_on_a_60hz_screen', () => {
+    // rAF on a 60 Hz panel never fires faster than 16.7 ms, however light the work: a smooth
+    // 60 fps (with the odd late frame) must count as fast, or Auto never recovers from a hitch.
+    const g = new QualityGovernor(() => {}, 'auto');
+    run(g, 30, 2500); // launch hitch
+    expect(g.tier).toBe(2);
+    for (let i = 0; i < 700; i++) g.frame(i % 30 === 0 ? 33.4 : 16.7); // ~58 fps for ~12 s
+    expect(g.tier).toBe(1);
+  });
+
+  it('quality_steps_up_despite_one_long_frame_a_second', () => {
+    // A clock redrawing once a second costs one long frame on a slow GPU (the WebView re-blurs
+    // the whole page). That is not sustained slowness: it must not hold Auto at tier 2 for good.
+    const g = new QualityGovernor(() => {}, 'auto');
+    run(g, 30, 2500);
+    expect(g.tier).toBe(2);
+    for (let i = 0; i < 720; i++) g.frame(i % 60 === 59 ? 50 : 16.7); // 12 s, one 50 ms frame a second
+    expect(g.tier).toBe(1);
+  });
+
   it('quality_backs_off_after_a_failed_step_up', () => {
     const g = new QualityGovernor(() => {}, 'auto');
     run(g, 30, 2500);

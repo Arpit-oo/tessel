@@ -332,6 +332,18 @@
     return { duration: 380, easing: cubicOut, css: (_t, u) => `translate: ${from.x * u}px ${from.y * u}px;` };
   }
 
+  /** A card is being dragged or resized (past the slop). */
+  const holding = $derived(drag != null && (drag.kind === 'resize' || drag.live));
+  // On the tablet the WebView repaints the whole frame while a card moves, so every glass blur is
+  // recomputed per frame (≈25 fps on the Tab A8). Glass goes clear for the drag (theme.css,
+  // data-moving); the PC window keeps the exact look.
+  $effect(() => {
+    if (desktop || !holding) return;
+    const root = document.documentElement;
+    root.setAttribute('data-moving', '');
+    return () => root.removeAttribute('data-moving');
+  });
+
   // A new level, orientation or page drops whatever was half done.
   let calm = $state(false);
   $effect(() => {
@@ -529,7 +541,7 @@
     <div
       class="board"
       class:calm
-      class:holding={drag != null && (drag.kind === 'resize' || drag.live)}
+      class:holding
       bind:this={boardEl}
       style:width="{boardW}px"
       style:height="{boardH}px"

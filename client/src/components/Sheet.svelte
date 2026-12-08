@@ -1,6 +1,6 @@
 <!--
   Big modal sheet shared by Settings and the editor. `form` ≈ 85vw / 56rem, `wide` ≈ 95vw / 72rem;
-  full-screen on a portrait phone. Esc, the scrim and the close button call `onclose`.
+  full-screen on a portrait phone. Esc, Back, the scrim and the close button call `onclose`.
   `see` lets the screen behind show through (Customise): `drag` = no dim, see-through panel;
   `peek` = the sheet fades out while held.
 -->
@@ -8,6 +8,8 @@
   import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
   import { ui } from '../lib/icons';
+  import { scrimGuard } from '../lib/scrim';
+  import { backStack } from '../lib/back';
 
   let { open, title, size = 'form', see = null, onclose, children }: {
     open: boolean;
@@ -19,6 +21,8 @@
   } = $props();
 
   let panel: HTMLElement | undefined = $state();
+  /** The scrim closes only on a press that starts on it (not the ghost click of the opening tap). */
+  const guard = scrimGuard();
 
   $effect(() => {
     if (!open) return;
@@ -26,7 +30,10 @@
     panel?.focus();
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onclose(); };
     window.addEventListener('keydown', key);
+    // Android Back closes this sheet (the top one) instead of leaving the app.
+    const dropBack = backStack().push(() => onclose());
     return () => {
+      dropBack();
       window.removeEventListener('keydown', key);
       before?.focus?.();
     };
@@ -35,7 +42,7 @@
 
 {#if open}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="scrim" class:see-drag={see === 'drag'} class:see-peek={see === 'peek'} onclick={(e) => { if (e.target === e.currentTarget) onclose(); }}>
+  <div class="scrim" class:see-drag={see === 'drag'} class:see-peek={see === 'peek'} onpointerdown={guard.down} onclick={(e) => { if (guard.click(e)) onclose(); }}>
     <div class="sheet {size}" role="dialog" aria-modal="true" aria-label={title} tabindex="-1" bind:this={panel}>
       <header>
         <h2>{title}</h2>

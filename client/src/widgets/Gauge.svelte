@@ -139,7 +139,9 @@
   .arc {
     stroke: var(--c);
     filter: drop-shadow(0 0 4px var(--glow));
-    transition: stroke-dasharray 700ms var(--ease-out), stroke 400ms;
+    /* The arc steps with each 1 s sample, no 700 ms glide: three gauges gliding in turn kept the
+       WebView repainting (and re-blurring every glass card) most of the time, ~33 fps on the Tab A8. */
+    transition: stroke 400ms var(--ease-out);
   }
   .value {
     position: relative;

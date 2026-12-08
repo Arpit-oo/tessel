@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Theme, Wallpaper } from './protocol';
-import { applyTheme, contrast, dominantColor, inkOn, fontStack, isLightColor, livePalette, resolveAccent, rotateHue, saturateHex } from './theme';
+import { applyTheme, contrast, dominantColor, inkOn, fontStack, isLightColor, livePalette, resolveAccent, rotateHue, saturateHex, tileInk } from './theme';
 
 const theme = (over: Partial<Theme> = {}): Theme => ({
   accent: '#7c5cff',
@@ -168,3 +168,14 @@ function hsl(h: number, s: number, l: number): string {
   const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
   return '#' + [f(0), f(8), f(4)].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
 }
+
+describe('tileInk', () => {
+  it('custom_card_colour_keeps_its_label_readable_on_any_theme', () => {
+    // The default Shutdown card is `bg = "#3a1212"`: on Paper the theme's dark ink vanished on it.
+    expect(contrast('#3a1212', tileInk('#3a1212', null)!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast('#f2ede3', tileInk('#f2ede3', null)!)).toBeGreaterThanOrEqual(4.5);
+    // An explicit fg always wins; no custom bg = theme text (null).
+    expect(tileInk('#3a1212', '#ff0000')).toBe('#ff0000');
+    expect(tileInk(null, null)).toBeNull();
+  });
+});

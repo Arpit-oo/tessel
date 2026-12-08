@@ -3,7 +3,7 @@
   import { mediaUrl } from '../lib/host';
   import { live } from '../lib/live.svelte';
   import type { ClientMsg, TileView } from '../lib/protocol';
-  import { safeColor } from '../lib/theme';
+  import { safeColor, tileInk } from '../lib/theme';
   import HoldRing from './HoldRing.svelte';
   import Icon from './Icon.svelte';
   import WidgetSlot from './WidgetSlot.svelte';
@@ -33,7 +33,7 @@
   const interactive = $derived(tile.has.tap || tile.has.long || tile.has.double || tile.has.hold);
   const holdOnly = $derived(tile.has.hold && !tile.has.tap && !tile.has.long && !tile.has.double);
   const styleBg = $derived(safeColor(tile.style?.bg, '') || null);
-  const styleFg = $derived(safeColor(tile.style?.fg, '') || null);
+  const styleFg = $derived(tileInk(styleBg, safeColor(tile.style?.fg, '') || null));
   /** Per-card accent (glow/ring) beats the album-art tint. */
   const ownAccent = $derived(safeColor(tile.style?.accent, '') || tint);
   /** Per-card glass on/off overrides the theme's tile style for this card only. */

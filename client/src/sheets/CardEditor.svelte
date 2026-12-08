@@ -231,7 +231,7 @@
         <button class="pick" onclick={() => choose('widget')}>
           <span class="badge"><Icon node={ui.LayoutGrid} size={30} /></span>
           <span class="pt">Widget</span>
-          <span class="ps">Flip clock, now playing, visualizer, volume, gauges and a focus timer.</span>
+          <span class="ps">Clock, now playing, visualizer, volume, gauges and a timer.</span>
         </button>
       </div>
     {:else}

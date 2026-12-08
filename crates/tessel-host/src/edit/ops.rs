@@ -300,6 +300,12 @@ fn set_key(t: &mut dyn TableLike, key: &str, mut v: Value) {
     }
 }
 
+/// A JSON object's entries with `kind` first (widget, wallpaper…): new keys are appended in this
+/// order, so a hand reader sees what a table is at once.
+fn kind_first(o: &serde_json::Map<String, Json>) -> impl Iterator<Item = (&String, &Json)> {
+    o.iter().filter(|(k, _)| *k == "kind").chain(o.iter().filter(|(k, _)| *k != "kind"))
+}
+
 fn json_value(v: &Json) -> Result<Value, String> {
     Ok(match v {
         Json::Null => return Err("null is only allowed to remove a key".into()),
@@ -312,7 +318,7 @@ fn json_value(v: &Json) -> Result<Value, String> {
         Json::Array(a) => Value::Array(a.iter().map(json_value).collect::<Result<Array, _>>()?),
         Json::Object(o) => {
             let mut t = InlineTable::new();
-            for (k, v) in o.iter().filter(|(_, v)| !v.is_null()) {
+            for (k, v) in kind_first(o).filter(|(_, v)| !v.is_null()) {
                 t.insert(k, json_value(v)?);
             }
             Value::InlineTable(t)
@@ -327,7 +333,7 @@ fn apply_patch(t: &mut dyn TableLike, patch: &Json) -> Result<(), String> {
         Json::Object(o) => o,
         _ => return Err("patch must be an object".into()),
     };
-    for (k, v) in obj {
+    for (k, v) in kind_first(obj) {
         if v.is_null() {
             t.remove(k);
         } else {

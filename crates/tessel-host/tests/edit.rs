@@ -637,3 +637,24 @@ async fn snapshot_carries_can_undo_and_shared_pages() {
     assert_eq!((page("solo")["scope"].as_str(), page("solo")["shared"].as_bool()), (Some("device"), Some(false)));
     assert_eq!(page("media")["shared"].as_bool(), Some(true));
 }
+
+/// A widget written by the editor reads naturally by hand: `kind` comes first in the inline table.
+#[test]
+fn widget_table_writes_kind_first() {
+    let e = Env::new("basic");
+    e.edit(json!({"op":"update_tile","profile":"home","orientation":"landscape","id":"home/0,0",
+        "patch":{"widget": {"seconds": false, "kind": "clock", "h24": true, "style": "dot_matrix"}}}))
+        .unwrap();
+    let text = e.read("profiles/home.toml");
+    assert!(
+        text.contains(r#"widget = { kind = "clock", h24 = true, seconds = false, style = "dot_matrix" }"#),
+        "{text}"
+    );
+    // Same for a `[table]` the editor creates (a device wallpaper).
+    e.edit(json!({"op":"set_wallpaper","scope":"device","profile":null,"orientation":null,
+        "patch":{"image":"ab.jpg","kind":"image"}}))
+        .unwrap();
+    let text = e.read("tessel.toml");
+    assert!(text.contains("kind = \"image\"
+image = \"ab.jpg\""), "{text}");
+}

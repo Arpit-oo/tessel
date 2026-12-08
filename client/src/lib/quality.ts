@@ -5,7 +5,7 @@
  *   2 — shader at half resolution and 15 fps, glass blur halved
  *   3 — wallpaper frozen to one still frame behind full glass
  * It steps down after the frame time has stayed above 20 ms for 2 s, and (Auto only) back up
- * after 10 s under 14 ms. A step up that fails again doubles the wait before the next try, so a
+ * after 10 s under 18.5 ms (a steady 60 Hz). A step up that fails again doubles the wait before the next try, so a
  * device right at the edge doesn't stutter every 12 s.
  */
 
@@ -14,9 +14,12 @@ export type Tier = 1 | 2 | 3;
 export type PerfMode = 'auto' | 'best' | 'smooth';
 
 const SLOW_MS = 20;
-const FAST_MS = 14;
+/** Just above a 60 Hz vsync frame (16.7 ms) plus the odd late frame: rAF can never beat vsync. */
+const FAST_MS = 18.5;
 const DOWN_AFTER_MS = 2_000;
 const UP_AFTER_MS = 10_000;
+/** Slow for this long (not one spike) and the time counted towards a step up starts over. */
+const SLOW_HOLD_MS = 250;
 const MAX_UP_AFTER_MS = 160_000;
 /** Smoothing of the frame time (exponential moving average weight per frame). */
 const ALPHA = 0.1;
@@ -74,7 +77,10 @@ export class QualityGovernor {
     this.#avg += (dt - this.#avg) * ALPHA;
 
     this.#slowFor = this.#avg > SLOW_MS ? this.#slowFor + dt : 0;
-    this.#fastFor = this.#avg < FAST_MS ? this.#fastFor + dt : 0;
+    // Fast time only restarts on sustained slowness: a lone long frame (a once-a-second clock
+    // redraw) lifts the average for a few frames, but must not undo the 10 s already counted.
+    if (this.#avg < FAST_MS) this.#fastFor += dt;
+    else if (this.#slowFor >= SLOW_HOLD_MS) this.#fastFor = 0;
 
     if (this.#slowFor >= DOWN_AFTER_MS && this.#tier < 3) {
       if (this.#steppedUpTo === this.#tier) this.#upAfter = Math.min(MAX_UP_AFTER_MS, this.#upAfter * 2);
