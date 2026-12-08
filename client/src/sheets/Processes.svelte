@@ -10,15 +10,21 @@
   import { buzz } from '../lib/haptics';
   import { ui } from '../lib/icons';
   import { pressable } from '../lib/press';
-  import { formatMb, formatPct, sortRows, type GpuInfo, type ProcRow, type ProcSort } from '../lib/procs';
+  import { ENDING_MS, endingPrune, endingStart, formatMb, formatPct, sortRows, type Ending, type GpuInfo, type ProcRow, type ProcSort } from '../lib/procs';
   import type { ClientMsg } from '../lib/protocol';
 
   const HOLD_MS = 800;
 
-  let { open, sort = $bindable('cpu'), rows, gauge, live, send, onclose }: {
+  let { open, sort = $bindable('cpu'), ending = $bindable({}), rows, gauge, live, send, onclose }: {
     open: boolean;
     /** Order of the rows (the host sends the top 8 by it). */
     sort: ProcSort;
+    /**
+     * End task sent, row shows "Ending…". The owner clears a PID when the host refuses
+     * (`kill_result` with ok false); here it clears when the row leaves the list, or after
+     * ENDING_MS if no answer came.
+     */
+    ending: Ending;
     rows: ProcRow[] | null;
     /** The tapped gauge's latest payload: machine totals and GPU details for the summary. */
     gauge: Record<string, unknown> | undefined;
@@ -38,8 +44,6 @@
   /** Row under a finger: its position is frozen until the finger lifts, so the hold stays on it. */
   let holding = $state<number | null>(null);
   let frozen: ProcRow[] = [];
-  /** End task sent; the row shows "Ending…" until the host stops listing it. */
-  let ending = $state<Record<number, true>>({});
 
   const sorted = $derived(sortRows(rows ?? [], sort));
   const shown = $derived.by(() => {
@@ -48,10 +52,9 @@
     return frozen.map((r) => now.get(r.pid) ?? r);
   });
 
-  $effect(() => {
-    const listed = new Set((rows ?? []).map((r) => r.pid));
-    for (const pid of Object.keys(ending).map(Number)) if (!listed.has(pid)) delete ending[pid];
-  });
+  const listed = $derived(new Set((rows ?? []).map((r) => r.pid)));
+  function prune() { ending = endingPrune(ending, listed, Date.now()); }
+  $effect(prune);
   $effect(() => { if (!open) { holding = null; ending = {}; } });
 
   function onactive(pid: number, active: boolean) {
@@ -65,9 +68,10 @@
 
   function end(r: ProcRow) {
     if (r.protected || ending[r.pid]) return;
-    ending[r.pid] = true;
+    ending = endingStart(ending, r.pid, Date.now());
     buzz('press');
-    send({ t: 'kill', pid: r.pid });
+    send({ t: 'kill', pid: r.pid, name: r.name });
+    setTimeout(prune, ENDING_MS + 50); // even if the stream stalls, the row comes back
   }
 
   const COLS: { key: ProcSort; label: string }[] = [

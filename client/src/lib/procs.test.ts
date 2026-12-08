@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatMb, gaugeTop, sheetSort, sortRows, topLine, type ProcRow } from './procs';
+import { ENDING_MS, endingPrune, endingReply, endingStart, formatMb, gaugeTop, sheetSort, sortRows, topLine, type ProcRow } from './procs';
 
 const row = (pid: number, name: string, cpu: number, ram_mb: number, gpu: number): ProcRow => ({ pid, name, cpu, ram_mb, gpu, protected: false });
 
@@ -49,5 +49,21 @@ describe('procs', () => {
     // Idle on the GPU: CPU decides, then RAM, then the name.
     const idle = [row(1, 'a', 0, 10, 0), row(2, 'z', 9, 5, 0), row(3, 'm', 0, 80, 0), row(4, 'b', 0, 10, 0)];
     expect(sortRows(idle, 'gpu').map((r) => r.pid)).toEqual([2, 3, 1, 4]);
+  });
+
+  it('ending_clears_on_refusal_or_after_fallback', () => {
+    let e = endingStart({}, 42, 1000);
+    e = endingStart(e, 7, 1000);
+    expect(e).toEqual({ 42: 1000 + ENDING_MS, 7: 1000 + ENDING_MS });
+    // Refused (access denied, protected, gone): the row is usable again at once.
+    expect(endingReply(e, 42, false)).toEqual({ 7: 1000 + ENDING_MS });
+    // Ended: keep "Ending…" until the row leaves the list.
+    expect(endingReply(e, 42, true)).toBe(e);
+    expect(endingReply(e, 99, false)).toBe(e);
+    const listed = new Set([42, 7]);
+    expect(endingPrune(e, listed, 2000)).toBe(e);
+    expect(endingPrune(e, new Set([7]), 2000)).toEqual({ 7: 1000 + ENDING_MS });
+    // No reply ever came: lapses after ENDING_MS.
+    expect(endingPrune(e, listed, 1000 + ENDING_MS)).toEqual({});
   });
 });

@@ -24,7 +24,7 @@
   import { applyTheme, pickAccent, resolveAccent } from './lib/theme';
   import { keepAwake } from './lib/wake';
   import { NOW_PLAYING_FEED, visibleWidgets, type GaugeMetric } from './lib/widgets';
-  import { sheetSort, type ProcRow, type ProcSort } from './lib/procs';
+  import { endingReply, sheetSort, type Ending, type ProcRow, type ProcSort } from './lib/procs';
   import { connectDeck, TOKEN_KEY, type ConnStatus, type DeckSocket } from './lib/ws';
 
   const TOAST_MS = 6000;
@@ -44,6 +44,8 @@
   let procsTile = $state<string | null>(null);
   let procsSort = $state<ProcSort>('cpu');
   let procRows = $state<ProcRow[] | null>(null);
+  /** Rows with End task in flight (see Processes.svelte). */
+  let procEnding = $state<Ending>({});
   /** Customise: the unsaved look laid over the snapshot's (instant preview while saving). */
   let lookOverlay = $state<LookOverlay>(emptyOverlay());
   let snap = $state<Snapshot | null>(null);
@@ -104,6 +106,9 @@
         break;
       case 'processes':
         if (procsTile) procRows = m.rows;
+        break;
+      case 'kill_result':
+        procEnding = endingReply(procEnding, m.pid, m.ok);
         break;
       case 'haptic':
         buzz(m.pattern);
@@ -285,6 +290,7 @@
 
   function openProcesses(tile: TileView, metric: GaugeMetric) {
     procRows = null;
+    procEnding = {};
     procsSort = sheetSort(metric);
     procsTile = tile.id;
   }
@@ -400,6 +406,7 @@
     <Processes
       open={procsTile !== null}
       bind:sort={procsSort}
+      bind:ending={procEnding}
       rows={procRows}
       gauge={procsTile ? (live.tiles.get(procsTile) as Record<string, unknown> | undefined) : undefined}
       live={status === 'open' && !pageHidden && !asleep}

@@ -150,7 +150,9 @@ export type ServerMsg =
   | { t: 'haptic'; pattern: string }
   | ({ t: 'edit_result' } & EditResult)
   /** Top processes, every second while this session's Processes sheet is open. */
-  | { t: 'processes'; rows: ProcRow[] };
+  | { t: 'processes'; rows: ProcRow[] }
+  /** Outcome of a `kill` (a banner says why). */
+  | { t: 'kill_result'; pid: number; ok: boolean };
 
 /** The level a tile op works on (crates/tessel-host/src/edit/mod.rs `Target`). */
 export interface EditTarget { profile: string; orientation: Orientation; folder: string[] }
@@ -195,5 +197,8 @@ export type ClientMsg =
   | { t: 'undo' }
   /** Processes sheet opened / re-sorted (`open: true`) or closed. */
   | { t: 'processes'; open: boolean; sort?: ProcSort }
-  /** End task (refused for protected processes; answered with a banner). */
-  | { t: 'kill'; pid: number };
+  /**
+   * End task on the process the row showed: `name` must still match what runs at `pid` (PIDs are
+   * reused). Refused for protected processes; answered with a banner and a `kill_result`.
+   */
+  | { t: 'kill'; pid: number; name: string };

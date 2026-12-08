@@ -26,15 +26,16 @@ fn protected_names_and_pids() {
         assert!(!procs::protected(name, 1234), "{name}");
     }
     // Refused before any OS call.
-    assert_eq!(procs::kill(0), Err(KillError::Protected));
-    assert_eq!(procs::kill(4), Err(KillError::Protected));
-    assert_eq!(procs::kill(std::process::id()), Err(KillError::Protected), "never ourselves");
+    assert_eq!(procs::kill(0, "x.exe"), Err(KillError::Protected));
+    assert_eq!(procs::kill(4, "System"), Err(KillError::Protected));
+    assert_eq!(procs::kill(1234, "csrss.exe"), Err(KillError::Protected), "a protected name is refused up front");
+    assert_eq!(procs::kill(std::process::id(), "procs.exe"), Err(KillError::Protected), "never ourselves");
 }
 
 #[test]
 fn kill_unknown_pid_not_found() {
     // Windows PIDs are multiples of 4, so this one never exists.
-    assert_eq!(procs::kill(u32::MAX - 2), Err(KillError::NotFound));
+    assert_eq!(procs::kill(u32::MAX - 2, "ghost.exe"), Err(KillError::NotFound));
 }
 
 #[cfg(windows)]
@@ -46,7 +47,12 @@ fn kill_spawned_child_works() {
         .spawn()
         .expect("spawn ping");
     let pid = child.id();
-    assert_eq!(procs::kill(pid), Ok(()));
+    // The PID now "belongs" to another image (PID reuse): refused, and the child keeps running.
+    assert_eq!(procs::kill(pid, "chrome.exe"), Err(KillError::NotFound));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(child.try_wait().unwrap().is_none(), "a name mismatch must not end the process");
+    // The real name, in any case, ends it.
+    assert_eq!(procs::kill(pid, "PING.EXE"), Ok(()));
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -56,7 +62,7 @@ fn kill_spawned_child_works() {
         assert!(std::time::Instant::now() < deadline, "ping {pid} still running");
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert_eq!(procs::kill(pid), Err(KillError::NotFound), "gone after");
+    assert_eq!(procs::kill(pid, "PING.EXE"), Err(KillError::NotFound), "gone after");
 }
 
 #[test]
@@ -187,4 +193,44 @@ async fn processes_stream_only_while_open() {
     processes_msgs(&mut rx);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(processes_msgs(&mut rx).is_empty(), "stops when the session drops");
+}
+
+#[tokio::test]
+async fn kill_reply_is_banner_plus_result() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join("profiles")).unwrap();
+    std::fs::write(d.path().join("profiles/home.toml"), "name = \"Home\"
+grid = { cols = 1, rows = 1 }
+").unwrap();
+    let st = AppState::new(d.path().to_path_buf(), tessel_core::load_dir(d.path()).unwrap(), None).unwrap();
+    let (sess, mut rx) = st.add_session(DeviceId("tab".into()));
+    let mut msgs = vec![];
+    let mut collect = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Out>, want: usize| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while msgs.len() < want && std::time::Instant::now() < deadline {
+            match rx.try_recv() {
+                Ok(Out::Text(t)) => {
+                    let m: serde_json::Value = serde_json::from_str(&t).unwrap();
+                    if m["t"] == "banner" || m["t"] == "kill_result" {
+                        msgs.push(m);
+                    }
+                }
+                _ => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+        msgs.clone()
+    };
+
+    procs::request_kill(sess.clone(), "tab".into(), u32::MAX - 2, "ghost.exe".into());
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let got = collect(&mut rx, 2);
+    assert_eq!(got[0], serde_json::json!({"t":"banner","level":"error","text":"That process already ended"}));
+    assert_eq!(got[1], serde_json::json!({"t":"kill_result","pid":u32::MAX - 2,"ok":false}));
+
+    procs::request_kill(sess.clone(), "tab".into(), 4, "System".into());
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let got = collect(&mut rx, 4);
+    assert_eq!(got[2]["level"], "error");
+    assert_eq!(got[2]["text"], "Can't end System (4): it's a protected Windows process");
+    assert_eq!(got[3], serde_json::json!({"t":"kill_result","pid":4,"ok":false}));
 }

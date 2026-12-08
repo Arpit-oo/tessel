@@ -44,8 +44,10 @@ pub enum ClientMsg {
         #[serde(default)]
         sort: crate::procs::Sort,
     },
-    /// End task. Refused for protected processes; the answer is a banner.
-    Kill { pid: u32 },
+    /// End task on the process the sheet showed as `name` at `pid`. Refused for protected
+    /// processes, and when the PID now belongs to another process; answered with a banner and
+    /// a `KillResult`.
+    Kill { pid: u32, name: String },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -70,6 +72,8 @@ pub enum ServerMsg {
     },
     /// Top processes for an open Processes sheet, every second while it is open.
     Processes { rows: Vec<crate::procs::ProcRow> },
+    /// Outcome of a `kill` (the banner says why): the sheet stops showing "Ending…" on a refusal.
+    KillResult { pid: u32, ok: bool },
 }
 
 impl ServerMsg {
@@ -120,8 +124,9 @@ mod tests {
         assert_eq!(m, ClientMsg::Processes { open: true, sort: crate::procs::Sort::Gpu });
         let m: ClientMsg = serde_json::from_str(r#"{"t":"processes","open":false}"#).unwrap();
         assert_eq!(m, ClientMsg::Processes { open: false, sort: crate::procs::Sort::Cpu });
-        let m: ClientMsg = serde_json::from_str(r#"{"t":"kill","pid":1234}"#).unwrap();
-        assert_eq!(m, ClientMsg::Kill { pid: 1234 });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"kill","pid":1234,"name":"chrome.exe"}"#).unwrap();
+        assert_eq!(m, ClientMsg::Kill { pid: 1234, name: "chrome.exe".into() });
+        assert!(serde_json::from_str::<ClientMsg>(r#"{"t":"kill","pid":1234}"#).is_err(), "the name is required");
         let m: ClientMsg = serde_json::from_str(
             r#"{"t":"edit","rev":4,"op":{"op":"move","profile":"home","orientation":"portrait","folder":["apps"],"id":"home/apps/a","pos":[1,2]}}"#,
         )
@@ -152,5 +157,7 @@ mod tests {
             v,
             serde_json::json!({"t":"processes","rows":[{"pid":9,"name":"a.exe","cpu":1.5,"ram_mb":20.0,"gpu":0.0,"protected":false}]})
         );
+        let v = serde_json::to_value(ServerMsg::KillResult { pid: 9, ok: false }).unwrap();
+        assert_eq!(v, serde_json::json!({"t":"kill_result","pid":9,"ok":false}));
     }
 }

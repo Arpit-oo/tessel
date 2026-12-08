@@ -131,7 +131,7 @@ fn handle_text(st: &AppState, sess: &Arc<Session>, text: &str) {
         ClientMsg::Processes { open: true, sort } => st.procs.open(sess, sort),
         ClientMsg::Processes { open: false, .. } => st.procs.close(sess.id),
         // Every WebSocket session belongs to a paired device (the token was checked on upgrade).
-        ClientMsg::Kill { pid } => crate::procs::request_kill(sess.clone(), st.device_name(&sess.device), pid),
+        ClientMsg::Kill { pid, name } => crate::procs::request_kill(sess.clone(), st.device_name(&sess.device), pid, name),
     }
 }
 

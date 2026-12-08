@@ -126,30 +126,27 @@ impl std::fmt::Display for KillError {
 }
 impl std::error::Error for KillError {}
 
-/// The image name of a running process (`chrome.exe`).
-pub fn process_name(pid: u32) -> Option<String> {
-    let mut sys = sysinfo::System::new().ok()?;
-    let p = sysinfo::Pid::from_u32(pid);
-    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&[p]), true, sysinfo::ProcessRefreshKind::nothing());
-    sys.process(p).map(|p| p.name().to_string_lossy().into_owned())
-}
-
-/// End a process by PID (TerminateProcess). Refuses [`protected`] processes and this process.
-pub fn kill(pid: u32) -> Result<(), KillError> {
-    if pid == 0 || pid == 4 || pid == std::process::id() {
+/// End the process `pid`, which the caller saw as `name` (TerminateProcess).
+///
+/// PIDs are reused, so the identity is checked on the process actually opened: the handle is
+/// opened first, its image name read from that handle, and only if that name is not
+/// [`protected`] and matches `name` (any case) is it terminated. A different (or exited)
+/// process behind the PID is [`KillError::NotFound`]. PIDs 0 and 4 and this process are refused
+/// before any OS call.
+pub fn kill(pid: u32, name: &str) -> Result<(), KillError> {
+    if pid == 0 || pid == 4 || pid == std::process::id() || protected(name, pid) {
         return Err(KillError::Protected);
     }
-    let name = process_name(pid).ok_or(KillError::NotFound)?;
-    if protected(&name, pid) {
-        return Err(KillError::Protected);
-    }
-    terminate(pid)
+    terminate(pid, name)
 }
 
 #[cfg(windows)]
-fn terminate(pid: u32) -> Result<(), KillError> {
-    use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER};
-    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+fn terminate(pid: u32, expected: &str) -> Result<(), KillError> {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, HANDLE, STILL_ACTIVE};
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    };
     let map = |e: windows::core::Error| {
         if e.code() == ERROR_ACCESS_DENIED.to_hresult() {
             KillError::AccessDenied
@@ -159,17 +156,43 @@ fn terminate(pid: u32) -> Result<(), KillError> {
             KillError::Other(e.message())
         }
     };
-    // SAFETY: plain Win32 calls on a handle we own and close.
+    /// Closes the handle however we leave.
+    struct Owned(HANDLE);
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            // SAFETY: a handle we opened and close once.
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+    // SAFETY: plain Win32 calls on a handle we own; the name buffer outlives the call and its
+    // length is passed in and read back.
     unsafe {
-        let h = OpenProcess(PROCESS_TERMINATE, false, pid).map_err(map)?;
-        let res = TerminateProcess(h, 1).map_err(map);
-        let _ = CloseHandle(h);
-        res
+        let h = Owned(OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).map_err(map)?);
+        let mut code = 0u32;
+        GetExitCodeProcess(h.0, &mut code).map_err(map)?;
+        // A handle can outlive its process. (Exit code 259 looks the same as running; harmless.)
+        if code != STILL_ACTIVE.0 as u32 {
+            return Err(KillError::NotFound);
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len).map_err(map)?;
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        let actual = path.rsplit(['\\', '/']).next().unwrap_or(&path);
+        if protected(actual, pid) {
+            return Err(KillError::Protected);
+        }
+        if !actual.eq_ignore_ascii_case(expected) {
+            return Err(KillError::NotFound); // the PID now belongs to another process
+        }
+        TerminateProcess(h.0, 1).map_err(map)
     }
 }
 
 #[cfg(not(windows))]
-fn terminate(_pid: u32) -> Result<(), KillError> {
+fn terminate(_pid: u32, _expected: &str) -> Result<(), KillError> {
     Err(KillError::Other("End task is only supported on Windows".into()))
 }
 
@@ -484,19 +507,25 @@ async fn stream(sess: Weak<Session>, src: Arc<dyn ProcSource>, sort: Arc<Mutex<S
     }
 }
 
-/// End task from a device: runs off the runtime, logs it, and answers with a banner.
-pub fn request_kill(sess: Arc<Session>, device: String, pid: u32) {
+/// End task from a device: runs off the runtime, logs it, and answers with a banner plus a
+/// [`ServerMsg::KillResult`] for the row.
+pub fn request_kill(sess: Arc<Session>, device: String, pid: u32, name: String) {
     tokio::task::spawn_blocking(move || {
-        let name = process_name(pid).unwrap_or_else(|| format!("process {pid}"));
-        match kill(pid) {
+        let res = kill(pid, &name);
+        let banner = match &res {
             Ok(()) => {
                 tracing::info!("device {device} ended {name} (pid {pid})");
-                sess.send(ServerMsg::banner("info", format!("Ended {name} ({pid})")));
+                ServerMsg::banner("info", format!("Ended {name} ({pid})"))
             }
             Err(e) => {
                 tracing::info!("device {device}: end task {name} (pid {pid}) refused: {e}");
-                sess.send(ServerMsg::banner("error", format!("Can't end {name} ({pid}): {e}")));
+                ServerMsg::banner("error", match e {
+                    KillError::NotFound => "That process already ended".to_string(),
+                    e => format!("Can't end {name} ({pid}): {e}"),
+                })
             }
-        }
+        };
+        sess.send(banner);
+        sess.send(ServerMsg::KillResult { pid, ok: res.is_ok() });
     });
 }

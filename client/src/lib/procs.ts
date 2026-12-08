@@ -81,3 +81,28 @@ export function sortRows(rows: readonly ProcRow[], by: ProcSort): ProcRow[] {
     return a.name.localeCompare(b.name) || a.pid - b.pid;
   });
 }
+
+// ── End task in flight ───────────────────────────────────────────────────────
+
+/** Rows showing "Ending…": PID → when that lapses (ms). */
+export type Ending = Record<number, number>;
+/** Fallback: a reply that never arrives doesn't leave a row stuck. */
+export const ENDING_MS = 5000;
+
+/** End task sent for `pid` at `now`. */
+export function endingStart(e: Ending, pid: number, now: number): Ending {
+  return { ...e, [pid]: now + ENDING_MS };
+}
+
+/** The host answered: a refusal re-enables the row at once; success waits for it to leave the list. */
+export function endingReply(e: Ending, pid: number, ok: boolean): Ending {
+  if (ok || !(pid in e)) return e;
+  const { [pid]: _, ...rest } = e;
+  return rest;
+}
+
+/** Drop PIDs no longer listed and ones whose fallback lapsed. Returns `e` itself when nothing changes. */
+export function endingPrune(e: Ending, listed: ReadonlySet<number>, now: number): Ending {
+  const keep = Object.entries(e).filter(([pid, until]) => listed.has(Number(pid)) && until > now);
+  return keep.length === Object.keys(e).length ? e : Object.fromEntries(keep);
+}
