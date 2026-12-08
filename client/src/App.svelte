@@ -6,6 +6,7 @@
   import Pair from './screens/Pair.svelte';
   import Screensaver from './screens/Screensaver.svelte';
   import { buzz } from './lib/haptics';
+  import { getHost, isApp } from './lib/host';
   import { createIdleTimer } from './lib/idle';
   import { hostClock, ingestBinary, live } from './lib/live.svelte';
   import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, Theme } from './lib/protocol';
@@ -14,7 +15,14 @@
 
   const TOAST_MS = 6000;
 
-  let token = $state<string | null>(/[#&]pair=\d{6}/.test(location.hash) ? null : localStorage.getItem(TOKEN_KEY));
+  /** A `#pair=` link pairs again; in the app a token is useless without the host it belongs to. */
+  function savedToken(): string | null {
+    if (/[#&]pair=\d{6}/.test(location.hash)) return null;
+    if (isApp() && !getHost()) return null;
+    return localStorage.getItem(TOKEN_KEY);
+  }
+
+  let token = $state<string | null>(savedToken());
   let pairNotice = $state<string | null>(null);
   let snap = $state<Snapshot | null>(null);
   let sessions = $state<AgentSession[]>([]);
@@ -66,6 +74,7 @@
       onMessage,
       onBinary: ingestBinary,
       onStatus: (st) => (status = st),
+      // Drop the token only: in the app the host stays, so pairing again needs just a new code.
       onUnauthorized: () => {
         localStorage.removeItem(TOKEN_KEY);
         snap = null;

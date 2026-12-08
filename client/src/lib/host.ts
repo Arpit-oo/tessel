@@ -1,0 +1,83 @@
+/**
+ * Where the host lives. In the browser the client is served by the host itself, so every URL is
+ * relative. In the Tessel app (Tauri) the client is loaded from `http://tauri.localhost` and talks
+ * to the host by absolute URL, stored in `localStorage['tessel.host']` at pairing.
+ */
+export const HOST_KEY = 'tessel.host';
+export const DEFAULT_PORT = 7420;
+/** USB mode: `adb reverse tcp:7420 tcp:7420` forwards the tablet's localhost to the PC. */
+export const USB_HOST = `http://localhost:${DEFAULT_PORT}`;
+
+/** Running inside the Tauri app's webview. */
+export function isApp(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+/**
+ * `192.168.1.5`, `192.168.1.5:7420/`, `http://pc.local/#pair=…` → `http://192.168.1.5:7420`
+ * (scheme defaults to http, port to 7420; path, query and hash dropped). `null` if not a host.
+ */
+export function normalizeHost(input: string): string | null {
+  let s = input.trim();
+  if (!s) return null;
+  if (!/^[a-z][a-z\d+.-]*:\/\//i.test(s)) {
+    if (/^[a-z][a-z\d+.-]*:(?!\d)/i.test(s)) return null; // `javascript:x`, `mailto:x`
+    s = `http://${s}`;
+  }
+  let url: URL;
+  try {
+    url = new URL(s);
+  } catch {
+    return null;
+  }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) return null;
+  const authority = s.slice(s.indexOf('//') + 2).split(/[/?#]/)[0];
+  if (!/:\d+$/.test(authority)) url.port = String(DEFAULT_PORT);
+  return url.origin;
+}
+
+/** Host for display in a form: no `http://`. */
+export function displayHost(host: string): string {
+  return host.replace(/^http:\/\//, '');
+}
+
+/** The host base URL: `''` in the browser (relative) or when the app has none yet. */
+export function getHost(): string {
+  if (!isApp()) return '';
+  const raw = localStorage.getItem(HOST_KEY);
+  return (raw && normalizeHost(raw)) || '';
+}
+
+/** Store a host (app mode). Returns the normalized value, or `null` (nothing stored) if invalid. */
+export function setHost(input: string): string | null {
+  const h = normalizeHost(input);
+  if (h) localStorage.setItem(HOST_KEY, h);
+  return h;
+}
+
+export function clearHost(): void {
+  localStorage.removeItem(HOST_KEY);
+}
+
+/** `/api/pair` → `http://<host>/api/pair` in the app, unchanged in the browser. */
+export function apiUrl(path: string): string {
+  return getHost() + path;
+}
+
+/** Deck WebSocket URL for `token`. */
+export function wsUrl(token: string): string {
+  const q = `/ws?token=${encodeURIComponent(token)}`;
+  const base = getHost();
+  if (base) return base.replace(/^http/, 'ws') + q;
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${location.host}${q}`;
+}
+
+/** The pair QR's content (`http://<ip>:7420/#pair=123456`) → host + code, or `null`. */
+export function parsePairUrl(text: string): { host: string; code: string } | null {
+  const s = text.trim();
+  const code = /(?:#|&)pair=(\d{6})(?!\d)/.exec(s)?.[1];
+  if (!code) return null;
+  const host = normalizeHost(s);
+  return host ? { host, code } : null;
+}

@@ -1,4 +1,5 @@
 /** Deck WebSocket: connect with the device token, reconnect with backoff, detect revoked tokens. */
+import { apiUrl, displayHost, getHost, USB_HOST, wsUrl } from './host';
 import type { ClientMsg, ServerMsg } from './protocol';
 
 export const TOKEN_KEY = 'tessel.token';
@@ -26,18 +27,13 @@ export interface DeckSocket {
   close(): void;
 }
 
-function wsUrl(token: string): string {
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${location.host}/ws?token=${encodeURIComponent(token)}`;
-}
-
 /**
  * Browsers hide the HTTP status of a failed WebSocket handshake, so after a handshake failure ask
  * `GET /api/whoami?token=` (204 valid, 401 unknown) whether the token was revoked.
  */
 async function tokenRejected(token: string): Promise<boolean> {
   try {
-    const r = await fetch(`/api/whoami?token=${encodeURIComponent(token)}`, { cache: 'no-store' });
+    const r = await fetch(apiUrl(`/api/whoami?token=${encodeURIComponent(token)}`), { cache: 'no-store' });
     return r.status === 401;
   } catch {
     return false; // host unreachable: keep the token and retry
@@ -129,16 +125,27 @@ export function connectDeck(token: string, h: DeckHandlers): DeckSocket {
   };
 }
 
+/** An unreachable LAN address can hang for minutes before the connect fails; give up sooner. */
+const PAIR_TIMEOUT_MS = 8000;
+
 export async function pair(code: string, name: string): Promise<{ token: string } | { error: string }> {
+  const base = getHost();
   let r: Response;
   try {
-    r = await fetch('/api/pair', {
+    r = await fetch(apiUrl('/api/pair'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code, name }),
+      ...(base ? { signal: AbortSignal.timeout(PAIR_TIMEOUT_MS) } : {}),
     });
   } catch {
-    return { error: "Can't reach your PC. Is Tessel running?" };
+    return {
+      error: !base
+        ? "Can't reach your PC. Is Tessel running?"
+        : base === USB_HOST
+          ? "Can't reach your PC over USB. Is the cable in and adb reverse running?"
+          : `Can't reach ${displayHost(base)}. Same Wi-Fi? Is Tessel running?`,
+    };
   }
   if (r.ok) return { token: (await r.json()).token };
   if (r.status === 429) return { error: 'Too many tries. Wait a minute.' };
