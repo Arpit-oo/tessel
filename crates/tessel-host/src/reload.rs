@@ -58,6 +58,7 @@ pub fn reload_now(st: &AppState) {
             if had_error || **st.config.load() != cfg {
                 tracing::info!("config reloaded");
                 st.config.store(Arc::new(cfg));
+                st.rev.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 st.refresh_all();
             }
         }

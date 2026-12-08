@@ -85,10 +85,11 @@ async fn send(sock: &mut WebSocket, out: Out) -> Result<(), axum::Error> {
 fn snapshot_for(st: &AppState, sess: &Session) -> Snapshot {
     let cfg = st.config.load();
     let fallback = st.start_profile(&sess.device);
+    let device = st.device_name(&sess.device);
     let mut nav = sess.nav.lock().unwrap();
-    nav.repair(&cfg, &fallback);
+    nav.repair(&cfg, &device, &fallback);
     let banners: Vec<Banner> = st.last_error.lock().unwrap().iter().cloned().collect();
-    build_snapshot(&cfg, &nav, &banners, st.agents.badge())
+    build_snapshot(&cfg, &nav, &device, st.rev(), &banners, st.agents.badge())
 }
 
 fn handle_text(st: &AppState, sess: &Session, text: &str) {
@@ -152,7 +153,7 @@ pub(crate) fn action_nav(a: &Action) -> Option<Result<NavCmd, String>> {
 
 pub(crate) fn navigate(st: &AppState, sess: &Session, cmd: NavCmd) {
     let cfg = st.config.load();
-    let res = sess.nav.lock().unwrap().apply(cmd, &cfg);
+    let res = sess.nav.lock().unwrap().apply(cmd, &cfg, &st.device_name(&sess.device));
     match res {
         Ok(()) => sess.mark_dirty(),
         Err(e) => sess.send(ServerMsg::banner("error", e)),
@@ -176,8 +177,9 @@ fn press(st: &AppState, sess: &Session, tile_id: &str, kind: PressKind) {
     }
     let action = {
         let cfg = st.config.load();
+        let device = st.device_name(&sess.device);
         let nav = sess.nav.lock().unwrap();
-        let Some(tile) = tile_by_id(&cfg, &nav, tile_id) else {
+        let Some(tile) = tile_by_id(&cfg, &device, &nav, tile_id) else {
             tracing::debug!("device {}: press on unknown tile {tile_id}", sess.device.0);
             return;
         };

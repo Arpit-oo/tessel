@@ -65,15 +65,16 @@ fn parses_spec_example() {
     let d = tempfile::tempdir().unwrap();
     write(d.path(), GLOBAL, &[("coding", CODING), ("home", &profile(""))]);
     let c = load_dir(d.path()).unwrap();
-    assert_eq!(c.global.theme.accent, "#7c5cff");
-    assert_eq!(c.global.theme.idle_minutes, 5);
-    assert_eq!(c.global.devices["default"].start_profile, "home");
+    assert_eq!(c.global.theme.accent.as_deref(), Some("#7c5cff"));
+    assert_eq!(c.global.theme.idle_minutes, None);
+    assert_eq!(c.global.devices["default"].start_profile.as_deref(), Some("home"));
     assert_eq!(c.global.context[0].app, "Code.exe");
     let p = &c.profiles["coding"];
     assert_eq!(p.tiles.len(), 3);
     assert_eq!(p.tiles[1].span, [2, 1]);
     assert_eq!(p.tiles[0].span, [1, 1]);
     assert_eq!(p.tiles[0].on.tap, Some(Action::Hotkey("ctrl+shift+b".into())));
+    assert_eq!(p.tiles[0].pos, Some([0, 0]));
 }
 
 #[test]

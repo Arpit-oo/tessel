@@ -3,35 +3,22 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-fn d_accent() -> String { "#7c5cff".into() }
-fn d_radius() -> u32 { 18 }
-fn d_gap() -> u32 { 10 }
-fn d_font() -> String { "Plus Jakarta Sans".into() }
-fn d_idle() -> u32 { 5 }
+pub use crate::theme::{AccentFrom, Theme, ThemeLayer, TileStyleKind};
+pub use crate::wallpaper::{LiveKind, Orientation, WallKind, Wallpaper, WallpaperLayer};
+
 fn d_span() -> [u8; 2] { [1, 1] }
 fn d_true() -> bool { true }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[serde(default)]
-pub struct Theme {
-    pub accent: String,
-    pub radius: u32,
-    pub gap: u32,
-    pub font: String,
-    pub idle_minutes: u32,
-}
-impl Default for Theme {
-    fn default() -> Self {
-        Theme { accent: d_accent(), radius: d_radius(), gap: d_gap(), font: d_font(), idle_minutes: d_idle() }
-    }
-}
-
+/// `[devices.<name>]` in `tessel.toml`, keyed by the device name from pairing
+/// (`default` = fallback start profile for devices without their own).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceCfg {
-    #[serde(default)]
-    pub start_profile: String,
+    pub start_profile: Option<String>,
+    /// Partial theme override for this device (applied over the global `[theme]`).
+    pub theme: Option<ThemeLayer>,
+    /// Wallpaper override for this device (over the global `[wallpaper]`).
+    pub wallpaper: Option<WallpaperLayer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -45,7 +32,8 @@ pub struct ContextRule {
 #[serde(deny_unknown_fields)]
 #[serde(default)]
 pub struct GlobalConfig {
-    pub theme: Theme,
+    pub theme: ThemeLayer,
+    pub wallpaper: Option<WallpaperLayer>,
     pub devices: BTreeMap<String, DeviceCfg>,
     pub context: Vec<ContextRule>,
 }
@@ -99,6 +87,12 @@ pub enum Action {
 pub struct TileStyle {
     pub bg: Option<String>,
     pub fg: Option<String>,
+    /// Card background picture: file name in `%APPDATA%\Tessel\wallpapers\`.
+    pub image: Option<String>,
+    /// Glass card (backdrop blur) on/off for this card, overriding the theme's tile style.
+    pub glass: Option<bool>,
+    /// Per-card accent for glow/ring.
+    pub accent: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
@@ -162,14 +156,39 @@ fn de_widget<'de, D: Deserializer<'de>>(d: D) -> Result<Option<WidgetKind>, D::E
 pub struct Folder {
     pub id: String,
     pub grid: Grid,
+    /// Portrait layout of this folder; absent = the landscape grid transposed.
+    pub portrait: Option<Portrait>,
     #[serde(default, rename = "tile")]
     pub tiles: Vec<Tile>,
+}
+
+/// `[portrait]`: where tiles sit in portrait. Tiles are defined once (in `[[tile]]`); this
+/// only places them, by `id`. Tiles without a placement are "not placed" in portrait.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Portrait {
+    pub grid: Grid,
+    #[serde(default)]
+    pub place: Vec<Placement>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+    /// The `id` of a tile on the same level.
+    pub id: String,
+    pub pos: [u8; 2],
+    #[serde(default = "d_span")]
+    pub span: [u8; 2],
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Tile {
-    pub pos: [u8; 2],
+    /// Stable id, unique within the profile (incl. folders). Needed for portrait placement.
+    pub id: Option<String>,
+    /// Landscape position; absent = not placed in landscape.
+    pub pos: Option<[u8; 2]>,
     #[serde(default = "d_span")]
     pub span: [u8; 2],
     pub label: Option<String>,
@@ -186,7 +205,12 @@ pub struct Tile {
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub name: String,
+    /// Landscape grid.
     pub grid: Grid,
+    /// Portrait layout; absent = the landscape grid transposed.
+    pub portrait: Option<Portrait>,
+    /// Page wallpaper (most specific layer).
+    pub wallpaper: Option<WallpaperLayer>,
     #[serde(default, rename = "tile")]
     pub tiles: Vec<Tile>,
 }
@@ -194,7 +218,23 @@ pub struct Profile {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Config {
     pub global: GlobalConfig,
+    /// Shared pages: `profiles/<key>.toml`.
     pub profiles: BTreeMap<String, Profile>,
+    /// Device-only pages by device name: `devices/<name>/profiles/<key>.toml`.
+    pub device_profiles: BTreeMap<String, BTreeMap<String, Profile>>,
+}
+
+/// Where a page comes from for a device.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope { #[default] Shared, Device }
+
+/// The page `key` as `device` sees it: its device-only copy if there is one, else the shared one.
+pub fn profile_for<'a>(cfg: &'a Config, device: &str, key: &str) -> Option<(&'a Profile, Scope)> {
+    if let Some(p) = cfg.device_profiles.get(device).and_then(|m| m.get(key)) {
+        return Some((p, Scope::Device));
+    }
+    cfg.profiles.get(key).map(|p| (p, Scope::Shared))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -229,31 +269,49 @@ fn read(file: &Path) -> Result<String, ConfigError> {
     })
 }
 
-/// Load `tessel.toml` (optional) and `profiles/*.toml` from `dir`. Profile key = file stem.
+fn list_dir(dir: &Path) -> Result<Vec<PathBuf>, ConfigError> {
+    let rd = std::fs::read_dir(dir).map_err(|e| ConfigError {
+        file: dir.to_path_buf(), line: None, msg: e.to_string(),
+    })?;
+    let mut paths: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    paths.sort();
+    Ok(paths)
+}
+
+/// Every `*.toml` in `pdir` (if it exists), parsed and validated, keyed by file stem.
+fn load_profiles(pdir: &Path) -> Result<BTreeMap<String, Profile>, ConfigError> {
+    let mut profiles = BTreeMap::new();
+    if !pdir.is_dir() {
+        return Ok(profiles);
+    }
+    for f in list_dir(pdir)?.into_iter().filter(|p| p.extension().is_some_and(|x| x == "toml")) {
+        let p: Profile = parse(&f, &read(&f)?)?;
+        crate::validate::validate_profile(&p).map_err(|msg| ConfigError {
+            file: f.clone(), line: None, msg,
+        })?;
+        let stem = f.file_stem().unwrap().to_string_lossy().into_owned();
+        profiles.insert(stem, p);
+    }
+    Ok(profiles)
+}
+
+/// Load `tessel.toml` (optional), `profiles/*.toml` and `devices/<name>/profiles/*.toml` from
+/// `dir`. Profile key = file stem; device name = folder name.
 pub fn load_dir(dir: &Path) -> Result<Config, ConfigError> {
     let gfile = dir.join("tessel.toml");
     let global = if gfile.exists() { parse(&gfile, &read(&gfile)?)? } else { GlobalConfig::default() };
-    let mut profiles = BTreeMap::new();
-    let pdir = dir.join("profiles");
-    if pdir.is_dir() {
-        let rd = std::fs::read_dir(&pdir).map_err(|e| ConfigError {
-            file: pdir.clone(), line: None, msg: e.to_string(),
-        })?;
-        let mut files: Vec<PathBuf> = rd
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x == "toml"))
-            .collect();
-        files.sort();
-        for f in files {
-            let p: Profile = parse(&f, &read(&f)?)?;
-            crate::validate::validate_profile(&p).map_err(|msg| ConfigError {
-                file: f.clone(), line: None, msg,
-            })?;
-            let stem = f.file_stem().unwrap().to_string_lossy().into_owned();
-            profiles.insert(stem, p);
+    let profiles = load_profiles(&dir.join("profiles"))?;
+    let mut device_profiles = BTreeMap::new();
+    let ddir = dir.join("devices");
+    if ddir.is_dir() {
+        for d in list_dir(&ddir)?.into_iter().filter(|p| p.is_dir()) {
+            let pages = load_profiles(&d.join("profiles"))?;
+            if !pages.is_empty() {
+                device_profiles.insert(d.file_name().unwrap().to_string_lossy().into_owned(), pages);
+            }
         }
     }
-    let cfg = Config { global, profiles };
+    let cfg = Config { global, profiles, device_profiles };
     crate::validate::validate_config(&cfg).map_err(|msg| ConfigError { file: gfile, line: None, msg })?;
     Ok(cfg)
 }
@@ -261,4 +319,9 @@ pub fn load_dir(dir: &Path) -> Result<Config, ConfigError> {
 /// JSON Schema for a profile file (the root type users hand-edit).
 pub fn json_schema() -> String {
     serde_json::to_string_pretty(&schemars::schema_for!(Profile)).unwrap()
+}
+
+/// JSON Schema for `tessel.toml` (theme presets, wallpaper, devices, context rules).
+pub fn global_json_schema() -> String {
+    serde_json::to_string_pretty(&schemars::schema_for!(GlobalConfig)).unwrap()
 }

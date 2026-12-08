@@ -15,6 +15,7 @@ const tile = (w: TileView['widget'], has: Partial<TileView['has']> = {}): TileVi
   id: 'home/0,0',
   pos: [0, 0],
   span: [1, 1],
+  key: null,
   label: null,
   icon: null,
   style: null,

@@ -1,5 +1,6 @@
-use crate::config::{Config, ContextRule, Tile};
+use crate::config::{profile_for, Config, ContextRule, Tile};
 use crate::context::match_context;
+use crate::layout::level;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -23,14 +24,10 @@ pub struct NavState {
     pub screen: Screen,
 }
 
-/// Tiles at the level addressed by `stack` (empty = profile root). None if the path is stale.
-pub(crate) fn level_tiles<'a>(cfg: &'a Config, profile: &str, stack: &[String]) -> Option<&'a [Tile]> {
-    let mut tiles: &[Tile] = &cfg.profiles.get(profile)?.tiles;
-    for id in stack {
-        let f = tiles.iter().filter_map(|t| t.folder.as_ref()).find(|f| &f.id == id)?;
-        tiles = &f.tiles;
-    }
-    Some(tiles)
+/// Tiles at the level addressed by `stack` (empty = profile root) as `device` sees the profile.
+/// None if the path is stale.
+pub(crate) fn level_tiles<'a>(cfg: &'a Config, device: &str, profile: &str, stack: &[String]) -> Option<&'a [Tile]> {
+    level(cfg, device, profile, stack).map(|l| l.tiles)
 }
 
 impl NavState {
@@ -38,21 +35,22 @@ impl NavState {
         NavState { profile: profile.into(), folder_stack: vec![], locked: false, screen: Screen::Deck }
     }
 
-    /// After a config reload: fall back to `fallback_profile` if our profile vanished, and
-    /// return to the profile root if the folder path no longer exists.
-    pub fn repair(&mut self, cfg: &Config, fallback_profile: &str) {
-        if !cfg.profiles.contains_key(&self.profile) {
+    /// After a config reload: fall back to `fallback_profile` if our profile vanished (for
+    /// `device`), and return to the profile root if the folder path no longer exists.
+    pub fn repair(&mut self, cfg: &Config, device: &str, fallback_profile: &str) {
+        if profile_for(cfg, device, &self.profile).is_none() {
             self.profile = fallback_profile.to_string();
             self.folder_stack.clear();
-        } else if level_tiles(cfg, &self.profile, &self.folder_stack).is_none() {
+        } else if level_tiles(cfg, device, &self.profile, &self.folder_stack).is_none() {
             self.folder_stack.clear();
         }
     }
 
-    pub fn apply(&mut self, cmd: NavCmd, cfg: &Config) -> Result<(), String> {
+    /// Apply `cmd` for a session of `device` (device-only pages are visible to it).
+    pub fn apply(&mut self, cmd: NavCmd, cfg: &Config, device: &str) -> Result<(), String> {
         match cmd {
             NavCmd::Folder(id) => {
-                let tiles = level_tiles(cfg, &self.profile, &self.folder_stack)
+                let tiles = level_tiles(cfg, device, &self.profile, &self.folder_stack)
                     .ok_or_else(|| format!("current location in profile \"{}\" no longer exists", self.profile))?;
                 if !tiles.iter().any(|t| t.folder.as_ref().is_some_and(|f| f.id == id)) {
                     return Err(format!("no folder \"{id}\" at this level of profile \"{}\"", self.profile));
@@ -61,7 +59,7 @@ impl NavState {
             }
             NavCmd::Back => { self.folder_stack.pop(); }
             NavCmd::Profile(name) => {
-                if !cfg.profiles.contains_key(&name) {
+                if profile_for(cfg, device, &name).is_none() {
                     return Err(format!("unknown profile \"{name}\""));
                 }
                 self.profile = name;

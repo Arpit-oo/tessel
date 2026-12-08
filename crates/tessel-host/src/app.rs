@@ -128,6 +128,8 @@ pub struct AppState {
     /// Exe of the most recent foreground window, so a device that connects later starts on its
     /// context profile.
     pub foreground: Mutex<Option<String>>,
+    /// Config revision: bumped every time a reload swaps in a new config. Sent in snapshots.
+    pub rev: AtomicU64,
     next_session: AtomicU64,
     handler: RwLock<Arc<dyn ClientHandler>>,
 }
@@ -149,6 +151,7 @@ impl AppState {
             liveness: RwLock::new(Liveness::default()),
             widgets: crate::widgets::Manager::new(),
             foreground: Mutex::new(None),
+            rev: AtomicU64::new(1),
         });
         st.widgets.bind(&st);
         let weak = Arc::downgrade(&st);
@@ -178,22 +181,40 @@ impl AppState {
         self.handler.read().unwrap().clone()
     }
 
-    /// Profile a new session of `device` starts on: its `[devices.<name>]` entry, else
-    /// `[devices.default]`, else `home`, else the first profile.
+    /// The device's name (the key of its `[devices."<name>"]` table and `devices/<name>/`
+    /// folder); empty if it is not registered.
+    pub fn device_name(&self, device: &DeviceId) -> String {
+        self.devices.name_of(device).unwrap_or_default()
+    }
+
+    /// Current config revision (see [`AppState::rev`]).
+    pub fn rev(&self) -> u64 {
+        self.rev.load(Ordering::Relaxed)
+    }
+
+    /// Profile a new session of `device` starts on: the `start_profile` of its
+    /// `[devices."<name>"]` entry, else of `[devices.default]`, else `home`, else the first
+    /// profile. Device-only pages count for that device.
     pub fn start_profile(&self, device: &DeviceId) -> String {
         let cfg = self.config.load();
+        let name = self.device_name(device);
         let devs = &cfg.global.devices;
-        let configured = self
-            .devices
-            .name_of(device)
-            .and_then(|n| devs.get(&n))
-            .or_else(|| devs.get("default"))
-            .map(|d| d.start_profile.as_str())
-            .filter(|p| !p.is_empty() && cfg.profiles.contains_key(*p));
+        let exists = |p: &str| tessel_core::profile_for(&cfg, &name, p).is_some();
+        let configured = [devs.get(&name), devs.get("default")]
+            .into_iter()
+            .flatten()
+            .find_map(|d| d.start_profile.as_deref().filter(|p| !p.is_empty()))
+            .filter(|p| exists(p));
         match configured {
             Some(p) => p.to_string(),
-            None if cfg.profiles.contains_key("home") => "home".into(),
-            None => cfg.profiles.keys().next().cloned().unwrap_or_default(),
+            None if exists("home") => "home".into(),
+            None => cfg
+                .profiles
+                .keys()
+                .next()
+                .or_else(|| cfg.device_profiles.get(&name).and_then(|m| m.keys().next()))
+                .cloned()
+                .unwrap_or_default(),
         }
     }
 

@@ -1,9 +1,48 @@
 /** Wire types mirrored from the host (crates/tessel-host/src/protocol.rs, tessel-core snapshot.rs). */
 import type { Has, PressKind } from './gesture';
 
-export interface Theme { accent: string; radius: number; gap: number; font: string; idle_minutes: number }
+export type AccentFrom = 'manual' | 'wallpaper' | 'album_art';
+export type TileStyleKind = 'glass' | 'solid' | 'outline' | 'minimal';
+/** Fully resolved theme for this device (presets + global + device layers). */
+export interface Theme {
+  accent: string;
+  accent_from: AccentFrom;
+  radius: number;
+  gap: number;
+  font: string;
+  tile_style: TileStyleKind;
+  tile_opacity: number;
+  blur: number;
+  labels: boolean;
+  icon_scale: number;
+  idle_minutes: number;
+}
+export type WallKind = 'none' | 'color' | 'gradient' | 'image' | 'live' | 'album_art';
+export type LiveKind = 'aurora' | 'orbs' | 'grain';
+export type Orientation = 'landscape' | 'portrait';
+/** Fully resolved wallpaper for one orientation. `image` is a file name served by the host. */
+export interface Wallpaper {
+  kind: WallKind;
+  live: LiveKind;
+  color: string;
+  gradient: string[];
+  image: string | null;
+  dim: number;
+  blur: number;
+  saturation: number;
+  parallax: boolean;
+}
+export interface WallpaperSet { landscape: Wallpaper; portrait: Wallpaper }
+export type Scope = 'shared' | 'device';
+export interface PageInfo { key: string; name: string; scope: Scope }
 export interface Grid { cols: number; rows: number }
-export interface TileStyle { bg: string | null; fg: string | null }
+export interface TileStyle {
+  bg: string | null;
+  fg: string | null;
+  image: string | null;
+  glass: boolean | null;
+  accent: string | null;
+}
 export type WidgetKind =
   | { kind: 'now_playing' }
   | { kind: 'flip_clock'; seconds: boolean; h24: boolean }
@@ -16,6 +55,8 @@ export interface TileView {
   id: string;
   pos: [number, number];
   span: [number, number];
+  /** The tile's TOML `id`, if it has one. */
+  key: string | null;
   label: string | null;
   icon: string | null;
   style: TileStyle | null;
@@ -25,12 +66,26 @@ export interface TileView {
 
 export interface Banner { level: string; text: string }
 
+export interface LevelLayout { grid: Grid; tiles: TileView[] }
+/** Tiles of the current level not placed in each orientation (editor tray). */
+export interface Unplaced { landscape: TileView[]; portrait: TileView[] }
+
 export interface Snapshot {
   theme: Theme;
+  /** Landscape layout of placed tiles. */
   grid: Grid;
   tiles: TileView[];
+  /** Portrait layout; null = transpose the landscape one. */
+  portrait: LevelLayout | null;
+  unplaced: Unplaced;
+  wallpaper: WallpaperSet;
   profile: string;
   profile_name: string;
+  scope: Scope;
+  pages: PageInfo[];
+  /** Config revision (bumped on every host reload). */
+  rev: number;
+  device_name: string;
   path: string[];
   locked: boolean;
   screen: 'deck' | 'agents';

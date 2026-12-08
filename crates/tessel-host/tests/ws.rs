@@ -100,6 +100,9 @@ async fn connect_gets_snapshot() {
     assert_eq!(s["tiles"].as_array().unwrap().len(), 3);
     assert_eq!(s["tiles"][0]["id"], "home/0,0");
     assert_eq!(s["theme"]["font"], "Plus Jakarta Sans");
+    assert_eq!(s["device_name"], "a");
+    assert_eq!(s["scope"], "shared");
+    assert_eq!(s["pages"].as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -224,10 +227,39 @@ grid = = 3
 async fn good_edit_pushes_snapshot_within_1s() {
     let (d, h) = host().await;
     let mut ws = connect(&h, "a").await;
-    expect(&mut ws, "snapshot", 3).await;
+    let rev = expect(&mut ws, "snapshot", 3).await["rev"].as_u64().unwrap();
     std::fs::write(d.path().join("profiles/home.toml"), home("Renamed")).unwrap();
     let s = expect(&mut ws, "snapshot", 1).await;
     assert_eq!(s["tiles"][0]["label"], "Renamed");
+    assert!(s["rev"].as_u64().unwrap() > rev, "reload bumps rev");
+}
+
+#[tokio::test]
+async fn device_only_page_and_start_profile() {
+    let (d, h) = host().await;
+    let dev = d.path().join("devices/Arpit's Tab/profiles");
+    std::fs::create_dir_all(&dev).unwrap();
+    std::fs::write(dev.join("home.toml"), "name = \"Tab Home\"
+grid = { cols = 1, rows = 1 }
+").unwrap();
+    std::fs::write(dev.join("solo.toml"), "name = \"Solo\"
+grid = { cols = 1, rows = 1 }
+").unwrap();
+    std::fs::write(d.path().join("tessel.toml"), format!("{GLOBAL}[devices.\"Arpit's Tab\"]
+start_profile = \"solo\"
+")).unwrap();
+    tessel_host::reload::reload_now(&h.state);
+    let mut tab = connect(&h, "Arpit's Tab").await;
+    let s = expect(&mut tab, "snapshot", 3).await;
+    assert_eq!((s["profile"].as_str(), s["scope"].as_str()), (Some("solo"), Some("device")));
+    say(&mut tab, json!({"t":"nav","cmd":{"profile":"home"}})).await;
+    assert_eq!(expect(&mut tab, "snapshot", 3).await["profile_name"], "Tab Home");
+    // other devices keep the shared page and the default start profile
+    let mut other = connect(&h, "other").await;
+    let s = expect(&mut other, "snapshot", 3).await;
+    assert_eq!((s["profile_name"].as_str(), s["scope"].as_str()), (Some("Home"), Some("shared")));
+    say(&mut other, json!({"t":"nav","cmd":{"profile":"solo"}})).await;
+    assert_eq!(expect(&mut other, "banner", 3).await["level"], "error");
 }
 
 #[tokio::test]
