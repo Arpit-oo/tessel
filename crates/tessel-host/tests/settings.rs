@@ -282,3 +282,90 @@ async fn viewport_persisted_per_device_name() {
     assert_eq!(h.state.devices.viewport_of("Tab").map(|v| v.w), Some(1340));
     assert!(h.state.devices.viewport_of("Nobody").is_none());
 }
+
+/// Raw HTTP/1.1 request; returns (status, full response text incl. headers).
+async fn raw(addr: SocketAddr, method: &str, host: &str, path: &str, body: &str) -> (u16, String) {
+    let mut s = TcpStream::connect(addr).await.unwrap();
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).await.unwrap();
+    let text = String::from_utf8_lossy(&buf).to_string();
+    (text.split_whitespace().nth(1).unwrap().parse().unwrap(), text)
+}
+
+#[tokio::test]
+async fn loopback_pages_cannot_be_framed() {
+    let (_d, h) = host().await;
+    let lo_host = format!("127.0.0.1:{}", h.lo.port());
+    for path in ["/settings", "/pair"] {
+        let (status, resp) = raw(h.lo, "GET", &lo_host, path, "").await;
+        assert_eq!(status, 200, "{path}");
+        let head = resp.split("\r\n\r\n").next().unwrap().to_ascii_lowercase();
+        assert!(head.contains("x-frame-options: deny"), "{path}: {head}");
+        assert!(head.contains("content-security-policy: frame-ancestors 'none'"), "{path}: {head}");
+    }
+}
+
+#[tokio::test]
+async fn pc_editor_cannot_answer_permission_cards() {
+    let (_d, h) = host().await;
+    // A device is connected, so the hook waits for an answer.
+    let mut tab = device(&h, "Tab").await;
+    expect(&mut tab, "snapshot", 3).await;
+    let mut pc = pc_editor(&h, None).await.unwrap();
+    let first = expect(&mut pc, "snapshot", 3).await;
+    let st = h.state.clone();
+    let hook = tokio::spawn(async move {
+        let v = json!({"session_id":"s1","cwd":"C:/code/p","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -rf x"}});
+        st.agents.request(v, Duration::from_secs(10), 1).await
+    });
+    // The device gets the card with its id; the PC editor only a badge count.
+    let card = loop {
+        let m = expect(&mut tab, "agents", 3).await;
+        if let Some(p) = m["pending"].as_array().and_then(|p| p.first()) {
+            break p["req_id"].as_str().unwrap().to_string();
+        }
+    };
+    let s = snapshot_where(&mut pc, |s| s["agents_badge"] == 1).await;
+    assert!(!s.to_string().contains(&card), "no request id in the PC editor's snapshot");
+    assert!(!first.to_string().contains(&card));
+    // Nothing the PC editor ever received names the request.
+    while let Some(m) = next_json(&mut pc, 1).await {
+        assert_ne!(m["t"], "agents", "PC editor gets no agents messages: {m}");
+        assert!(!m.to_string().contains(&card), "{m}");
+    }
+    // Answering from the PC editor is ignored: the request stays pending.
+    say(&mut pc, json!({"t":"agent_decision","req_id":card,"allow":true})).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!hook.is_finished(), "still waiting for a device");
+    assert_eq!(h.state.agents.badge(), 1);
+    // A device can still answer.
+    say(&mut tab, json!({"t":"agent_decision","req_id":card,"allow":false})).await;
+    tokio::time::timeout(Duration::from_secs(3), hook).await.expect("device answer ends the wait").unwrap();
+}
+
+#[tokio::test]
+async fn pairing_and_unpairing_refresh_the_device_picker() {
+    let (_d, h) = host().await;
+    let mut pc = pc_editor(&h, None).await.unwrap();
+    let s = expect(&mut pc, "snapshot", 3).await;
+    assert_eq!(s["devices"], json!([]));
+    let lan_host = format!("127.0.0.1:{}", h.lan.port());
+    let body = json!({"code": h.pair_code, "name": "Phone"}).to_string();
+    let (status, resp) = raw(h.lan, "POST", &lan_host, "/api/pair", &body).await;
+    assert_eq!(status, 200, "{resp}");
+    let token: Value = serde_json::from_str(resp.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    let token = token["token"].as_str().unwrap().to_string();
+    snapshot_where(&mut pc, |s| s["devices"] == json!([{"name":"Phone","viewport":null}])).await;
+    // Viewing it, then it is unpaired: the picker drops it and the view goes back to shared.
+    say(&mut pc, json!({"t":"as_device","name":"Phone"})).await;
+    snapshot_where(&mut pc, |s| s["device_name"] == "Phone").await;
+    let (status, _) = raw(h.lan, "POST", &lan_host, &format!("/api/unpair?token={token}"), "").await;
+    assert_eq!(status, 204);
+    let s = snapshot_where(&mut pc, |s| s["devices"] == json!([])).await;
+    assert_eq!(s["device_name"], "", "an unpaired device can't be viewed as");
+}

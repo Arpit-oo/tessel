@@ -30,8 +30,9 @@ async fn run(st: Arc<AppState>, sess: Arc<Session>, mut rx: tokio::sync::mpsc::U
     let liveness = *st.liveness.read().unwrap();
     let mut heartbeat = tokio::time::interval(liveness.ping_every);
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // Current agents state first, written directly so it always precedes the first snapshot.
-    let greeted = send(&mut sock, Out::from(st.agents.message())).await.is_ok();
+    // Current agents state first, written directly so it always precedes the first snapshot. Not to
+    // the PC editor: permission cards (and their request ids) are for paired devices only.
+    let greeted = sess.pc_editor || send(&mut sock, Out::from(st.agents.message())).await.is_ok();
     sess.mark_dirty(); // initial snapshot
     loop {
         if !greeted {
@@ -156,6 +157,10 @@ fn handle_text(st: &AppState, sess: &Arc<Session>, text: &str) {
         ClientMsg::Visible { widgets } => {
             *sess.visible.lock().unwrap() = widgets.clone();
             st.widgets.visible(sess, &widgets);
+        }
+        // Only a paired device may answer a permission card (the PC editor needs no token).
+        ClientMsg::AgentDecision { .. } if sess.pc_editor => {
+            tracing::warn!("PC editor: agent_decision ignored (session {})", sess.id);
         }
         ClientMsg::AgentDecision { req_id, allow } => {
             if st.agents.decide(&req_id, allow, &sess.device.0).is_err() {

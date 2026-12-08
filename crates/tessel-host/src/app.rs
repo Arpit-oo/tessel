@@ -184,9 +184,9 @@ impl AppState {
         let weak = Arc::downgrade(&st);
         st.agents.set_listener(move |change| {
             let Some(st) = weak.upgrade() else { return };
-            st.broadcast(st.agents.message());
+            st.send_to_devices(st.agents.message());
             if change == Change::NewRequest {
-                st.broadcast(ServerMsg::Haptic { pattern: "attention".into() });
+                st.send_to_devices(ServerMsg::Haptic { pattern: "attention".into() });
             }
             st.refresh_all(); // agents_badge
         });
@@ -315,6 +315,17 @@ impl AppState {
         for s in self.all_sessions().iter().filter(|s| &s.device == device) {
             s.close();
         }
+        // PC editors viewing a name no paired device has any more go back to the shared view (its
+        // config stays, keyed by name, and shows again if a device pairs under that name).
+        let names = self.devices.names();
+        for s in self.all_sessions().iter().filter(|s| s.pc_editor) {
+            let mut view = s.view_as.lock().unwrap();
+            if view.as_ref().is_some_and(|n| !names.contains(n)) {
+                *view = None;
+                *s.nav.lock().unwrap() = NavState::new(self.start_profile_for(""));
+            }
+        }
+        self.refresh_pc_editors();
         Ok(removed)
     }
 
@@ -326,6 +337,14 @@ impl AppState {
     pub fn broadcast(&self, msg: impl Into<Out>) {
         let out: Out = msg.into();
         for s in self.all_sessions() {
+            s.send(out.clone());
+        }
+    }
+
+    /// Send to every device session (not the PC editor).
+    pub fn send_to_devices(&self, msg: impl Into<Out>) {
+        let out: Out = msg.into();
+        for s in self.all_sessions().iter().filter(|s| !s.pc_editor) {
             s.send(out.clone());
         }
     }

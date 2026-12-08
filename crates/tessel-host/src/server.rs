@@ -46,6 +46,7 @@ async fn pair(State(st): State<Shared>, Json(req): Json<PairReq>) -> Response {
             match st.devices.add(&name) {
                 Ok((_, token)) => {
                     tracing::info!("paired device {name:?}");
+                    st.refresh_pc_editors(); // their device picker
                     Json(PairResp { token }).into_response()
                 }
                 Err(e) => {
@@ -115,7 +116,9 @@ async fn pair_code(State(st): State<Shared>) -> Json<PairCodeResp> {
 }
 
 /// Peer must be loopback, and (against DNS rebinding) Host must name loopback with our port and any
-/// Origin must be our own loopback origin.
+/// Origin must be our own loopback origin. Every answer forbids framing: a frame's navigation
+/// carries no Origin, so without this another page could load `/settings` or `/pair` in a frame
+/// and trick clicks into it (clickjacking).
 async fn loopback_only(
     State(port): State<u16>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -131,11 +134,15 @@ async fn loopback_only(
         o.to_str()
             .is_ok_and(|o| o == format!("http://127.0.0.1:{port}") || o == format!("http://localhost:{port}"))
     });
-    if peer.ip().is_loopback() && host_ok && origin_ok {
+    let mut res = if peer.ip().is_loopback() && host_ok && origin_ok {
         next.run(req).await
     } else {
         StatusCode::FORBIDDEN.into_response()
-    }
+    };
+    let h = res.headers_mut();
+    h.insert(header::X_FRAME_OPTIONS, header::HeaderValue::from_static("DENY"));
+    h.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static("frame-ancestors 'none'"));
+    res
 }
 
 /// The pair page (QR + code) for a phone on the LAN listener at `lan_port`.
