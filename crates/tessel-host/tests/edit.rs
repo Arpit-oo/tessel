@@ -70,7 +70,7 @@ impl Env {
     /// Apply `op` (wire JSON) as `dev` at the current revision.
     fn edit_as(&self, dev: &DeviceId, op: Value) -> Result<(), String> {
         let op: EditOp = serde_json::from_value(op).expect("op parses");
-        edit::apply(&self.st, dev, self.rev(), op)
+        edit::apply(&self.st, dev, self.rev(), op).map(|_| ())
     }
 
     fn edit(&self, op: Value) -> Result<(), String> {
@@ -244,11 +244,18 @@ fn stale_rev_rejected() {
     let op = |pos: [u8; 2]| -> EditOp {
         serde_json::from_value(json!({"op":"move","profile":"home","orientation":"landscape","id":"home/vol","pos":pos})).unwrap()
     };
-    edit::apply(&e.st, &e.tab, seen, op([0, 1])).unwrap();
+    let new_rev = edit::apply(&e.st, &e.tab, seen, op([0, 1])).unwrap();
+    assert_eq!(new_rev, e.rev(), "apply returns the revision of the edited config");
     let after_first = e.read("profiles/home.toml");
     // The phone still holds the old revision.
     assert_eq!(edit::apply(&e.st, &other, seen, op([1, 1])).unwrap_err(), STALE);
     assert_eq!(e.read("profiles/home.toml"), after_first);
+    // A quick second edit made with the returned revision (before any snapshot) is accepted.
+    let rev3 = edit::apply(&e.st, &e.tab, new_rev, op([1, 1])).unwrap();
+    assert!(rev3 > new_rev);
+    // So is an undo, which also reports the new revision.
+    let rev4 = edit::undo(&e.st, &e.tab).unwrap();
+    assert_eq!(rev4, e.rev());
 }
 
 #[test]
@@ -339,6 +346,16 @@ fn set_wallpaper_device_portrait() {
     assert!(w.kind.is_none() && w.landscape.is_none());
     assert_eq!(cfg.profiles["home"].wallpaper.as_ref().unwrap().kind, Some(WallKind::Live));
     assert!(e.read("tessel.toml").contains("[devices.Tab.wallpaper.portrait]\n"));
+    // A page wallpaper with only an orientation sub-table is accepted by the model.
+    e.edit(json!({"op":"set_wallpaper","scope":"page","profile":"media","orientation":"portrait","patch":{"kind":"color","color":"#000"}}))
+        .unwrap();
+    e.edit(json!({"op":"set_wallpaper","scope":"page","profile":"home","orientation":"landscape","patch":{"kind":"none"}}))
+        .unwrap();
+    let cfg = e.cfg();
+    let w = cfg.profiles["media"].wallpaper.as_ref().unwrap();
+    assert!(w.kind.is_none() && w.landscape.is_none());
+    assert_eq!(w.portrait.as_ref().unwrap().kind, Some(WallKind::Color));
+    assert!(e.read("profiles/media.toml").contains("wallpaper = { portrait = { "));
 }
 
 #[test]
@@ -374,6 +391,51 @@ fn undo_refused_after_foreign_change() {
     e.edit(json!({"op":"rename_page","profile":"media","name":"Music"})).unwrap();
     std::fs::write(e.path("profiles/media.toml"), "name = \"Hand\"\ngrid = { cols = 2, rows = 1 }\n").unwrap();
     assert_eq!(edit::undo(&e.st, &e.tab).unwrap_err(), "Changed elsewhere — can't undo");
+}
+
+#[test]
+fn undo_skips_unreadable_history_entry() {
+    let e = Env::new("basic");
+    let before = e.read("profiles/home.toml");
+    e.edit(json!({"op":"move","profile":"home","orientation":"landscape","id":"home/vol","pos":[0,1]})).unwrap();
+    // A newer entry for this device that does not parse.
+    let bad = e.path("history").join(format!("99999999999999999999-{}.json", e.tab.0));
+    std::fs::write(&bad, "{ not json").unwrap();
+    assert!(edit::can_undo(&e.st, &e.tab));
+    edit::undo(&e.st, &e.tab).unwrap();
+    assert!(!bad.exists(), "the bad entry is dropped");
+    assert_eq!(e.read("profiles/home.toml"), before, "the readable entry before it was undone");
+    assert!(!edit::can_undo(&e.st, &e.tab));
+}
+
+#[test]
+fn undo_that_fails_validation_is_dropped() {
+    let e = Env::new("basic");
+    e.edit(json!({"op":"add_page","name":"Extra","device_only":false})).unwrap();
+    // A hand edit elsewhere now depends on the page the undo would delete.
+    let g = e.read("tessel.toml") + "\n[[context]]\napp = \"x.exe\"\nprofile = \"extra\"\n";
+    std::fs::write(e.path("tessel.toml"), g).unwrap();
+    let err = edit::undo(&e.st, &e.tab).unwrap_err();
+    assert!(err.contains("unknown profile \"extra\""), "{err}");
+    assert!(e.path("profiles/extra.toml").exists(), "nothing written");
+    assert!(!edit::can_undo(&e.st, &e.tab), "the entry was dropped, so undo is not stuck");
+    assert_eq!(edit::undo(&e.st, &e.tab).unwrap_err(), "Nothing to undo");
+}
+
+#[test]
+fn delete_page_never_leaves_a_device_without_pages() {
+    let e = Env::new("basic");
+    let _phone = e.device("Phone");
+    // Tab has a page of its own, so it alone would still have one.
+    e.edit(json!({"op":"add_page","name":"Mine","device_only":true})).unwrap();
+    e.edit(json!({"op":"delete_page","profile":"media"})).unwrap();
+    let before = e.read("profiles/home.toml");
+    // Deleting the last shared page would leave Phone (and the shared set) with nothing.
+    assert_eq!(e.edit(json!({"op":"delete_page","profile":"home"})).unwrap_err(), "Can't delete the last page");
+    assert_eq!(e.read("profiles/home.toml"), before);
+    // Tab's own page can go: every device still sees `home`.
+    e.edit(json!({"op":"delete_page","profile":"mine"})).unwrap();
+    assert!(e.cfg().device_profiles.is_empty());
 }
 
 #[test]
@@ -431,12 +493,22 @@ async fn edit_over_ws_replies() {
     ws.send(msg(json!({"t":"edit","rev":rev,"op":op}))).await.unwrap();
     let r = recv(&mut ws, "edit_result").await;
     assert_eq!((r["ok"].as_bool(), r["can_undo"].as_bool()), (Some(true), Some(true)), "{r}");
-    // The reload pushes a fresh snapshot too (in either order relative to the reply).
-    assert!(h.state.config.load().rev > rev);
+    // The reply carries the new revision (the snapshot may come before or after it).
+    let new_rev = r["rev"].as_u64().expect("rev on success");
+    assert_eq!(new_rev, h.state.config.load().rev);
+    assert!(new_rev > rev);
+    // A second edit sent straight away with that revision is not stale.
+    let op2 = json!({"op":"move","profile":"home","orientation":"landscape","id":"home/vol","pos":[1,1]});
+    ws.send(msg(json!({"t":"edit","rev":new_rev,"op":op2}))).await.unwrap();
+    let r = recv(&mut ws, "edit_result").await;
+    assert_eq!(r["ok"].as_bool(), Some(true), "{r}");
+    ws.send(msg(json!({"t":"undo"}))).await.unwrap();
+    assert_eq!(recv(&mut ws, "edit_result").await["ok"].as_bool(), Some(true));
 
     ws.send(msg(json!({"t":"edit","rev":rev,"op":op}))).await.unwrap();
     let r = recv(&mut ws, "edit_result").await;
     assert_eq!((r["ok"].as_bool(), r["msg"].as_str()), (Some(false), Some(STALE)), "{r}");
+    assert!(r.get("rev").is_none(), "no rev on failure: {r}");
 
     ws.send(msg(json!({"t":"undo"}))).await.unwrap();
     let r = recv(&mut ws, "edit_result").await;

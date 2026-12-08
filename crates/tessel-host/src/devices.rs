@@ -101,6 +101,11 @@ impl Devices {
         self.records.lock().unwrap().iter().find(|r| r.id == id.0).map(|r| r.name.clone())
     }
 
+    /// Names of all paired devices (duplicates possible if two pairings share a name).
+    pub fn names(&self) -> Vec<String> {
+        self.records.lock().unwrap().iter().map(|r| r.name.clone()).collect()
+    }
+
     pub fn len(&self) -> usize {
         self.records.lock().unwrap().len()
     }

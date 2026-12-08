@@ -18,7 +18,8 @@ const TILE_FIELDS: [&str; 5] = ["label", "icon", "style", "on", "widget"];
 
 type Rect = ([u8; 2], [u8; 2]);
 
-pub(super) fn run(files: &mut Files, cfg: &Config, device: &str, op: &EditOp) -> Result<(), String> {
+/// Apply `op` for `device`. `known` = names of every paired device (for page-count checks).
+pub(super) fn run(files: &mut Files, cfg: &Config, device: &str, known: &[String], op: &EditOp) -> Result<(), String> {
     use EditOp::*;
     match op {
         Move { target, id, pos } => tile_op(files, device, target, true, |l, o| {
@@ -69,7 +70,7 @@ pub(super) fn run(files: &mut Files, cfg: &Config, device: &str, op: &EditOp) ->
             set_key(doc.as_table_mut(), "name", Value::from(name));
             save(files, &rel, &doc)
         }
-        DeletePage { profile } => delete_page(files, cfg, device, profile),
+        DeletePage { profile } => delete_page(files, cfg, device, known, profile),
         ForkPage { profile } => {
             safe_key(profile)?;
             let own = device_file(device, profile)?;
@@ -217,12 +218,17 @@ fn add_page(files: &mut Files, cfg: &Config, device: &str, name: &str, device_on
     files.write(&rel, Some(doc.to_string()))
 }
 
-/// Deletes the page for this device: its own copy and the shared page with that key.
-fn delete_page(files: &mut Files, cfg: &Config, device: &str, key: &str) -> Result<(), String> {
+/// Deletes the page for this device: its own copy and the shared page with that key. Refused if
+/// afterwards any paired device, or a device with no pages of its own (the shared set), would
+/// have no page at all.
+fn delete_page(files: &mut Files, cfg: &Config, device: &str, known: &[String], key: &str) -> Result<(), String> {
     safe_key(key)?;
-    let mut visible: HashSet<&String> = cfg.profiles.keys().collect();
-    visible.extend(cfg.device_profiles.get(device).into_iter().flat_map(|m| m.keys()));
-    if visible.len() <= 1 {
+    let shared_left = cfg.profiles.keys().filter(|k| *k != key).count();
+    let own_left = |d: &str| {
+        cfg.device_profiles.get(d).map_or(0, |m| m.keys().filter(|k| d != device || *k != key).count())
+    };
+    let perspectives = std::iter::once("").chain([device]).chain(known.iter().map(String::as_str));
+    if perspectives.into_iter().any(|d| shared_left + own_left(d) == 0) {
         return Err("Can't delete the last page".into());
     }
     let mut found = false;

@@ -64,13 +64,32 @@ pub fn record(config_dir: &Path, device: &DeviceId, op: &EditOp, files: Vec<File
     Ok(())
 }
 
-/// The newest entry recorded by `device`, with its file path.
+/// The newest readable entry recorded by `device`, with its file path. Entries that cannot be
+/// read or parsed are deleted (and logged) on the way, so they never block undo.
 pub fn latest(config_dir: &Path, device: &DeviceId) -> Option<(PathBuf, Entry)> {
-    let (_, _, path) = entries(config_dir).into_iter().rev().find(|(_, d, _)| d == &device.0)?;
-    let entry = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
-    Some((path, entry))
+    let mine = entries(config_dir).into_iter().rev().filter(|(_, d, _)| d == &device.0);
+    for (_, _, path) in mine {
+        let parsed = std::fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|t| serde_json::from_str::<Entry>(&t).map_err(|e| e.to_string()));
+        match parsed {
+            Ok(entry) => return Some((path, entry)),
+            Err(e) => {
+                tracing::warn!("dropping unreadable edit history entry {}: {e}", path.display());
+                drop_entry(&path);
+            }
+        }
+    }
+    None
 }
 
+/// Whether `device` has a readable entry (unreadable ones are dropped, see [`latest`]).
 pub fn has_entry(config_dir: &Path, device: &DeviceId) -> bool {
-    entries(config_dir).iter().any(|(_, d, _)| d == &device.0)
+    latest(config_dir, device).is_some()
+}
+
+pub fn drop_entry(path: &Path) {
+    if let Err(e) = std::fs::remove_file(path) {
+        tracing::warn!("could not delete edit history entry {}: {e}", path.display());
+    }
 }

@@ -75,8 +75,10 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// Apply `op` for `device`, which last saw config revision `rev`. On success the files are
-/// written, the edit is recorded for undo and the config reloaded. On error nothing is written.
-pub fn apply(st: &AppState, device: &DeviceId, rev: u64, op: EditOp) -> Result<(), String> {
+/// written, the edit is recorded for undo and the config reloaded; returns the config revision
+/// after the edit (the client's next edit may use it before the new snapshot arrives). On error
+/// nothing is written.
+pub fn apply(st: &AppState, device: &DeviceId, rev: u64, op: EditOp) -> Result<u64, String> {
     let _g = lock();
     let mut files = Files::new(&st.config_dir);
     {
@@ -84,11 +86,12 @@ pub fn apply(st: &AppState, device: &DeviceId, rev: u64, op: EditOp) -> Result<(
         if cfg.rev != rev {
             return Err(STALE.into());
         }
-        ops::run(&mut files, &cfg, &st.device_name(device), &op)?;
+        let known = st.devices.names();
+        ops::run(&mut files, &cfg, &st.device_name(device), &known, &op)?;
     }
     let changes = files.into_changes();
     if changes.is_empty() {
-        return Ok(());
+        return Ok(st.rev());
     }
     validate(&st.config_dir, &changes)?;
     write_files(&st.config_dir, &changes)?;
@@ -96,18 +99,21 @@ pub fn apply(st: &AppState, device: &DeviceId, rev: u64, op: EditOp) -> Result<(
         tracing::warn!("could not record edit history: {e}");
     }
     crate::reload::reload_now(st);
-    Ok(())
+    Ok(st.rev())
 }
 
-/// Undo `device`'s latest edit, if its files still hold what that edit wrote. A refused entry is
-/// dropped (it can never apply again), so the next undo looks at the one before.
-pub fn undo(st: &AppState, device: &DeviceId) -> Result<(), String> {
+/// Undo `device`'s latest edit, if its files still hold what that edit wrote. An entry that can
+/// never apply (files changed since, or the restored config would be invalid) is dropped and
+/// logged, so undo never gets stuck: the next undo looks at the one before. Unreadable entries
+/// are skipped the same way (see [`history::latest`]). Returns the config revision after.
+pub fn undo(st: &AppState, device: &DeviceId) -> Result<u64, String> {
     let _g = lock();
     let (path, entry) = history::latest(&st.config_dir, device).ok_or("Nothing to undo")?;
     let mut files = Files::new(&st.config_dir);
     for f in &entry.files {
         if files.read(&f.path)? != f.after {
-            let _ = std::fs::remove_file(&path);
+            tracing::info!("device {}: undo refused, {} changed since; dropping {}", device.0, f.path, path.display());
+            history::drop_entry(&path);
             return Err(CANT_UNDO.into());
         }
     }
@@ -116,11 +122,16 @@ pub fn undo(st: &AppState, device: &DeviceId) -> Result<(), String> {
         .into_iter()
         .map(|f| FileChange { path: f.path, before: f.after, after: f.before })
         .collect();
-    validate(&st.config_dir, &back)?;
+    if let Err(e) = validate(&st.config_dir, &back) {
+        tracing::warn!("device {}: undo would make the config invalid ({e}); dropping {}", device.0, path.display());
+        history::drop_entry(&path);
+        return Err(e);
+    }
+    // A write failure (disk, permissions) is transient: keep the entry so undo can be retried.
     write_files(&st.config_dir, &back)?;
-    let _ = std::fs::remove_file(&path);
+    history::drop_entry(&path);
     crate::reload::reload_now(st);
-    Ok(())
+    Ok(st.rev())
 }
 
 /// Whether `device` has an edit it could try to undo.

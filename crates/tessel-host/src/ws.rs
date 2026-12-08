@@ -128,14 +128,14 @@ fn handle_text(st: &AppState, sess: &Session, text: &str) {
     }
 }
 
-fn edit_reply(st: &AppState, sess: &Session, res: Result<(), String>) {
-    if let Err(e) = &res {
-        tracing::info!("device {}: edit refused: {e}", sess.device.0);
-    }
-    sess.send(ServerMsg::EditResult {
-        ok: res.is_ok(),
-        msg: res.err(),
-        can_undo: crate::edit::can_undo(st, &sess.device),
+fn edit_reply(st: &AppState, sess: &Session, res: Result<u64, String>) {
+    let can_undo = crate::edit::can_undo(st, &sess.device);
+    sess.send(match res {
+        Ok(rev) => ServerMsg::EditResult { ok: true, msg: None, rev: Some(rev), can_undo },
+        Err(e) => {
+            tracing::info!("device {}: edit refused: {e}", sess.device.0);
+            ServerMsg::EditResult { ok: false, msg: Some(e), rev: None, can_undo }
+        }
     });
 }
 

@@ -48,11 +48,15 @@ pub enum ServerMsg {
     Agents { sessions: Vec<AgentSession>, pending: Vec<Pending> },
     Banner { level: String, text: String },
     Haptic { pattern: String },
-    /// Reply to `edit` / `undo`. `can_undo`: this device has an edit it could undo.
+    /// Reply to `edit` / `undo`. `rev` (on success): the config revision after it, usable for
+    /// the next edit before the new snapshot arrives (clients keep the max of this and the
+    /// snapshot's `rev`). `can_undo`: this device has an edit it could undo.
     EditResult {
         ok: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         msg: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rev: Option<u64>,
         can_undo: bool,
     },
 }
@@ -121,7 +125,9 @@ mod tests {
         assert_eq!(v["level"], "error");
         let v = serde_json::to_value(ServerMsg::Haptic { pattern: "buzz".into() }).unwrap();
         assert_eq!(v["t"], "haptic");
-        let v = serde_json::to_value(ServerMsg::EditResult { ok: false, msg: Some("x".into()), can_undo: true }).unwrap();
+        let v = serde_json::to_value(ServerMsg::EditResult { ok: false, msg: Some("x".into()), rev: None, can_undo: true }).unwrap();
         assert_eq!(v, serde_json::json!({"t":"edit_result","ok":false,"msg":"x","can_undo":true}));
+        let v = serde_json::to_value(ServerMsg::EditResult { ok: true, msg: None, rev: Some(7), can_undo: true }).unwrap();
+        assert_eq!(v, serde_json::json!({"t":"edit_result","ok":true,"rev":7,"can_undo":true}));
     }
 }
