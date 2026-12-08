@@ -1,4 +1,4 @@
-<!-- Minimal top bar: Home (tap = deck root, long-press = toggle profile lock), location, agents, edit, settings. -->
+<!-- Minimal top bar: Home (tap = deck root, long-press = toggle profile lock), location, agents, customise, edit, settings. -->
 <script lang="ts">
   import { ui } from '../lib/icons';
   import { pressable } from '../lib/press';
@@ -6,7 +6,7 @@
   import type { ConnStatus } from '../lib/ws';
   import Icon from './Icon.svelte';
 
-  let { profileName, path, locked, screen, badge, status, onhome, onlock, onagents, onedit, onsettings, oncrumb }: {
+  let { profileName, path, locked, screen, badge, status, onhome, onlock, onagents, oncustomise, onedit, onsettings, oncrumb }: {
     profileName: string;
     path: string[];
     locked: boolean;
@@ -16,6 +16,8 @@
     onhome: () => void;
     onlock: () => void;
     onagents: () => void;
+    /** Open the Customise sheet (theme, wallpaper, performance). */
+    oncustomise: () => void;
     /** Enter edit mode (the only way in). */
     onedit: () => void;
     onsettings: () => void;
@@ -73,6 +75,10 @@
   >
     <Icon node={ui.Bot} size={20} />
     {#if badge > 0}<span class="badge">{badge > 9 ? '9+' : badge}</span>{/if}
+  </button>
+
+  <button class="gear" aria-label="Customise" onclick={() => { buzz('press'); oncustomise(); }}>
+    <Icon node={ui.Palette} size={20} />
   </button>
 
   {#if screen === 'deck'}

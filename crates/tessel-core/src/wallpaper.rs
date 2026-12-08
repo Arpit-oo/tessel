@@ -24,6 +24,8 @@ pub struct WallpaperLayer {
     pub live: Option<LiveKind>,
     pub color: Option<String>,
     pub gradient: Option<Vec<String>>,
+    /// Gradient direction in degrees (CSS `linear-gradient` angle, 0..=360).
+    pub angle: Option<u16>,
     /// File name in `%APPDATA%\Tessel\wallpapers\` (`<sha256>.<ext>`).
     pub image: Option<String>,
     /// Darkening over the wallpaper, 0..1.
@@ -44,6 +46,7 @@ pub struct Wallpaper {
     pub live: LiveKind,
     pub color: String,
     pub gradient: Vec<String>,
+    pub angle: u16,
     pub image: Option<String>,
     pub dim: f32,
     pub blur: u32,
@@ -59,6 +62,7 @@ impl Default for Wallpaper {
             live: LiveKind::Aurora,
             color: "#0b0b10".into(),
             gradient: vec![],
+            angle: 155,
             image: None,
             dim: 0.35,
             blur: 0,
@@ -73,6 +77,7 @@ fn apply(w: &mut Wallpaper, l: &WallpaperLayer) {
     if let Some(v) = l.live { w.live = v; }
     if let Some(v) = &l.color { w.color = v.clone(); }
     if let Some(v) = &l.gradient { w.gradient = v.clone(); }
+    if let Some(v) = l.angle { w.angle = v; }
     if let Some(v) = &l.image { w.image = Some(v.clone()); }
     if let Some(v) = l.dim { w.dim = v; }
     if let Some(v) = l.blur { w.blur = v; }
@@ -104,6 +109,9 @@ pub(crate) fn validate(l: &WallpaperLayer, at: &str) -> Result<(), String> {
         }
         if l.saturation.is_some_and(|v| !(0.0..=4.0).contains(&v)) {
             return Err(format!("{at}.saturation must be between 0 and 4"));
+        }
+        if l.angle.is_some_and(|v| v > 360) {
+            return Err(format!("{at}.angle must be between 0 and 360"));
         }
         Ok(())
     };
@@ -148,5 +156,14 @@ mod tests {
         assert!(validate(&l, "wallpaper").unwrap_err().contains("dim"));
         let l: WallpaperLayer = toml::from_str("saturation = 2.0").unwrap();
         validate(&l, "wallpaper").unwrap();
+        let l: WallpaperLayer = toml::from_str("angle = 400").unwrap();
+        assert!(validate(&l, "wallpaper").unwrap_err().contains("angle"));
+    }
+
+    #[test]
+    fn gradient_angle_defaults_to_todays_and_overrides() {
+        assert_eq!(resolve_wallpaper(&[], Orientation::Landscape).angle, 155);
+        let l: WallpaperLayer = toml::from_str("kind = \"gradient\"\nangle = 90").unwrap();
+        assert_eq!(resolve_wallpaper(&[&l], Orientation::Portrait).angle, 90);
     }
 }

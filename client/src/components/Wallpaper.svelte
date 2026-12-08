@@ -58,21 +58,21 @@
     const c = parseHex(hex);
     return c ? `rgb(${c[0]} ${c[1]} ${c[2]} / ${a})` : 'transparent';
   };
-  function meshGradient(stops: string[]): string {
+  function meshGradient(stops: string[], angle = 155): string {
     const s = stops.map((c) => saturateHex(c, sat));
     const last = s[s.length - 1];
     const mid = s[Math.floor(s.length / 2)];
     return [
       `radial-gradient(80% 65% at 88% 8%, ${hexA(last, 0.5)}, transparent 70%)`,
       `radial-gradient(70% 60% at 8% 96%, ${hexA(mid, 0.45)}, transparent 70%)`,
-      `linear-gradient(155deg, ${s.join(', ')})`,
+      `linear-gradient(${angle}deg, ${s.join(', ')})`,
     ].join(', ');
   }
   const paint = $derived.by(() => {
     const color = parseHex(wallpaper.color) ? wallpaper.color : '#0b0b10';
     if (kind === 'color') return saturateHex(color, sat);
     const stops = wallpaper.gradient.filter((c) => parseHex(c));
-    if (kind === 'gradient' && stops.length >= 2) return meshGradient(stops);
+    if (kind === 'gradient' && stops.length >= 2) return meshGradient(stops, wallpaper.angle ?? 155);
     if (kind === 'gradient' && stops.length === 1) return saturateHex(stops[0], sat);
     // Pictures (while loading / missing) and live without WebGL: the live palette as a gradient.
     const [c0, c1, c2] = livePalette(wallpaper, accent);

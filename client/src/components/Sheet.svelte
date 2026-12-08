@@ -1,16 +1,19 @@
 <!--
   Big modal sheet shared by Settings and the editor. `form` ≈ 85vw / 56rem, `wide` ≈ 95vw / 72rem;
   full-screen on a portrait phone. Esc, the scrim and the close button call `onclose`.
+  `see` lets the screen behind show through (Customise): `drag` = no dim, see-through panel;
+  `peek` = the sheet fades out while held.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
   import { ui } from '../lib/icons';
 
-  let { open, title, size = 'form', onclose, children }: {
+  let { open, title, size = 'form', see = null, onclose, children }: {
     open: boolean;
     title: string;
     size?: 'form' | 'wide';
+    see?: 'drag' | 'peek' | null;
     onclose: () => void;
     children: Snippet;
   } = $props();
@@ -32,7 +35,7 @@
 
 {#if open}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="scrim" onclick={(e) => { if (e.target === e.currentTarget) onclose(); }}>
+  <div class="scrim" class:see-drag={see === 'drag'} class:see-peek={see === 'peek'} onclick={(e) => { if (e.target === e.currentTarget) onclose(); }}>
     <div class="sheet {size}" role="dialog" aria-modal="true" aria-label={title} tabindex="-1" bind:this={panel}>
       <header>
         <h2>{title}</h2>
@@ -70,6 +73,10 @@
     animation: rise 320ms var(--ease-out) backwards;
   }
   .sheet.wide { width: 95vw; max-width: 72rem; }
+  .scrim, .sheet { transition: background-color 260ms var(--ease-out), opacity 260ms var(--ease-out); }
+  .scrim.see-drag, .scrim.see-peek { background: transparent; }
+  .see-drag .sheet { background: color-mix(in oklab, var(--bg-2) 72%, transparent); }
+  .see-peek .sheet { opacity: 0; }
   header {
     flex: none;
     display: flex;

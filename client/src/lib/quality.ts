@@ -107,7 +107,7 @@ function startTier(mode: PerfMode): Tier {
 
 // ── The Performance choice is a property of this device's screen: kept locally. ──
 
-const PERF_KEY = 'tessel.perf';
+const PERF_KEY = 'tessel.quality';
 
 export function loadPerfMode(): PerfMode {
   try {

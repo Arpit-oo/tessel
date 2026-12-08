@@ -7,15 +7,17 @@
   import EditDeck from './screens/EditDeck.svelte';
   import Pair from './screens/Pair.svelte';
   import Settings from './screens/Settings.svelte';
+  import Customise from './sheets/Customise.svelte';
   import Screensaver from './screens/Screensaver.svelte';
   import Wallpaper from './components/Wallpaper.svelte';
+  import { emptyOverlay, type LookOverlay } from './lib/customise';
   import { Editor } from './lib/edit';
   import { buzz } from './lib/haptics';
   import { clearHost, getHost, isApp, mediaUrl } from './lib/host';
   import { createIdleTimer } from './lib/idle';
   import { hostClock, ingestBinary, live } from './lib/live.svelte';
   import { layoutFor, orientationOf } from './lib/layout';
-  import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, TileView, Wallpaper as WallpaperT } from './lib/protocol';
+  import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, Theme, TileView, Wallpaper as WallpaperT } from './lib/protocol';
   import { loadPerfMode, QualityGovernor, type PerfMode, type Tier } from './lib/quality';
   import { keepEqual } from './lib/stable';
   import { applyTheme, pickAccent, resolveAccent } from './lib/theme';
@@ -35,6 +37,9 @@
   let token = $state<string | null>(savedToken());
   let pairNotice = $state<string | null>(null);
   let settingsOpen = $state(false);
+  let customiseOpen = $state(false);
+  /** Customise: the unsaved look laid over the snapshot's (instant preview while saving). */
+  let lookOverlay = $state<LookOverlay>(emptyOverlay());
   let snap = $state<Snapshot | null>(null);
   let sessions = $state<AgentSession[]>([]);
   let pending = $state<Pending[]>([]);
@@ -147,16 +152,20 @@
 
   /** Before the first snapshot (pairing, connecting): today's look. */
   const NO_WALLPAPER: WallpaperT = {
-    kind: 'none', live: 'aurora', color: '#0b0b10', gradient: [], image: null,
+    kind: 'none', live: 'aurora', color: '#0b0b10', gradient: [], angle: 155, image: null,
     dim: 0, blur: 0, saturation: 1, parallax: false,
   };
   // Every snapshot is a new object tree: keep the wallpaper's identity while its value is the
   // same, so nothing downstream (shader, picture bake, accent sampling) restarts on navigation.
   const sameWallpaper = keepEqual<WallpaperT>();
-  const wallpaper = $derived(sameWallpaper(snap ? $state.snapshot(snap.wallpaper[orientation]) : NO_WALLPAPER));
+  const wallpaper = $derived(sameWallpaper(
+    snap ? { ...$state.snapshot(snap.wallpaper[orientation]), ...$state.snapshot(lookOverlay.wallpaper[orientation]) } : NO_WALLPAPER,
+  ));
+  /** The snapshot's resolved theme with Customise's preview over it. */
+  const theme = $derived<Theme | null>(snap ? { ...snap.theme, ...lookOverlay.theme } : null);
 
   let tier = $state<Tier>(1);
-  /** Customise → Performance (Task 8 sets it; stored per device). */
+  /** Customise → Performance (stored per device, localStorage["tessel.quality"]). */
   const startMode = loadPerfMode();
   let perfMode = $state<PerfMode>(startMode);
   const governor = new QualityGovernor((t) => (tier = t), startMode);
@@ -172,7 +181,7 @@
   // Accent from the wallpaper image: sampled once per picture.
   let imageAccent = $state<string | null>(null);
   const accentImage = $derived(
-    snap?.theme.accent_from === 'wallpaper' && wallpaper.kind === 'image' ? wallpaper.image : null,
+    theme?.accent_from === 'wallpaper' && wallpaper.kind === 'image' ? wallpaper.image : null,
   );
   $effect(() => {
     const file = accentImage;
@@ -183,12 +192,12 @@
     return () => (current = false);
   });
   const accent = $derived(
-    snap ? resolveAccent(snap.theme, { wallpaper, albumPalette: live.nowPlaying?.palette, imageAccent }) : '#7c5cff',
+    theme ? resolveAccent(theme, { wallpaper, albumPalette: live.nowPlaying?.palette, imageAccent }) : '#7c5cff',
   );
 
   $effect(() => {
     const root = document.documentElement;
-    if (snap) applyTheme({ ...snap.theme, accent }, root);
+    if (theme) applyTheme({ ...theme, accent }, root);
     root.setAttribute('data-tier', String(tier));
     root.setAttribute('data-wall', wallpaper.kind);
   });
@@ -206,7 +215,7 @@
    */
   const needsArt = $derived(
     !!snap && (snap.wallpaper.landscape.kind === 'album_art' || snap.wallpaper.portrait.kind === 'album_art'
-      || snap.theme.accent_from === 'album_art'),
+      || theme?.accent_from === 'album_art'),
   );
 
   // ── Screensaver: after theme.idle_minutes without a touch; never while a permission card waits.
@@ -331,6 +340,7 @@
       onhome={goHome}
       onlock={() => nav('toggle_lock')}
       onagents={toggleAgents}
+      oncustomise={() => (customiseOpen = true)}
       onedit={() => (editing = true)}
       onsettings={() => (settingsOpen = true)}
       oncrumb={toCrumb}
@@ -349,6 +359,23 @@
       onclose={() => (settingsOpen = false)}
       onswitch={() => leave(null, true)}
       onunpaired={() => leave('Unpaired. Enter a new code to pair again.', false)}
+    />
+  {/if}
+
+  {#if token && snap}
+    <Customise
+      open={customiseOpen}
+      onclose={() => (customiseOpen = false)}
+      {snap}
+      {editor}
+      ready={edit.ready}
+      {orientation}
+      {accent}
+      albumArt={live.nowPlaying?.artUrl ?? null}
+      {perfMode}
+      {tier}
+      onperf={(m) => (perfMode = m)}
+      onpreview={(o) => (lookOverlay = o)}
     />
   {/if}
 

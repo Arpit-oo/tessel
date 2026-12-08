@@ -1,0 +1,221 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import themeRs from '../../../crates/tessel-core/src/theme.rs?raw';
+import { LookSaver, presetOp, themeOp, themePatch, wallpaperOp, wallpaperPatch, type LookChange } from './customise';
+import { BUSY, LOST } from './edit';
+import { PRESETS } from './presets';
+import type { EditOp, EditResult } from './protocol';
+
+/** A saver over a fake editor: records ops; each answer is given by hand with `answer`. */
+function setup() {
+  const sent: EditOp[] = [];
+  const errors: string[] = [];
+  let resolve: ((r: EditResult) => void) | null = null;
+  const state = { ready: true, snapRev: 1 };
+  const saver = new LookSaver({
+    send: (op) => {
+      sent.push(op);
+      return new Promise((r) => (resolve = r));
+    },
+    ready: () => state.ready,
+    hasSnapshot: (rev) => rev == null || state.snapRev >= rev,
+    onError: (m) => errors.push(m),
+  });
+  /** Answer the op in flight; `ok` with `rev` delivers that snapshot too unless `snapshot` is false. */
+  async function answer(r: Partial<EditResult> & { ok: boolean }, snapshot = true) {
+    const res = resolve!;
+    resolve = null;
+    res({ can_undo: true, ...r });
+    await Promise.resolve();
+    await Promise.resolve();
+    if (r.ok && r.rev != null && snapshot) {
+      state.snapRev = r.rev;
+      saver.kick();
+    }
+  }
+  return { saver, sent, errors, state, answer };
+}
+
+const theme = (patch: Record<string, unknown>, scope: 'global' | 'device' = 'global'): LookChange =>
+  ({ kind: 'theme', scope, patch });
+
+describe('customise', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('preset_tap_sends_preset_only', () => {
+    // A preset clears the scope's explicit keys on the host: nothing else rides along.
+    expect(presetOp('device', 'synth')).toEqual({ op: 'set_theme', scope: 'device', preset: 'synth', patch: {} });
+    expect(themeOp('global', { radius: 12 })).toEqual({ op: 'set_theme', scope: 'global', patch: { radius: 12 } });
+
+    const { saver, sent } = setup();
+    saver.push({ kind: 'theme', scope: 'global', preset: 'moss', patch: {} });
+    vi.advanceTimersByTime(300);
+    expect(sent).toEqual([{ op: 'set_theme', scope: 'global', preset: 'moss', patch: {} }]);
+  });
+
+  it('slider_release_sends_single_patch', async () => {
+    const { saver, sent, state, answer } = setup();
+    // Dragging previews every value and sends nothing.
+    for (const r of [19, 21, 23.6, 24.2]) saver.preview(theme(themePatch('radius', r)));
+    vi.advanceTimersByTime(1000);
+    expect(sent).toEqual([]);
+    expect(saver.overlay().theme).toEqual({ radius: 24 });
+    // Release: one op, 300 ms later, with the final (whole-number) value only.
+    saver.push(theme(themePatch('radius', 24.2)));
+    vi.advanceTimersByTime(299);
+    expect(sent).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(sent).toEqual([{ op: 'set_theme', scope: 'global', patch: { radius: 24 } }]);
+    // The preview holds until the snapshot with the saved value is in, then the snapshot rules.
+    await answer({ ok: true, rev: 2 }, false);
+    expect(saver.overlay().theme).toEqual({ radius: 24 });
+    state.snapRev = 2;
+    saver.kick();
+    expect(saver.overlay().theme).toEqual({});
+    expect(sent).toHaveLength(1);
+  });
+
+  it('changes_while_saving_are_coalesced_not_refused', async () => {
+    const { saver, sent, state, answer, errors } = setup();
+    saver.push(theme(themePatch('radius', 10)));
+    vi.advanceTimersByTime(300);
+    expect(sent).toHaveLength(1);
+    // Two quick changes while the first is in flight: merged into one next op.
+    saver.push(theme(themePatch('gap', 6)));
+    saver.push(theme(themePatch('blur', 12.4)));
+    vi.advanceTimersByTime(300);
+    expect(sent).toHaveLength(1);
+    // The answer arrives before its snapshot: the editor is not ready, so wait.
+    state.ready = false;
+    await answer({ ok: true, rev: 2 }, false);
+    expect(sent).toHaveLength(1);
+    state.ready = true;
+    state.snapRev = 2;
+    saver.kick();
+    expect(sent[1]).toEqual({ op: 'set_theme', scope: 'global', patch: { gap: 6, blur: 12 } });
+    expect(errors).toEqual([]);
+  });
+
+  it('different_targets_stay_separate_ops_in_order', () => {
+    const { saver, sent } = setup();
+    saver.push(theme({ gap: 4 }));
+    saver.push({ kind: 'wallpaper', target: { scope: 'device', orientation: 'portrait', profile: 'home' }, patch: { dim: 0.5 } });
+    saver.push(theme({ gap: 8 }, 'device'));
+    vi.advanceTimersByTime(300);
+    expect(sent).toHaveLength(1);
+    expect(saver.pending).toBe(3);
+  });
+
+  it('a_preset_absorbs_later_tweaks_and_replaces_earlier_ones', () => {
+    const { saver, sent } = setup();
+    saver.push(theme({ radius: 30 }));
+    saver.push({ kind: 'theme', scope: 'global', preset: 'paper', patch: {} });
+    saver.push(theme(themePatch('accent', '#ff0000')));
+    vi.advanceTimersByTime(300);
+    expect(sent).toEqual([
+      { op: 'set_theme', scope: 'global', preset: 'paper', patch: { accent: '#ff0000', accent_from: 'manual' } },
+    ]);
+    // The preview is the preset's whole look, then the tweak.
+    const o = saver.overlay().theme;
+    expect(o.font).toBe('DM Sans');
+    expect(o.tile_style).toBe('solid');
+    expect(o.accent).toBe('#ff0000');
+    expect(o.radius).toBe(10);
+  });
+
+  it('refusal_drops_the_change_and_its_preview', async () => {
+    const { saver, errors, answer } = setup();
+    saver.push(theme({ radius: 99 }));
+    vi.advanceTimersByTime(300);
+    await answer({ ok: false, msg: 'theme.radius is too big' });
+    expect(errors).toEqual(['theme.radius is too big']);
+    expect(saver.overlay().theme).toEqual({});
+    expect(saver.pending).toBe(0);
+  });
+
+  it('lost_connection_keeps_the_change_for_later', async () => {
+    const { saver, sent, state, answer, errors } = setup();
+    saver.push(theme({ gap: 3 }));
+    vi.advanceTimersByTime(300);
+    state.ready = false;
+    await answer({ ok: false, msg: LOST });
+    expect(errors).toEqual([]);
+    expect(saver.overlay().theme).toEqual({ gap: 3 });
+    state.ready = true;
+    saver.kick();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    // A "still saving" refusal from the editor is retried the same way.
+    await answer({ ok: false, msg: BUSY });
+    saver.kick();
+    expect(sent).toHaveLength(3);
+  });
+
+  it('flush_sends_without_waiting_for_the_debounce', () => {
+    const { saver, sent } = setup();
+    saver.push(theme({ gap: 3 }));
+    saver.flush();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('wallpaper_scope_page_includes_profile', () => {
+    const patch = wallpaperPatch('dim', 0.456);
+    expect(patch).toEqual({ dim: 0.46 });
+    expect(wallpaperOp({ scope: 'page', orientation: 'both', profile: 'coding' }, patch)).toEqual({
+      op: 'set_wallpaper', scope: 'page', profile: 'coding', patch: { dim: 0.46 },
+    });
+    // Other scopes never name a page; "Both" sends no orientation.
+    expect(wallpaperOp({ scope: 'device', orientation: 'portrait', profile: 'coding' }, patch)).toEqual({
+      op: 'set_wallpaper', scope: 'device', orientation: 'portrait', patch: { dim: 0.46 },
+    });
+    expect(wallpaperOp({ scope: 'global', orientation: 'both', profile: 'coding' }, patch)).toEqual({
+      op: 'set_wallpaper', scope: 'global', patch: { dim: 0.46 },
+    });
+  });
+
+  it('patch_builders_shape_values_for_the_host', () => {
+    expect(themePatch('accent', '#FF00AA')).toEqual({ accent: '#ff00aa', accent_from: 'manual' });
+    expect(themePatch('accent_from', 'album_art')).toEqual({ accent_from: 'album_art' });
+    expect(themePatch('tile_opacity', 0.5555)).toEqual({ tile_opacity: 0.56 });
+    expect(themePatch('tile_opacity', 3)).toEqual({ tile_opacity: 1 });
+    expect(themePatch('gap', -4)).toEqual({ gap: 0 });
+    expect(themePatch('icon_scale', 1.234)).toEqual({ icon_scale: 1.23 });
+    expect(themePatch('labels', false)).toEqual({ labels: false });
+    // Picking a wallpaper source switches the kind with it.
+    expect(wallpaperPatch('image', 'ab.jpg')).toEqual({ kind: 'image', image: 'ab.jpg' });
+    expect(wallpaperPatch('live', 'orbs')).toEqual({ kind: 'live', live: 'orbs' });
+    expect(wallpaperPatch('gradient', ['#000000', '#FFFFFF'])).toEqual({ kind: 'gradient', gradient: ['#000000', '#ffffff'] });
+    expect(wallpaperPatch('color', '#ABCDEF')).toEqual({ kind: 'color', color: '#abcdef' });
+    expect(wallpaperPatch('angle', 400.4)).toEqual({ angle: 360 });
+    expect(wallpaperPatch('blur', 7.6)).toEqual({ blur: 8 });
+    expect(wallpaperPatch('saturation', 1.234)).toEqual({ saturation: 1.23 });
+    expect(wallpaperPatch('kind', 'album_art')).toEqual({ kind: 'album_art' });
+  });
+
+  it('wallpaper_preview_follows_orientation', () => {
+    const { saver } = setup();
+    saver.preview({ kind: 'wallpaper', target: { scope: 'global', orientation: 'portrait', profile: 'home' }, patch: { dim: 0.7 } });
+    expect(saver.overlay().wallpaper).toEqual({ landscape: {}, portrait: { dim: 0.7 } });
+    saver.preview({ kind: 'wallpaper', target: { scope: 'global', orientation: 'both', profile: 'home' }, patch: { blur: 4 } });
+    expect(saver.overlay().wallpaper).toEqual({ landscape: { blur: 4 }, portrait: { blur: 4 } });
+  });
+
+  it('preset_mirror_matches_the_host', () => {
+    // The client copy (thumbnails and instant preview only) must match crates/tessel-core/src/theme.rs.
+    const style: Record<string, string> = { Glass: 'glass', Solid: 'solid', Outline: 'outline', Minimal: 'minimal' };
+    for (const p of PRESETS) {
+      const t = new RegExp(`"${p.name}" => layer\\(\\["(#\\w+)", "(#\\w+)", "(#\\w+)"\\], (\\d+), (\\d+), "([^"]+)", (\\w+), ([\\d.]+), (\\d+)\\)`).exec(themeRs);
+      expect(t, p.name).not.toBeNull();
+      const [, accent, text, muted, radius, gap, font, ts, op, blur] = t!;
+      expect({ ...p.theme }).toMatchObject({
+        accent, text, muted, radius: +radius, gap: +gap, font, tile_style: style[ts], tile_opacity: +op, blur: +blur,
+      });
+      const w = new RegExp(`"${p.name}" => wall\\((\\w+), (None|Some\\(LiveKind::(\\w+)\\)), Some\\("(#\\w+)"\\), &\\[([^\\]]*)\\], ([\\d.]+)\\)`).exec(themeRs);
+      expect(w, p.name).not.toBeNull();
+      const [, kind, , live, color, grad, dim] = w!;
+      const gradient = grad ? grad.split(',').map((s) => s.trim().replace(/"/g, '')) : [];
+      expect(p.wallpaper).toMatchObject({ kind: kind.toLowerCase(), color, gradient, dim: +dim, ...(live ? { live: live.toLowerCase() } : {}) });
+    }
+    expect(PRESETS.map((p) => p.name)).toEqual(['ember', 'midnight', 'synth', 'paper', 'moss', 'mono']);
+  });
+});

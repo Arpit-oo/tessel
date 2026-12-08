@@ -3,7 +3,7 @@ import type { Wallpaper } from './protocol';
 import { deepEqual, keepEqual } from './stable';
 
 const wall = (over: Partial<Wallpaper> = {}): Wallpaper => ({
-  kind: 'live', live: 'aurora', color: '#0b0b10', gradient: ['#101020', '#302050'], image: null,
+  kind: 'live', live: 'aurora', color: '#0b0b10', gradient: ['#101020', '#302050'], angle: 155, image: null,
   dim: 0.35, blur: 0, saturation: 1, parallax: true, ...over,
 });
 

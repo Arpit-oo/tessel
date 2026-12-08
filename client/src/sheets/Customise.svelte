@@ -1,0 +1,444 @@
+<!--
+  Customise ("ricing") sheet, from the palette button in the top bar: presets as live mini decks,
+  accent, card look, font, the wallpaper studio and the performance mode.
+
+  Every change previews at once — App lays the saver's overlay over the snapshot's resolved theme
+  and wallpaper — and is saved through the editor as one set_theme / set_wallpaper op on release
+  (lib/customise.ts LookSaver: 300 ms debounce, coalesced, one request at a time). Hold "Peek" (or
+  drag any slider) to see the deck through the sheet. Performance is this screen's own choice,
+  stored locally.
+-->
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import Icon from '../components/Icon.svelte';
+  import PresetCard from '../components/PresetCard.svelte';
+  import Sheet from '../components/Sheet.svelte';
+  import Slider from '../components/Slider.svelte';
+  import WallpaperPicker from '../components/WallpaperPicker.svelte';
+  import {
+    emptyOverlay, LookSaver, themePatch,
+    type LookOverlay, type Patch, type ThemeField, type ThemeScope, type WallOrientation, type WallScope,
+  } from '../lib/customise';
+  import type { Editor } from '../lib/edit';
+  import { buzz } from '../lib/haptics';
+  import { ui } from '../lib/icons';
+  import { matchPreset, PRESETS } from '../lib/presets';
+  import type { AccentFrom, Orientation, Snapshot, Theme, TileStyleKind } from '../lib/protocol';
+  import { savePerfMode, type PerfMode, type Tier } from '../lib/quality';
+  import { fontStack, FONTS } from '../lib/theme';
+
+  let { open, onclose, snap, editor, ready, orientation, accent, albumArt, perfMode, tier, onperf, onpreview }: {
+    open: boolean;
+    onclose: () => void;
+    snap: Snapshot;
+    editor: Editor;
+    /** The editor would take a request now (App's reactive mirror of `editor.ready`). */
+    ready: boolean;
+    /** The screen's orientation now. */
+    orientation: Orientation;
+    /** The accent being painted (after "from wallpaper / album art"). */
+    accent: string;
+    albumArt: string | null;
+    perfMode: PerfMode;
+    tier: Tier;
+    onperf: (m: PerfMode) => void;
+    /** Unsaved look to lay over the snapshot (empty when everything is saved). */
+    onpreview: (o: LookOverlay) => void;
+  } = $props();
+
+  const ACCENTS = ['#7c5cff', '#4f8dff', '#22d3ee', '#38d996', '#6fcf8a', '#ffb547', '#ff6b3d', '#ff4d8d', '#ff3dcd', '#e8e8e8'];
+  const HEX = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i;
+  const STYLES: { id: TileStyleKind; label: string }[] = [
+    { id: 'glass', label: 'Glass' },
+    { id: 'solid', label: 'Solid' },
+    { id: 'outline', label: 'Outline' },
+    { id: 'minimal', label: 'Minimal' },
+  ];
+  const SOURCES: { id: AccentFrom; label: string }[] = [
+    { id: 'manual', label: 'Pick' },
+    { id: 'wallpaper', label: 'From wallpaper' },
+    { id: 'album_art', label: 'From album art' },
+  ];
+  const PERF: { id: PerfMode; label: string; blurb: string }[] = [
+    { id: 'auto', label: 'Auto', blurb: 'Full looks; steps down by itself if frames drop' },
+    { id: 'best', label: 'Best looks', blurb: 'Always full quality, even if it stutters' },
+    { id: 'smooth', label: 'Smooth', blurb: 'Lighter live wallpaper and blur, steady motion' },
+  ];
+  const TIER_LABEL: Record<Tier, string> = { 1: 'Full quality', 2: 'Lighter effects', 3: 'Still wallpaper' };
+
+  let themeScope = $state<ThemeScope>('global');
+  let wallScope = $state<WallScope>('global');
+  let wallOrient = $state<WallOrientation>('both');
+  let error = $state<string | null>(null);
+  let overlay = $state<LookOverlay>(emptyOverlay());
+  let pending = $state(0);
+  let dragging = $state(false);
+  let peeking = $state(false);
+
+  const saver = new LookSaver({
+    send: (op) => editor.sendEdit(op, { quiet: true }),
+    ready: () => editor.ready,
+    hasSnapshot: (rev) => editor.hasSnapshot(rev),
+    onError: (msg) => (error = msg),
+  });
+  saver.onchange = () => {
+    overlay = saver.overlay();
+    pending = saver.pending;
+    onpreview(overlay);
+  };
+  // A new snapshot or a free editor: confirm what's saved, send what's next.
+  $effect(() => {
+    void snap.rev;
+    void ready;
+    untrack(() => saver.kick());
+  });
+  $effect(() => () => {
+    saver.dispose();
+    onpreview(emptyOverlay());
+  });
+
+  function close() {
+    saver.flush();
+    peeking = dragging = false;
+    onclose();
+  }
+
+  const hasName = $derived(snap.device_name !== '');
+  const theme = $derived<Theme>({ ...snap.theme, ...overlay.theme });
+  const shownOrient = $derived<Orientation>(wallOrient === 'both' ? orientation : wallOrient);
+  const wall = $derived({ ...snap.wallpaper[shownOrient], ...overlay.wallpaper[shownOrient] });
+  const activePreset = $derived(matchPreset(theme));
+
+  // ── Changes ──
+
+  const themeChange = (patch: Patch, preset?: string) => ({ kind: 'theme' as const, scope: themeScope, patch, ...(preset ? { preset } : {}) });
+  const wallChange = (patch: Patch) => ({ kind: 'wallpaper' as const, target: { scope: wallScope, orientation: wallOrient, profile: snap.profile }, patch });
+
+  function tPreview<K extends ThemeField>(field: K, v: Theme[K]) { saver.preview(themeChange(themePatch(field, v))); }
+  function tSave<K extends ThemeField>(field: K, v: Theme[K]) {
+    error = null;
+    saver.push(themeChange(themePatch(field, v)));
+  }
+  function pickPreset(name: string) {
+    buzz('press');
+    error = null;
+    saver.push(themeChange({}, name));
+  }
+  // A photo re-bakes for every blur / saturation value: preview those at most every 150 ms.
+  const BAKE_MS = 150;
+  let lastBake = 0;
+  let bakeTimer: ReturnType<typeof setTimeout> | null = null;
+  function wPreview(p: Patch) {
+    if (bakeTimer) clearTimeout(bakeTimer);
+    bakeTimer = null;
+    const bakes = (wall.kind === 'image' || wall.kind === 'album_art') && ('blur' in p || 'saturation' in p);
+    const wait = bakes ? lastBake + BAKE_MS - Date.now() : 0;
+    if (wait > 0) {
+      bakeTimer = setTimeout(() => wPreview(p), wait);
+      return;
+    }
+    if (bakes) lastBake = Date.now();
+    saver.preview(wallChange(p));
+  }
+  function wSave(p: Patch) {
+    if (bakeTimer) clearTimeout(bakeTimer);
+    bakeTimer = null;
+    error = null;
+    saver.push(wallChange(p));
+  }
+  function cancelDrag() {
+    if (bakeTimer) clearTimeout(bakeTimer);
+    bakeTimer = null;
+    saver.endPreview();
+  }
+  const onDrag = (d: boolean) => (dragging = d);
+
+  // Custom accent hex.
+  let typed = $state('');
+  $effect(() => { typed = theme.accent; });
+  function commitHex() {
+    const m = HEX.exec(typed.trim());
+    if (!m) { typed = theme.accent; return; }
+    const h = m[1].length === 3 ? [...m[1]].map((c) => c + c).join('') : m[1];
+    tSave('accent', `#${h.toLowerCase()}`);
+  }
+  const fullHex = (c: string) => (/^#[0-9a-f]{6}$/i.test(c) ? c : '#7c5cff');
+
+  function setPerf(m: PerfMode) {
+    buzz('press');
+    savePerfMode(m);
+    onperf(m);
+  }
+
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+  const px = (v: number) => `${v} px`;
+</script>
+
+<Sheet {open} title="Customise" size="wide" see={peeking ? 'peek' : dragging ? 'drag' : null} onclose={close}>
+  <div class="cz">
+    <div class="topline">
+      <div class="scope">
+        <span class="k">Look applies to</span>
+        <div class="seg small" role="radiogroup" aria-label="Look applies to">
+          <button role="radio" aria-checked={themeScope === 'global'} class:on={themeScope === 'global'} onclick={() => (themeScope = 'global')}>
+            <Icon node={ui.Globe} size={16} />All devices
+          </button>
+          <button role="radio" aria-checked={themeScope === 'device'} class:on={themeScope === 'device'} disabled={!hasName} onclick={() => (themeScope = 'device')}>
+            <Icon node={ui.Tablet} size={16} />This device
+          </button>
+        </div>
+      </div>
+      <span class="grow"></span>
+      {#if pending > 0}<span class="saving" role="status"><span class="pulse"></span>Saving</span>{/if}
+      <button
+        class="peek"
+        aria-label="Hold to peek at the deck"
+        onpointerdown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); peeking = true; }}
+        onpointerup={() => (peeking = false)}
+        onpointercancel={() => (peeking = false)}
+        onkeydown={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); peeking = true; } }}
+        onkeyup={() => (peeking = false)}
+        oncontextmenu={(e) => e.preventDefault()}
+      >
+        <Icon node={ui.Monitor} size={18} />Hold to peek
+      </button>
+    </div>
+
+    {#if error}<p class="err" role="alert">{error}</p>{/if}
+
+    <section class="sec">
+      <h3>Presets</h3>
+      <div class="presets">
+        {#each PRESETS as p (p.name)}
+          <PresetCard preset={p} active={activePreset === p.name} onpick={() => pickPreset(p.name)} />
+        {/each}
+      </div>
+      <p class="note">A preset replaces the look for {themeScope === 'device' ? 'this device' : 'all devices'}; tweak anything after.</p>
+    </section>
+
+    <div class="cols">
+      <div class="col">
+        <section class="sec">
+          <h3>Accent</h3>
+          <div class="seg" role="radiogroup" aria-label="Accent source">
+            {#each SOURCES as s (s.id)}
+              <button role="radio" aria-checked={theme.accent_from === s.id} class:on={theme.accent_from === s.id} onclick={() => tSave('accent_from', s.id)}>
+                {#if s.id === 'wallpaper'}<Icon node={ui.ImageIcon} size={16} />{:else if s.id === 'album_art'}<Icon node={ui.Music} size={16} />{:else}<Icon node={ui.Palette} size={16} />{/if}
+                {s.label}
+              </button>
+            {/each}
+          </div>
+          <div class="swatches">
+            {#each ACCENTS as c (c)}
+              <button class="sw" style:--c={c} class:on={theme.accent_from === 'manual' && theme.accent.toLowerCase() === c}
+                aria-label="Accent {c}" onclick={() => tSave('accent', c)}></button>
+            {/each}
+            <label class="sw pick" title="Any colour">
+              <input type="color" value={fullHex(theme.accent)} aria-label="Any accent colour"
+                oninput={(e) => tPreview('accent', e.currentTarget.value)} onchange={(e) => tSave('accent', e.currentTarget.value)} />
+              <Icon node={ui.Palette} size={18} />
+            </label>
+            <label class="hex">
+              <span class="dot" style:background={accent}></span>
+              <input class="mono" bind:value={typed} maxlength="7" spellcheck="false" autocomplete="off" aria-label="Accent hex"
+                onblur={commitHex} onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitHex(); } }} />
+            </label>
+          </div>
+          {#if theme.accent_from !== 'manual'}
+            <p class="note">Following the {theme.accent_from === 'album_art' ? 'album art' : 'wallpaper'}; the picked colour stands in when there is none.</p>
+          {/if}
+        </section>
+
+        <section class="sec">
+          <h3>Cards</h3>
+          <div class="styles" role="radiogroup" aria-label="Card style">
+            {#each STYLES as s (s.id)}
+              <button class="style {s.id}" role="radio" aria-checked={theme.tile_style === s.id} class:on={theme.tile_style === s.id} onclick={() => tSave('tile_style', s.id)}>
+                <span class="mini"><i></i><i></i></span>
+                <span>{s.label}</span>
+              </button>
+            {/each}
+          </div>
+          <div class="sliders">
+            <Slider label="Opacity" value={theme.tile_opacity} min={0} max={1} step={0.01} reset={0.55} format={pct}
+              oninput={(v) => tPreview('tile_opacity', v)} onchange={(v) => tSave('tile_opacity', v)} oncancel={cancelDrag} ondrag={onDrag} />
+            <Slider label="Glass blur" value={theme.blur} min={0} max={48} reset={24} format={px}
+              oninput={(v) => tPreview('blur', v)} onchange={(v) => tSave('blur', v)} oncancel={cancelDrag} ondrag={onDrag} />
+            <Slider label="Corner radius" value={theme.radius} min={0} max={36} reset={18} format={px}
+              oninput={(v) => tPreview('radius', v)} onchange={(v) => tSave('radius', v)} oncancel={cancelDrag} ondrag={onDrag} />
+            <Slider label="Gap" value={theme.gap} min={0} max={28} reset={10} format={px}
+              oninput={(v) => tPreview('gap', v)} onchange={(v) => tSave('gap', v)} oncancel={cancelDrag} ondrag={onDrag} />
+            <Slider label="Icon size" value={theme.icon_scale} min={0.6} max={1.6} step={0.05} reset={1} format={(v) => `${v.toFixed(2)}×`}
+              oninput={(v) => tPreview('icon_scale', v)} onchange={(v) => tSave('icon_scale', v)} oncancel={cancelDrag} ondrag={onDrag} />
+          </div>
+          <div class="toggle">
+            <div><span class="tk">Labels</span><span class="ts">Names under the icons</span></div>
+            <button class="switch" role="switch" aria-checked={theme.labels} aria-label="Labels" onclick={() => tSave('labels', !theme.labels)}><span class="knob"></span></button>
+          </div>
+        </section>
+
+        <section class="sec">
+          <h3>Font</h3>
+          <div class="fonts" role="radiogroup" aria-label="Font">
+            {#each FONTS as f (f)}
+              <button class="font" role="radio" aria-checked={theme.font === f} class:on={theme.font === f} style:font-family={fontStack(f)} onclick={() => tSave('font', f)}>
+                <span class="aa">Aa</span>
+                <span class="fn">{f}</span>
+                <span class="fs">12:45 · Mute mic</span>
+              </button>
+            {/each}
+          </div>
+        </section>
+      </div>
+
+      <div class="col">
+        <section class="sec">
+          <h3>Wallpaper</h3>
+          <div class="wscope">
+            <div class="seg small" role="radiogroup" aria-label="Wallpaper applies to">
+              <button role="radio" aria-checked={wallScope === 'global'} class:on={wallScope === 'global'} onclick={() => (wallScope = 'global')}>All devices</button>
+              <button role="radio" aria-checked={wallScope === 'device'} class:on={wallScope === 'device'} disabled={!hasName} onclick={() => (wallScope = 'device')}>This device</button>
+              <button role="radio" aria-checked={wallScope === 'page'} class:on={wallScope === 'page'} onclick={() => (wallScope = 'page')}>This page</button>
+            </div>
+            <div class="seg small" role="radiogroup" aria-label="Orientation">
+              <button role="radio" aria-checked={wallOrient === 'both'} class:on={wallOrient === 'both'} onclick={() => (wallOrient = 'both')}>Both</button>
+              <button role="radio" aria-checked={wallOrient === 'landscape'} class:on={wallOrient === 'landscape'} onclick={() => (wallOrient = 'landscape')}>
+                <Icon node={ui.RectangleHorizontal} size={16} />Landscape
+              </button>
+              <button role="radio" aria-checked={wallOrient === 'portrait'} class:on={wallOrient === 'portrait'} onclick={() => (wallOrient = 'portrait')}>
+                <Icon node={ui.RectangleVertical} size={16} />Portrait
+              </button>
+            </div>
+          </div>
+          {#if wallScope === 'page'}<p class="note">Only behind “{snap.profile_name || snap.profile}”.</p>{/if}
+          {#if shownOrient !== orientation}<p class="note">Editing the {shownOrient} wallpaper — turn the tablet to see it.</p>{/if}
+          <WallpaperPicker {wall} {accent} {albumArt} oninput={wPreview} onchange={wSave} oncancel={cancelDrag} ondrag={onDrag} />
+        </section>
+
+        <section class="sec">
+          <h3>Performance</h3>
+          <div class="perf" role="radiogroup" aria-label="Performance">
+            {#each PERF as m (m.id)}
+              <button role="radio" aria-checked={perfMode === m.id} class:on={perfMode === m.id} onclick={() => setPerf(m.id)}>
+                <span class="pn">{m.label}</span>
+                <span class="pb">{m.blurb}</span>
+              </button>
+            {/each}
+          </div>
+          <p class="note"><span class="tier t{tier}"></span>Now: {TIER_LABEL[tier]} · this device only</p>
+        </section>
+      </div>
+    </div>
+  </div>
+</Sheet>
+
+<style>
+  .cz { display: flex; flex-direction: column; gap: 28px; }
+  .topline { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+  .scope { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .k { font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
+  .grow { flex: 1; }
+  .saving { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: var(--muted); }
+  .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: blink 1s ease-in-out infinite; }
+  @keyframes blink { 50% { opacity: 0.25; } }
+  .peek {
+    min-height: 48px;
+    padding: 0 18px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border-radius: 14px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--line-2);
+    touch-action: none;
+    -webkit-touch-callout: none;
+  }
+  .peek:active { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+  .err { margin: 0; color: var(--danger); font-weight: 600; font-size: 15px; }
+
+  .sec { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  h3 { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.02em; }
+  .note { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--muted); }
+  .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; }
+
+  .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; align-items: start; }
+  .col { display: flex; flex-direction: column; gap: 36px; min-width: 0; }
+
+  .seg { display: flex; flex-wrap: wrap; gap: 6px; padding: 5px; border-radius: 16px; background: var(--well); border: 1px solid var(--line); align-self: flex-start; }
+  .seg button {
+    min-height: 44px;
+    padding: 0 16px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border-radius: 12px;
+    font-size: 14.5px;
+    font-weight: 700;
+    color: var(--muted);
+    transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out);
+  }
+  .seg button.on { color: var(--on-accent); background: var(--accent); box-shadow: 0 8px 20px -12px var(--accent-glow); }
+  .seg button:disabled { opacity: 0.4; }
+  .wscope { display: flex; flex-wrap: wrap; gap: 10px; }
+
+  .swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .sw { position: relative; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--c); border: 1px solid var(--line-2); color: #fff; overflow: hidden; transition: transform 160ms var(--ease-out), box-shadow 200ms var(--ease-out); }
+  .sw:active { transform: scale(0.9); }
+  .sw.on { box-shadow: 0 0 0 3px var(--bg-2), 0 0 0 5px var(--c), 0 0 22px var(--c); }
+  .pick { background: conic-gradient(from 90deg, #ff5b6e, #ffb547, #38d996, #66a6ff, #b44cff, #ff5b6e); cursor: pointer; }
+  .pick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+  .hex { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px 0 8px; border-radius: 14px; background: var(--well); border: 1px solid var(--line); }
+  .hex:focus-within { border-color: var(--accent); }
+  .hex .dot { width: 26px; height: 26px; border-radius: 8px; border: 1px solid var(--line-2); }
+  .hex input { width: 80px; font-size: 14px; font-weight: 600; color: var(--text); background: transparent; border: 0; outline: none; text-transform: lowercase; user-select: text; -webkit-user-select: text; }
+
+  .styles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .style { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 6px 12px; border-radius: 16px; font-size: 13.5px; font-weight: 700; background: var(--surface); border: 1px solid var(--line); transition: border-color 180ms var(--ease-out), transform 160ms var(--ease-out); }
+  .style:active { transform: scale(0.96); }
+  .style.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .mini { display: flex; gap: 5px; padding: 8px; border-radius: 10px; background: linear-gradient(150deg, color-mix(in oklab, var(--accent) 40%, #101018), #0b0b10); }
+  .mini i { width: 24px; height: 24px; border-radius: 7px; }
+  .glass .mini i { background: rgb(255 255 255 / 0.16); border: 1px solid rgb(255 255 255 / 0.3); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3); }
+  .solid .mini i { background: #23232d; border: 1px solid rgb(255 255 255 / 0.06); }
+  .outline .mini i { border: 1.5px solid rgb(255 255 255 / 0.55); }
+  .minimal .mini i { background: transparent; position: relative; }
+  .minimal .mini i::after { content: ''; position: absolute; inset: 7px; border-radius: 3px; background: rgb(255 255 255 / 0.7); }
+  .sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px 28px; }
+
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .toggle > div { display: flex; flex-direction: column; gap: 3px; }
+  .tk { font-size: 15px; font-weight: 700; }
+  .ts { font-size: 13px; color: var(--muted); }
+  .switch { flex: none; width: 64px; height: 36px; padding: 4px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--line-2); transition: background-color 200ms var(--ease-out); }
+  .knob { display: block; width: 26px; height: 26px; border-radius: 50%; background: var(--muted); transition: transform 240ms var(--ease-out), background-color 200ms var(--ease-out); }
+  .switch[aria-checked='true'] { background: var(--accent); border-color: transparent; }
+  .switch[aria-checked='true'] .knob { transform: translateX(28px); background: var(--on-accent); }
+
+  .fonts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .font { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 14px; align-items: center; padding: 14px 16px; text-align: left; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); transition: border-color 180ms var(--ease-out), transform 160ms var(--ease-out); }
+  .font:active { transform: scale(0.97); }
+  .font.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .aa { grid-row: span 2; font-size: 34px; font-weight: 800; letter-spacing: -0.04em; color: var(--accent-ink); line-height: 1; }
+  .fn { font-size: 15px; font-weight: 700; }
+  .fs { font-size: 12.5px; color: var(--muted); }
+
+  .perf { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .perf button { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; text-align: left; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); transition: border-color 180ms var(--ease-out); }
+  .perf button.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .pn { font-size: 15px; font-weight: 800; }
+  .pb { font-size: 12.5px; line-height: 1.4; color: var(--muted); }
+  .tier { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .tier.t2 { background: var(--warn); }
+  .tier.t3 { background: var(--danger); }
+
+  @media (max-width: 900px) {
+    .cols { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 560px) {
+    .styles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .fonts, .perf { grid-template-columns: 1fr; }
+  }
+</style>

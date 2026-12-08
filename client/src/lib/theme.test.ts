@@ -20,7 +20,7 @@ const theme = (over: Partial<Theme> = {}): Theme => ({
 });
 
 const wall = (over: Partial<Wallpaper> = {}): Wallpaper => ({
-  kind: 'none', live: 'aurora', color: '#0b0b10', gradient: [], image: null,
+  kind: 'none', live: 'aurora', color: '#0b0b10', gradient: [], angle: 155, image: null,
   dim: 0.35, blur: 0, saturation: 1, parallax: false, ...over,
 });
 
@@ -154,7 +154,7 @@ describe('live palette', () => {
     expect(rotateHue('#808080', 90)).toBe('#808080');
     // Ember: the last gradient stop is the accent itself; the highlight must be another hue.
     const p = livePalette(
-      { kind: 'live', live: 'aurora', color: '#0b0b10', gradient: ['#1a1033', '#3b1f5e', '#7c5cff'], image: null, dim: 0.35, blur: 0, saturation: 1, parallax: true },
+      { kind: 'live', live: 'aurora', color: '#0b0b10', gradient: ['#1a1033', '#3b1f5e', '#7c5cff'], angle: 155, image: null, dim: 0.35, blur: 0, saturation: 1, parallax: true },
       '#7c5cff',
     );
     expect(p[3]).toBe('#7c5cff');

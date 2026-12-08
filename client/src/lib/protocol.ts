@@ -30,6 +30,8 @@ export interface Wallpaper {
   live: LiveKind;
   color: string;
   gradient: string[];
+  /** Gradient direction in degrees (CSS linear-gradient). */
+  angle: number;
   image: string | null;
   dim: number;
   blur: number;
