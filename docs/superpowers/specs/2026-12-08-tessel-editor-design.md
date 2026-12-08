@@ -155,3 +155,21 @@ Uploads (`POST /api/media`, token required, ≤ 15 MB, JPEG/PNG/WebP checked by 
 ## 11. Left to the builder
 
 Exact op JSON shape, `toml_edit` details, shader code, preset colour values, icon-search implementation, history file naming, how the client measures fps, module layout.
+
+## 12. PC settings window (added by Arpit 2026-12-08: "I should change it from the laptop")
+
+- Tray gets **Settings…** (first item): opens the default browser at `http://127.0.0.1:7421/settings`.
+- The loopback listener serves the same client there, plus a loopback WebSocket. No pairing: the loopback listener only accepts local connections and keeps its Host/Origin (DNS-rebinding) guard. Any local process of the same user could use it — acceptable, the same user can already edit the TOML.
+- Desktop editor layout: left sidebar (device picker: **All devices (shared)** + each paired device by name; page list), centre a **device-shaped preview** (that device's last reported screen size, default 16:10), landscape/portrait switch, fit-to-window zoom; the card editor and Customise open as big side panels/sheets.
+- The PC session acts **as the picked device** (`as_device` message; "All devices" = no device layer), so device-only pages, device theme and device wallpaper show and edit correctly. Its edits use the same ops and history (history device = `pc-editor`).
+- Mouse/keyboard: drag to move, corner to resize, double-click or right-click to edit a card, Delete (with confirm), Ctrl+Z / Ctrl+Shift+Z.
+- Presses never fire from the PC editor. Widgets are live (real clock, now playing, gauges).
+- Devices report their viewport (`viewport {w, h, dpr}`) on connect/resize; the host keeps the last one per device name (in `devices.toml`) for the preview frame.
+
+## 13. System gauges: GPU + "who's hogging it" (added by Arpit 2026-12-08)
+
+- New installs get a **GPU %** gauge on Home next to CPU and RAM; existing configs are not rewritten; the widget gallery lists CPU, RAM, GPU, GPU temp, network.
+- Gauge data adds `top: [{name, pid, value}]` (top 3 for that metric): CPU = per-process CPU %, RAM = per-process memory, GPU = per-process GPU % from Windows "GPU Engine" performance counters (works on any vendor; NVML as fallback). GPU data also carries the card name, VRAM used/total and temperature.
+- The card shows the top process under the gauge: `chrome.exe · 38%` (PID in small type).
+- Tapping a gauge (outside edit mode) opens a big **Processes** sheet: top 8 by that metric, columns name, PID, CPU %, RAM, GPU %, sortable, updates every second. Each row has a **hold-to-confirm End task**.
+- End task (`kill {pid}`) is refused for PIDs 0 and 4, core Windows processes (System, smss, csrss, wininit, winlogon, services, lsass, svchost, dwm, explorer is allowed), and Tessel itself; access-denied (elevated/other user) is shown as a banner. Only paired devices (and the PC editor) can send it; every kill is logged.

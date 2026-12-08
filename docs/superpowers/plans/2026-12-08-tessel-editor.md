@@ -177,6 +177,38 @@
 - [ ] **Step 1:** tests: `preset_tap_sends_preset_only`, `slider_release_sends_single_patch`, `wallpaper_scope_page_includes_profile`.
 - [ ] **Step 2:** FAIL. **Step 3:** implement. **Step 4:** green + browser check. Commit "Client: Customise sheet with presets, theme and wallpaper studio".
 
+### Task 10: System gauges — GPU on Home, top processes, Processes sheet, End task
+
+**Files:**
+- Modify: `crates/tessel-host/src/widgets/gauges.rs` (top processes, GPU details), `crates/tessel-host/src/defaults.rs` (GPU gauge on new installs), `crates/tessel-host/src/protocol.rs` (`ClientMsg::Kill { pid }`, `ClientMsg::Processes { open: bool, sort }`, `ServerMsg::Processes { rows }`)
+- Create: `crates/tessel-host/src/procs.rs` (process sampling, per-process GPU via PDH "GPU Engine" counters, kill with protection list)
+- Modify: `client/src/widgets/Gauge.svelte`; Create: `client/src/sheets/Processes.svelte`
+- Test: `crates/tessel-host/tests/procs.rs`, `client/src/lib/procs.test.ts`
+
+**Interfaces:**
+- Produces: gauge widget data gains `top: Array<{name: string, pid: number, value: number}>` (3) and for gpu metrics `gpu: {name, vram_used_mb, vram_total_mb, temp_c}`; `procs::protected(name: &str, pid: u32) -> bool` (PIDs 0, 4; System, smss.exe, csrss.exe, wininit.exe, winlogon.exe, services.exe, lsass.exe, svchost.exe, dwm.exe, tessel.exe — case-insensitive); `procs::kill(pid) -> Result<(), KillError { Protected, NotFound, AccessDenied, Other(String) }>`; process rows `{pid, name, cpu, ram_mb, gpu}` sent every 1 s only while a Processes sheet is open for that session.
+- Kill replies via existing banner (`info` "Ended chrome.exe (1234)" / `error` with reason).
+
+- [ ] **Step 1:** tests: `protected_names_and_pids` (incl. case variants), `kill_unknown_pid_not_found`, `kill_spawned_child_works` (spawn `ping -n 30 127.0.0.1`, kill it by PID, it exits), `top3_sorted_desc`, `gpu_counter_parse` (PDH instance name `pid_1234_luid_..._engtype_3D` → pid 1234, summed per pid), client `top_line_format` (`chrome.exe · 38%`).
+- [ ] **Step 2:** FAIL. **Step 3:** implement; card shows top line; tap gauge (not in edit mode) opens Processes sheet (`wide`), rows sortable, HoldRing End task. **Step 4:** green; screenshot. Commit "Gauges: GPU on Home, top processes, Processes sheet with End task".
+
+### Task 11: PC settings window — editor in the PC browser
+
+**Files:**
+- Modify: `crates/tessel-host/src/server.rs` (loopback: `/settings`, `/settings/assets/*`, `/ws-local`), `crates/tessel-host/src/tray.rs` (Settings… item opens browser), `crates/tessel-host/src/app.rs`/`ws.rs` (session "as device", viewport store), `crates/tessel-host/src/devices.rs` (`last_viewport` per device), `protocol.rs` (`ClientMsg::AsDevice { name: Option<String> }`, `ClientMsg::Viewport { w, h, dpr }`, snapshot `devices: Vec<{name, viewport}>` for the PC editor only)
+- Create: `client/src/screens/DesktopEditor.svelte`, `client/src/lib/desktop.ts`
+- Modify: `client/src/App.svelte` (route `/settings` → desktop editor), `EditDeck`/sheets for mouse + keyboard
+- Test: `crates/tessel-host/tests/settings.rs`, `client/src/lib/desktop.test.ts`
+
+**Interfaces:**
+- Consumes: Task 6 `EditDeck` + edit ops, Task 7 `CardEditor`, Task 8 `Customise`.
+- Produces: loopback `/ws-local` accepts only loopback peers with the Host/Origin guard (Origin `http://127.0.0.1:7421` or none); sessions there never execute presses or kills from tiles (kill from the Processes sheet is allowed); `as_device` switches which device's view/scope the session builds and edits (`None` = shared, no device layer); history device id `pc-editor`. `previewSize(viewport | undefined, orientation) -> {w, h}` (default 1920×1200 landscape).
+
+- [ ] **Step 1:** tests: `settings_page_served_on_loopback_only`, `ws_local_rejects_foreign_origin`, `as_device_switches_scope_and_pages`, `pc_editor_press_never_fires`, `viewport_persisted_per_device_name`, client `preview_size_defaults_and_orientation`, `keyboard_shortcuts_map_to_ops`.
+- [ ] **Step 2:** FAIL. **Step 3:** implement (tray item opens `http://127.0.0.1:7421/settings` via `ShellExecuteW`). **Step 4:** green; screenshots of the PC editor with device picker. Commit "PC settings window: edit any device from the PC browser".
+
+**Execution order:** Tasks 1–8, then 10, 11, then 9 (device verification covers everything).
+
 ### Task 9: On-device verification and polish (Tab A8)
 
 **Files:** whatever fixes the device run requires; `docs/superpowers/2026-12-08-tessel-editor-handoff.md`.
