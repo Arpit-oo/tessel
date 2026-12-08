@@ -14,7 +14,8 @@
   import type { Tier } from '../lib/quality';
   import { livePalette, parseHex, saturateHex } from '../lib/theme';
   import { aurora } from '../wallpapers/aurora';
-  import { canvasSize, createLiveLoop, createRenderer, type LiveLoop, type LiveShader, type Renderer } from '../wallpapers/gl';
+  import { canvasSize, createLiveLoop, createRenderer, type LiveShader } from '../wallpapers/gl';
+  import { LiveWallpaper, wallpaperMotion } from '../wallpapers/live';
   import { grain } from '../wallpapers/grain';
   import { bakeImage, releaseBaked } from '../wallpapers/image';
   import { orbs } from '../wallpapers/orbs';
@@ -36,10 +37,20 @@
   const PARALLAX_PX = 12;
   const ALBUM_BLUR = 44;
 
+  // Effects below read primitives only: a new-but-equal wallpaper object must not re-bake a
+  // picture or restart the shader (App also hands over a structurally stable object).
   const kind = $derived(wallpaper.kind);
   const sat = $derived(Math.max(0, Math.min(2, wallpaper.saturation)));
+  const blurPx = $derived(wallpaper.blur);
+  const imageFile = $derived(kind === 'image' ? wallpaper.image : null);
+  const liveName = $derived(kind === 'live' ? wallpaper.live : null);
+  const parallax = $derived(wallpaper.parallax);
   const dim = $derived(kind === 'none' ? 0 : Math.max(0, Math.min(0.95, wallpaper.dim)));
   const still = $derived(tier === 3 || paused);
+  /** Drift animations run at tier 1 only; a frame probe measures them (wallpapers/live.ts). */
+  const motion = $derived(wallpaperMotion(kind, tier, paused));
+  const drifting = $derived(motion.drift);
+  const probing = $derived(motion.probe);
 
   // ── Static paint: colour, gradient, and the fallback under pictures / failed WebGL. ──
 
@@ -72,8 +83,8 @@
 
   let photo = $state<string | null>(null);
   $effect(() => {
-    const file = kind === 'image' ? wallpaper.image : null;
-    const blur = wallpaper.blur;
+    const file = imageFile;
+    const blur = blurPx;
     const s = sat;
     if (!file) {
       photo = null;
@@ -98,7 +109,7 @@
   let art = $state<string | null>(null);
   $effect(() => {
     const src = kind === 'album_art' ? albumArt : null;
-    const blur = Math.max(ALBUM_BLUR, wallpaper.blur);
+    const blur = Math.max(ALBUM_BLUR, blurPx);
     const s = sat * 1.15;
     if (!src) {
       art = null;
@@ -122,9 +133,9 @@
 
   // ── Live shader. ──
 
-  let canvas = $state<HTMLCanvasElement>();
+  let liveBox = $state<HTMLDivElement>();
   let glFailed = $state(false);
-  let engine = $state.raw<{ loop: LiveLoop; renderer: Renderer; shader: LiveShader } | null>(null);
+  let engine = $state.raw<LiveWallpaper | null>(null);
 
   const hexVec = (hex: string): [number, number, number] => {
     const c = parseHex(hex) ?? [0, 0, 0];
@@ -132,64 +143,59 @@
   };
   const uniforms = $derived({ colors: livePalette(wallpaper, accent).map(hexVec), saturation: sat });
 
+  // One engine per mounted box; each renderer inside it gets a fresh canvas (never a lost one).
   $effect(() => {
-    const el = canvas;
-    const shader = SHADERS[wallpaper.live] ?? aurora;
-    if (!el) return;
-    const renderer = createRenderer(el, shader.frag, () => (glFailed = true));
-    if (!renderer) {
-      glFailed = true;
-      return;
-    }
-    const box = el.parentElement!;
-    const t0 = untrack(() => tier);
-    renderer.resize(...canvasSize(box.clientWidth, box.clientHeight, shader, t0));
-    const loop = createLiveLoop({
-      tier: t0,
-      draw: (t) => renderer.draw(t, { ...uniforms, seed: Math.random() }),
+    const box = liveBox;
+    if (!box) return;
+    const e = new LiveWallpaper({
+      makeCanvas() {
+        const c = document.createElement('canvas');
+        c.className = 'live';
+        box.append(c);
+        return c;
+      },
+      dropCanvas: (c) => c.remove(),
+      createRenderer,
+      createLoop: createLiveLoop,
+      size: (shader, t) => canvasSize(box.clientWidth, box.clientHeight, shader, t),
       onFrame: (dt) => onframe?.(dt),
+      onFailed: (f) => (glFailed = f),
     });
-    engine = { loop, renderer, shader };
+    const ro = new ResizeObserver(() => e.resize());
+    ro.observe(box);
+    engine = e;
     return () => {
-      loop.stop();
-      renderer.destroy();
+      ro.disconnect();
+      e.destroy();
       engine = null;
     };
   });
-
-  // Resolution follows the box and the tier.
+  // Driven by values: an equal spec is a no-op inside the engine.
   $effect(() => {
-    const e = engine;
-    const t = tier;
-    if (!e || !canvas) return;
-    const box = canvas.parentElement!;
-    const fit = () => {
-      e.renderer.resize(...canvasSize(box.clientWidth, box.clientHeight, e.shader, t));
-      e.loop.redraw();
-    };
-    fit();
-    e.loop.setTier(t);
-    const ro = new ResizeObserver(fit);
-    ro.observe(box);
-    return () => ro.disconnect();
+    engine?.update({ shader: liveName ? (SHADERS[liveName] ?? aurora) : null, tier, paused, uniforms });
   });
-  $effect(() => engine?.loop.setPaused(paused));
-  // New colours show at once, even on a still frame.
+  // Back in view after a context loss: try again.
   $effect(() => {
-    void uniforms;
-    untrack(() => engine)?.loop.redraw();
+    if (!paused) untrack(() => engine)?.retry();
+  });
+
+  // Drifting backdrops (album art, classic): an empty paced loop reports frame times.
+  $effect(() => {
+    if (!probing) return;
+    const probe = createLiveLoop({ tier: untrack(() => tier), draw: () => {}, onFrame: (dt) => onframe?.(dt) });
+    return () => probe.stop();
   });
 
   // ── Tilt parallax. ──
 
   let layer = $state<HTMLDivElement>();
   $effect(() => {
-    if (!layer || !wallpaper.parallax || still) return;
+    if (!layer || !parallax || still) return;
     return startParallax(layer, PARALLAX_PX);
   });
 </script>
 
-<div class="backdrop" class:still aria-hidden="true">
+<div class="backdrop" class:still class:frozen={!drifting} aria-hidden="true">
   {#if kind === 'none'}
     <div class="classic" transition:fade={{ duration: 500 }}></div>
   {:else}
@@ -205,8 +211,8 @@
         {#key art}
           <div class="art" style:background-image="url('{art}')" transition:fade={{ duration: 1200 }}></div>
         {/key}
-      {:else if kind === 'live' && !glFailed}
-        <canvas bind:this={canvas} class="live" transition:fade={{ duration: 700 }}></canvas>
+      {:else if kind === 'live'}
+        <div class="live-box" class:failed={glFailed} bind:this={liveBox}></div>
       {/if}
     </div>
     {#if kind === 'gradient' || kind === 'album_art' || kind === 'image'}<div class="grain"></div>{/if}
@@ -233,8 +239,7 @@
   }
   .paint,
   .photo,
-  .art,
-  .live {
+  .art {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -254,8 +259,8 @@
     animation: art-drift 72s linear infinite;
     will-change: transform;
   }
-  .still .art,
-  .still .classic::before { animation-play-state: paused; }
+  .frozen .art,
+  .frozen .classic::before { animation-play-state: paused; }
   @keyframes art-drift {
     0% { transform: translate3d(0, -2.5%, 0) scale(1.04); }
     25% { transform: translate3d(2.5%, 0, 0) scale(1.08); }
@@ -263,7 +268,22 @@
     75% { transform: translate3d(-2.5%, 0, 0) scale(1); }
     100% { transform: translate3d(0, -2.5%, 0) scale(1.04); }
   }
-  .live { display: block; }
+  .live-box {
+    position: absolute;
+    inset: 0;
+  }
+  .live-box.failed { display: none; }
+  .live-box > :global(canvas.live) {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    animation: live-in 700ms var(--ease-out) both;
+  }
+  @keyframes live-in {
+    from { opacity: 0; }
+  }
 
   .dim {
     position: absolute;

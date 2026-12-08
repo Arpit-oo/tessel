@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Banner from './components/Banner.svelte';
   import TopBar from './components/TopBar.svelte';
   import Agents from './screens/Agents.svelte';
@@ -13,7 +14,8 @@
   import { hostClock, ingestBinary, live } from './lib/live.svelte';
   import { layoutFor, orientationOf } from './lib/layout';
   import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, TileView, Wallpaper as WallpaperT } from './lib/protocol';
-  import { loadPerfMode, QualityGovernor, type Tier } from './lib/quality';
+  import { loadPerfMode, QualityGovernor, type PerfMode, type Tier } from './lib/quality';
+  import { keepEqual } from './lib/stable';
   import { applyTheme, pickAccent, resolveAccent } from './lib/theme';
   import { keepAwake } from './lib/wake';
   import { NOW_PLAYING_FEED, visibleWidgets } from './lib/widgets';
@@ -117,16 +119,32 @@
     kind: 'none', live: 'aurora', color: '#0b0b10', gradient: [], image: null,
     dim: 0, blur: 0, saturation: 1, parallax: false,
   };
-  const wallpaper = $derived(snap?.wallpaper[orientation] ?? NO_WALLPAPER);
+  // Every snapshot is a new object tree: keep the wallpaper's identity while its value is the
+  // same, so nothing downstream (shader, picture bake, accent sampling) restarts on navigation.
+  const sameWallpaper = keepEqual<WallpaperT>();
+  const wallpaper = $derived(sameWallpaper(snap ? $state.snapshot(snap.wallpaper[orientation]) : NO_WALLPAPER));
 
   let tier = $state<Tier>(1);
-  const governor = new QualityGovernor((t) => (tier = t), loadPerfMode());
+  /** Customise → Performance (Task 8 sets it; stored per device). */
+  const startMode = loadPerfMode();
+  let perfMode = $state<PerfMode>(startMode);
+  const governor = new QualityGovernor((t) => (tier = t), startMode);
   tier = governor.tier;
+  // A new mode starts from its own tier; a different wallpaper (for this orientation) starts
+  // again from the top: the old tier measured a different load.
+  $effect(() => governor.setMode(perfMode));
+  $effect(() => {
+    void wallpaper;
+    untrack(() => governor.reset());
+  });
 
   // Accent from the wallpaper image: sampled once per picture.
   let imageAccent = $state<string | null>(null);
+  const accentImage = $derived(
+    snap?.theme.accent_from === 'wallpaper' && wallpaper.kind === 'image' ? wallpaper.image : null,
+  );
   $effect(() => {
-    const file = snap?.theme.accent_from === 'wallpaper' && wallpaper.kind === 'image' ? wallpaper.image : null;
+    const file = accentImage;
     imageAccent = null;
     if (!file) return;
     let current = true;

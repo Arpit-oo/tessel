@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Theme, Wallpaper } from './protocol';
-import { applyTheme, dominantColor, fontStack, isLightColor, livePalette, resolveAccent, rotateHue, saturateHex } from './theme';
+import { applyTheme, contrast, dominantColor, inkOn, fontStack, isLightColor, livePalette, resolveAccent, rotateHue, saturateHex } from './theme';
 
 const theme = (over: Partial<Theme> = {}): Theme => ({
   accent: '#7c5cff',
@@ -82,6 +82,28 @@ describe('applyTheme', () => {
     expect(r.vars.get('--on-accent')).toBe('#ffffff');
     applyTheme(theme({ accent: '#e8e8e8' }), r.el); // Mono light grey
     expect(r.vars.get('--on-accent')).toBe('#111318');
+    // Mid-lightness accents (album art / wallpaper picks land at HSL L 0.64): dark ink.
+    applyTheme(theme({ accent: '#ec8a5b' }), r.el);
+    expect(contrast('#ec8a5b', r.vars.get('--on-accent')!)).toBeGreaterThanOrEqual(4.5);
+    applyTheme(theme({ accent: '#638de3' }), r.el);
+    expect(contrast('#638de3', r.vars.get('--on-accent')!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('on_accent_ink_reaches_4_5_on_any_accent', () => {
+    const hex = (n: number) => n.toString(16).padStart(2, '0');
+    let worst = 21;
+    for (let r = 0; r < 256; r += 15)
+      for (let g = 0; g < 256; g += 15)
+        for (let b = 0; b < 256; b += 15) {
+          const fill = `#${hex(r)}${hex(g)}${hex(b)}`;
+          worst = Math.min(worst, contrast(fill, inkOn(fill)));
+        }
+    expect(worst).toBeGreaterThanOrEqual(4.5);
+    // Every hue at the derived-accent lightness (pickTint: HSL S 0.7, L 0.64).
+    for (let h = 0; h < 360; h += 5) {
+      const fill = hsl(h, 0.7, 0.64);
+      expect(contrast(fill, inkOn(fill)), fill).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it('accent_overrides_win_over_manual', () => {
@@ -139,3 +161,10 @@ describe('live palette', () => {
     expect(p[2]).not.toBe('#7c5cff');
   });
 });
+
+function hsl(h: number, s: number, l: number): string {
+  const k = (n: number) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
+  return '#' + [f(0), f(8), f(4)].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+}

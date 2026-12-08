@@ -39,7 +39,7 @@ export function applyTheme(t: Theme, root: HTMLElement): void {
   const accent = safeColor(t.accent, DEFAULT_ACCENT);
   set('--accent', accent);
   // Ink on accent fills (Allow button, badges): dark on a light accent (Mono), else white.
-  set('--on-accent', isLightColor(accent) ? '#111318' : '#ffffff');
+  set('--on-accent', inkOn(accent));
   set('--radius', `${clamp(t.radius, 0, 64)}px`);
   set('--gap', `${clamp(t.gap, 0, 48)}px`);
   set('--font', fontStack(t.font));
@@ -95,6 +95,31 @@ export function luminance([r, g, b]: readonly number[]): number {
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   };
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+/** WCAG contrast ratio between two colours (1..21); unparseable colours count as 1. */
+export function contrast(a: string, b: string): number {
+  const ca = parseHex(a);
+  const cb = parseHex(b);
+  if (!ca || !cb) return 1;
+  const [hi, lo] = [luminance(ca), luminance(cb)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+const INK_LIGHT = '#ffffff';
+const INK_DARK = '#111318';
+/**
+ * Text colour for an accent-coloured fill: white or the theme's near-black, whichever reads
+ * better; for mid-luminance accents where neither reaches 4.5:1, pure black (which always
+ * does when white doesn't).
+ */
+export function inkOn(fill: string): string {
+  if (!parseHex(fill)) return INK_LIGHT;
+  const light = contrast(fill, INK_LIGHT);
+  const dark = contrast(fill, INK_DARK);
+  const best = light >= dark ? INK_LIGHT : INK_DARK;
+  if (Math.max(light, dark) >= 4.5) return best;
+  return '#000000';
 }
 
 /** Light enough to carry dark text. Unparseable colours count as light (the dark default). */

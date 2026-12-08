@@ -1,6 +1,6 @@
 /**
- * Quality tiers for the look (spec §8). The live wallpaper loop reports every animation frame's
- * duration; the governor smooths it and moves between tiers:
+ * Quality tiers for the look (spec §8). Whatever animates the wallpaper (the live shader loop,
+ * or a frame probe while album art / the classic backdrop drift) reports every frame's duration; the governor smooths it and moves between tiers:
  *   1 — full: live shader at 30 fps + full glass blur
  *   2 — shader at half resolution and 15 fps, glass blur halved
  *   3 — wallpaper frozen to one still frame behind full glass
@@ -52,10 +52,19 @@ export class QualityGovernor {
   setMode(mode: PerfMode) {
     if (mode === this.#mode) return;
     this.#mode = mode;
+    this.reset();
+  }
+
+  /**
+   * Start over (the wallpaper changed: the old tier measured a different load): back to the
+   * mode's starting tier, smoothing and step-up backoff cleared.
+   */
+  reset() {
     this.#reset();
+    this.#avg = 1000 / 60;
     this.#upAfter = UP_AFTER_MS;
     this.#steppedUpTo = null;
-    this.#set(startTier(mode));
+    this.#set(startTier(this.#mode));
   }
 
   /** One animation frame took `dtMs`. */

@@ -203,6 +203,14 @@ export function createRenderer(canvas: HTMLCanvasElement, frag: string, onLost: 
     powerPreference: 'low-power',
   });
   if (!gl) return null;
+  // A context lost earlier on this canvas comes back dead: never build on it.
+  if (gl.isContextLost()) return null;
+  const release = (prog: WebGLProgram | null, ...shaders: (WebGLShader | null)[]) => {
+    if (prog) gl.deleteProgram(prog);
+    for (const s of shaders) if (s) gl.deleteShader(s);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return null;
+  };
 
   const compile = (type: number, src: string) => {
     const s = gl.createShader(type)!;
@@ -210,19 +218,20 @@ export function createRenderer(canvas: HTMLCanvasElement, frag: string, onLost: 
     gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
       console.warn('wallpaper shader:', gl.getShaderInfoLog(s));
+      gl.deleteShader(s);
       return null;
     }
     return s;
   };
   const vs = compile(gl.VERTEX_SHADER, VERT);
   const fs = compile(gl.FRAGMENT_SHADER, PRELUDE + frag);
-  if (!vs || !fs) return null;
+  if (!vs || !fs) return release(null, vs, fs);
   const prog = gl.createProgram()!;
   gl.attachShader(prog, vs);
   gl.attachShader(prog, fs);
   gl.bindAttribLocation(prog, 0, 'a');
   gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return release(prog, vs, fs);
   gl.useProgram(prog);
 
   const buf = gl.createBuffer();
@@ -264,6 +273,7 @@ export function createRenderer(canvas: HTMLCanvasElement, frag: string, onLost: 
       u.colors.forEach((c, i) => gl.uniform3f(uC[i], c[0], c[1], c[2]));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
+    /** Frees the GPU objects and loses the context: the canvas must not be used again. */
     destroy() {
       canvas.removeEventListener('webglcontextlost', onContextLost);
       gl.deleteBuffer(buf);

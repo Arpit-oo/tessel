@@ -74,4 +74,39 @@ describe('QualityGovernor', () => {
     run(g, 10, 10_000);
     expect(g.tier).toBe(1);
   });
+
+  it('quality_resets_on_wallpaper_or_mode_change', () => {
+    const tiers: Tier[] = [];
+    const g = new QualityGovernor((t) => tiers.push(t), 'auto');
+    run(g, 25, 4800); // aurora too heavy: down to 3
+    expect(g.tier).toBe(3);
+    g.reset(); // wallpaper changed
+    expect(g.tier).toBe(1);
+    expect(tiers).toEqual([2, 3, 1]);
+    // Smoothing starts over too: one slow frame is not 2 s of slowness.
+    g.frame(25);
+    expect(g.tier).toBe(1);
+
+    // A failed step-up's backoff is forgotten as well.
+    const b = new QualityGovernor(() => {}, 'auto');
+    run(b, 25, 2400); // → 2
+    run(b, 10, 11_000); // → 1
+    expect(b.tier).toBe(1);
+    run(b, 25, 2400); // failed try → 2, wait doubles to 20 s
+    expect(b.tier).toBe(2);
+    b.reset();
+    run(b, 25, 2400); // → 2 on the new wallpaper
+    run(b, 10, 11_000); // back up after the plain 10 s again (not 20 s)
+    expect(b.tier).toBe(1);
+
+    // Mode change: Smooth starts at 2; back to Auto starts at 1.
+    const m = new QualityGovernor(() => {}, 'auto');
+    run(m, 25, 4800);
+    m.setMode('smooth');
+    expect(m.tier).toBe(2);
+    m.setMode('auto');
+    expect(m.tier).toBe(1);
+    m.reset();
+    expect(m.tier).toBe(1);
+  });
 });
