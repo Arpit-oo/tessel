@@ -52,6 +52,8 @@
       // No beat data from SMTC: Bountiful's glow falls back to its own pulse.
       s.setBeats([]);
       stage = s;
+    }).catch(() => {
+      // The chunk didn't load (network blip, stale page): the next mount tries again.
     });
     const io = new IntersectionObserver((entries) => (onScreen = entries.some((e) => e.isIntersecting)));
     io.observe(host);

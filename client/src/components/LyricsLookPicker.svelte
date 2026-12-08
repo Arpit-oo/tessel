@@ -3,7 +3,7 @@
   lyrics screen's controls and in Customise. `onpick` gets one changed key at a time.
 -->
 <script lang="ts">
-  import { BACKGROUNDS, FONTS, GLOWS, STYLES } from '../lib/bountiful';
+  import { BACKGROUNDS, FONTS, GLOWS, STYLES, loadBountiful } from '../lib/bountiful';
   import type { LyricsLook } from '../lib/protocol';
 
   let { look, onpick, compact = false }: {
@@ -12,6 +12,9 @@
     /** Customise: smaller cards, same choices. */
     compact?: boolean;
   } = $props();
+
+  // The font chips draw in their own faces: Bountiful's font CSS comes with its chunk.
+  $effect(() => { void loadBountiful().catch(() => {}); });
 
   const featured = STYLES.slice(0, 2);
   const rest = STYLES.slice(2);

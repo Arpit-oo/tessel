@@ -215,7 +215,7 @@
           </button>
         {/each}
       </div>
-      <p class="hint">{albumArt ? 'The cover of what’s playing on your PC. Frosted, Film grain, Cinematic and Ambient are Bountiful Lyrics backdrops in the album’s colours.' : 'Shows the cover of what’s playing on your PC. Until music plays, the colours of your theme stand in.'}</p>
+      <p class="hint">{albumArt ? 'The cover of what’s playing on your PC. Frosted, Film grain, Cinematic and Ambient are Bountiful Lyrics backdrops in the album’s colours.' : 'Shows the cover of what’s playing on your PC. Until music plays, Drift shows your theme’s colours and the other looks a soft default.'}</p>
     {/if}
     {#if error}<p class="err" role="alert">{error}</p>{/if}
     <input bind:this={fileInput} type="file" accept="image/*" hidden onchange={onFile} />

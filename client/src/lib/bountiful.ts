@@ -21,6 +21,9 @@ export function loadBountiful(): Promise<BountifulCore> {
     style.textContent = m.FONT_CSS + m.CORE_CSS + '.bl-paused,.bl-paused *,.bl-paused *::before,.bl-paused *::after{animation-play-state:paused!important}';
     document.head.appendChild(style);
     return m;
+  }).catch((e) => {
+    core = null; // a failed chunk load is tried again by the next stage
+    throw e;
   });
   return core;
 }

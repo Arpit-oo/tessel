@@ -268,8 +268,8 @@
   const cardsWaiting = $derived(pending.some((p) => p.state === 'pending'));
   $effect(() => idle.setMinutes(snap?.theme.idle_minutes ?? 5));
   // Never fall asleep in the middle of editing.
-  // Nor on the lyrics screen: it is something to watch.
-  $effect(() => idle.setPaused(!snap || cardsWaiting || editing || snap.screen === 'lyrics'));
+  // Nor on the lyrics screen while music plays: it is something to watch.
+  $effect(() => idle.setPaused(!snap || cardsWaiting || editing || (snap.screen === 'lyrics' && !!live.nowPlaying?.playing)));
   // A permission prompt must never sit behind the screensaver.
   $effect(() => { if (cardsWaiting) asleep = false; });
   $effect(() => {
@@ -295,6 +295,8 @@
     document.addEventListener('visibilitychange', on);
     return () => document.removeEventListener('visibilitychange', on);
   });
+  // Nobody can read lyrics: don't have the PC look songs up.
+  $effect(() => lyricsFeed.setHidden(pageHidden || asleep));
 
   /*
    * Tell the host which widgets are on screen (it only streams data for those). Sent after every
