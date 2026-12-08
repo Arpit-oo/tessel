@@ -89,14 +89,34 @@ work; the deck reloads on save. Your config before Task 9 is backed up at
 
 ### What Task 9 changed in your config
 
-These were done with the editor, so they are undoable through history:
+I compared your live folder against the backup. These are all the differences:
 
-- The Home flip clock is now the dot-matrix clock (`style = "dot_matrix"`, same 24 h and no seconds).
-- A **GPU gauge** was added on **Coding** at column 4, row 3, under your CPU/RAM gauges.
+- **`profiles/home.toml`:**
+  - The flip clock is now the dot-matrix clock. Its widget line reads
+    `{ date = false, h24 = true, kind = "clock", seconds = false, style = "dot_matrix" }`, so it is
+    still 24 h with no seconds.
+  - All 10 Home cards got a stable `id`: `t1` (clock), `t2` (now playing), `t3` (volume),
+    `agents`, `apps`, `coding`, `media`, `lock`, `sleep`, `shutdown`. The editor adds an id the
+    first time it touches a page's cards, and timers and clock faces use it.
+  - No position or size changed.
+  - A portrait test briefly added a `[portrait]` table. I removed it, so portrait follows the
+    landscape layout again. The file from before that removal is at
+    `%APPDATA%\home.toml.bak-task9-fix1`.
+- **`profiles/coding.toml`:** a new **GPU gauge** card (`id = "t1"`, `pos = [3, 2]`, that is
+  column 4, row 3) under your CPU/RAM gauges.
   - You asked for it "next to CPU/RAM on Home", but your Home has no CPU/RAM gauges: they are on
     Coding.
   - Move it from the editor if you want it on Home.
-- Cards touched by an edit got an `id` (`t1`, `sleep`). These are stable ids. Nothing else moved.
+- **`tessel.toml`:** unchanged. Test theme and wallpaper changes were removed.
+- **`devices.toml`:**
+  - SM-X205 was unpaired and re-paired as a test, so it has a new id and token hash.
+  - The tablet's reported screen size was added (`[viewports.SM-X205]`).
+  - The "Android tablet" entry was already there before Task 9.
+- **`history/`:** new, holding the undo entries.
+  - The clock and gauge edits came from the PC editor.
+  - The tablet's own entries are test moves. They were all put back, but pressing Undo in the
+    tablet's edit mode replays them one step at a time. Delete the `history` folder if you'd
+    rather start clean.
 
 ## Decisions made during the build (review and override if wrong)
 
@@ -133,10 +153,16 @@ These were done with the editor, so they are undoable through history:
 | Album-art mode with music playing | ~55 (was 28) |
 | Coding page (3 gauges, clock timer, visualizer) | ~53 (was 31) |
 | Edit-mode drag | 48–54 (was ~25) |
+| No wallpaper, backdrop drift frozen (Smooth / tier 2) | 59.4, no stalls |
+| No wallpaper, backdrop drifting (Best looks / tier 1, portrait) | ~29 |
 
 On this GPU, every repaint re-blurs all the glass, so anything that updates costs a frame. The dot
 clock redraws once a second and costs one long frame (~50 ms) each time. You can't see it on a
 static deck. Auto now ignores those lone frames when deciding to step back up.
+
+The slow-drifting glow behind the default (no wallpaper) backdrop is the expensive case: while it
+moves, every frame re-blurs the glass (~29 fps). Auto freezes it after 2 s of slow frames, and
+when it unfreezes it carries on from the same spot rather than jumping back to the start.
 
 ## Known issues / deferred (none blocking)
 
@@ -146,7 +172,7 @@ static deck. Auto now ignores those lone frames when deciding to step back up.
 - Esc (hardware keyboard) closes sheets; on the tablet's soft keyboard use Back to hide the
   keyboard.
 - Settings shows "This device" as the name for older pairings that never reported a model.
-- `devices.toml` still lists the old "Android tablet" pairing next to SM-X205. Its token is unused
+- `devices.toml` still lists an older "Android tablet" pairing (from before Task 9) next to SM-X205. Its token is unused
   now, so remove it if you like.
 - Unforking a page leaves an empty `devices/<name>/profiles` folder.
 - Paper: the volume % can read low-contrast near 100 %.
