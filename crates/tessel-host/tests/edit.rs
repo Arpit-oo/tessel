@@ -278,6 +278,28 @@ fn invalid_edit_leaves_file_untouched() {
     assert!(t.on.hold.is_some() && t.on.tap.is_none());
 }
 
+/// The card editor sends actions back in the shape the snapshot gave them (TileView `on`).
+#[test]
+fn snapshot_action_shapes_save_back() {
+    let e = Env::new("basic");
+    let on = json!({
+        "tap": {"launch": {"path": "C:/x.exe", "args": []}},
+        "long": "back",
+        "double": {"timer": {"minutes": 5}},
+        "hold": {"multi": [{"action": {"hotkey": "ctrl+c"}, "delay_ms": 0}, {"action": {"text": "x"}, "delay_ms": 50}]},
+    });
+    e.edit(json!({"op":"update_tile","profile":"home","orientation":"landscape","id":"home/0,0",
+        "patch":{"on": on, "widget": {"kind":"gauge","metric":"gpu"}, "style": {"image":"ab.png","glass":false}}}))
+        .unwrap();
+    let cfg = e.cfg();
+    let t = tile(&cfg.profiles["home"], "Build");
+    // Serialising the loaded tile gives back what was sent (round trip through TOML).
+    let mut sent = on.clone();
+    sent["tap"]["launch"]["args"] = json!([]);
+    assert_eq!(serde_json::to_value(&t.on).unwrap(), sent);
+    assert!(t.widget.is_some());
+}
+
 #[test]
 fn fork_and_unfork_page() {
     let e = Env::new("basic");

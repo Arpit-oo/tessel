@@ -18,6 +18,7 @@
   import Sheet from '../components/Sheet.svelte';
   import Tile from '../components/Tile.svelte';
   import Tray from '../components/Tray.svelte';
+  import CardEditor from '../sheets/CardEditor.svelte';
   import { ops, targetOf, type CardRequest, type Editor, type EditResult } from '../lib/edit';
   import { canPlace, clampResize, dropPos, emptyCells, swapPartner, type Box, type Cell, type Fit } from '../lib/editgrid';
   import { buzz } from '../lib/haptics';
@@ -25,7 +26,7 @@
   import { cellSize, layoutFor, type Viewport } from '../lib/layout';
   import type { ClientMsg, EditOp, PageInfo, Scope, Snapshot, TileView } from '../lib/protocol';
 
-  let { snap, viewport, editor, edit, send, ondone, oncard }: {
+  let { snap, viewport, editor, edit, send, ondone }: {
     snap: Snapshot;
     viewport: Viewport;
     editor: Editor;
@@ -33,8 +34,6 @@
     edit: { canUndo: boolean; canRedo: boolean; ready: boolean };
     send: (m: ClientMsg) => void;
     ondone: () => void;
-    /** Open the card editor (Task 7). */
-    oncard?: (req: CardRequest) => void;
   } = $props();
 
   /** Finger travel before a press on a card becomes a drag (less = a tap, which opens the card). */
@@ -308,12 +307,17 @@
     return () => clearTimeout(t);
   });
 
-  // ── Card editor (Task 7 mounts the sheet; until then this only reports the request). ──
+  // ── Card editor: a tapped card or an empty "+" cell. ──
 
+  let cardReq = $state<CardRequest | null>(null);
   function openCardEditor(req: CardRequest) {
     if (!edit.ready) return;
-    oncard?.(req);
+    cardReq = req;
   }
+  // Another page or folder: the request no longer points at this level. (Not on orientation: an
+  // on-screen keyboard can make a portrait screen briefly "landscape" while typing in the sheet.)
+  const pageKey = $derived(`${snap.profile}/${snap.path.join('/')}`);
+  $effect(() => { void pageKey; cardReq = null; });
 
   // ── Header and pages ──
 
@@ -548,6 +552,8 @@
     <div class="lift"><Tile tile={{ ...drag.tile, pos: [0, 0], span: drag.span }} send={noop} /></div>
   </div>
 {/if}
+
+<CardEditor req={cardReq} {snap} tiles={layout.tiles} {grid} {target} {editor} onclose={() => (cardReq = null)} />
 
 <Sheet open={confirmBox != null} title={confirmBox?.title ?? ''} onclose={closeConfirm}>
   <p class="msg">{confirmBox?.body}</p>

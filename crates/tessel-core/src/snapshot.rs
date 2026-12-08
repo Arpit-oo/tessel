@@ -1,4 +1,4 @@
-use crate::config::{profile_for, Config, Grid, Scope, Tile, TileStyle, WidgetKind};
+use crate::config::{profile_for, Config, Grid, Scope, Tile, TileStyle, Triggers, WidgetKind};
 use crate::layout::{level, portrait_slots, tile_key_at, Level};
 use crate::nav::{NavState, Screen};
 use crate::theme::{preset_wallpaper, resolve_theme, Theme};
@@ -34,6 +34,10 @@ pub struct TileView {
     pub style: Option<TileStyle>,
     pub widget: Option<WidgetKind>,
     pub has: Has,
+    /// The tile's actions in their TOML shape, for the card editor.
+    pub on: Triggers,
+    /// The tile opens a folder (`[tile.folder]`).
+    pub folder: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -134,6 +138,8 @@ fn view(t: &Tile, id: String, pos: [u8; 2], span: [u8; 2]) -> TileView {
             double: t.on.double.is_some(),
             hold: t.on.hold.is_some(),
         },
+        on: t.on.clone(),
+        folder: t.folder.is_some(),
     }
 }
 

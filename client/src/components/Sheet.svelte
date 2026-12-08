@@ -50,6 +50,8 @@
     z-index: 40;
     display: grid;
     place-items: center;
+    /* A definite row, so the sheet's max-height: 100% caps it and its body scrolls. */
+    grid-template-rows: minmax(0, 1fr);
     padding: calc(var(--safe-t) + 16px) calc(var(--safe-r) + 16px) calc(var(--safe-b) + 16px) calc(var(--safe-l) + 16px);
     background: var(--backdrop-dim);
     animation: fade 220ms var(--ease-out) backwards;

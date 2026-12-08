@@ -53,7 +53,7 @@ pub enum MediaCmd { PlayPause, Next, Prev, VolUp, VolDown, Mute }
 #[serde(rename_all = "snake_case")]
 pub enum PowerCmd { Lock, Sleep, Restart, Shutdown }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
     pub action: Action,
@@ -61,7 +61,9 @@ pub struct Step {
     pub delay_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+/// Serialises in the TOML shape (`{ hotkey = "ctrl+b" }`, `"back"`), so the editor can show and
+/// send it back unchanged.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Hotkey(String),
@@ -95,12 +97,16 @@ pub struct TileStyle {
     pub accent: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Triggers {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tap: Option<Action>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub long: Option<Action>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub double: Option<Action>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub hold: Option<Action>,
 }
 

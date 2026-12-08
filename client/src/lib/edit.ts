@@ -38,6 +38,9 @@ export const ops = {
   swap: (t: EditTarget, a: string, b: string): EditOp => ({ op: 'swap', ...t, a, b }),
   place: (t: EditTarget, id: string, pos: Pos, span: Pos): EditOp => ({ op: 'place', ...t, id, pos, span }),
   unplace: (t: EditTarget, id: string): EditOp => ({ op: 'unplace', ...t, id }),
+  addTile: (t: EditTarget, tile: Record<string, unknown>, pos: Pos, span: Pos): EditOp => ({ op: 'add_tile', ...t, tile, pos, span }),
+  /** `patch`: changed fields only; `null` removes one. */
+  updateTile: (t: EditTarget, id: string, patch: Record<string, unknown>): EditOp => ({ op: 'update_tile', ...t, id, patch }),
   deleteTile: (t: EditTarget, id: string): EditOp => ({ op: 'delete_tile', ...t, id }),
   setGrid: (t: EditTarget, cols: number, rows: number): EditOp => ({ op: 'set_grid', ...t, cols, rows }),
   addPage: (name: string, deviceOnly: boolean): EditOp => ({ op: 'add_page', name, device_only: deviceOnly }),

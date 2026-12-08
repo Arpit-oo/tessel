@@ -515,6 +515,31 @@ fn snapshot_serialises_new_fields() {
 }
 
 #[test]
+fn snapshot_carries_tile_actions_in_toml_shape() {
+    let body = "[[tile]]
+id = \"a\"
+pos = [0, 0]
+on.tap = { hotkey = \"ctrl+shift+b\" }
+on.long = \"back\"
+                on.hold = { power = \"shutdown\" }
+on.double = { launch = { path = \"C:/x.exe\" } }
+";
+    let c = load(&[("profiles/p.toml", &page(body))]).unwrap();
+    let v = serde_json::to_value(snap(&c, "Tab", "p")).unwrap();
+    let t = &v["tiles"][0];
+    assert_eq!(t["on"]["tap"], serde_json::json!({ "hotkey": "ctrl+shift+b" }));
+    assert_eq!(t["on"]["long"], "back");
+    assert_eq!(t["on"]["hold"], serde_json::json!({ "power": "shutdown" }));
+    assert_eq!(t["on"]["double"], serde_json::json!({ "launch": { "path": "C:/x.exe", "args": [] } }));
+    assert_eq!(t["folder"], false);
+    let none = load(&[("profiles/p.toml", &page("[[tile]]
+pos = [0, 0]
+"))]).unwrap();
+    let v = serde_json::to_value(snap(&none, "Tab", "p")).unwrap();
+    assert_eq!(v["tiles"][0]["on"], serde_json::json!({}));
+}
+
+#[test]
 fn schema_documents_new_keys() {
     let s = json_schema();
     for k in ["portrait", "Placement", "wallpaper", "aurora"] {

@@ -67,6 +67,10 @@ export interface TileView {
   style: TileStyle | null;
   widget: WidgetKind | null;
   has: Has;
+  /** The tile's actions in their TOML shape (`{ tap: { hotkey: "ctrl+b" } }`), for the card editor. */
+  on: Record<string, unknown>;
+  /** The tile opens a folder. */
+  folder: boolean;
 }
 
 export interface Banner { level: string; text: string }

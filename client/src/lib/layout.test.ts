@@ -5,6 +5,8 @@ import type { LevelLayout, TileView } from './protocol';
 const tile = (id: string, pos: [number, number], span: [number, number] = [1, 1]): TileView => ({
   id, pos, span, key: null, label: id, icon: null, style: null, widget: null,
   has: { tap: true, long: false, double: false, hold: false },
+  on: {},
+  folder: false,
 });
 const tiles = [tile('a', [0, 0], [2, 1]), tile('b', [4, 2])];
 const snap = (grid: { cols: number; rows: number }, portrait: LevelLayout | null = null) => ({ grid, tiles, portrait });

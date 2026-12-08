@@ -23,6 +23,8 @@ const tile = (w: TileView['widget'], has: Partial<TileView['has']> = {}): TileVi
   style: null,
   widget: w,
   has: { tap: false, long: false, double: false, hold: false, ...has },
+  on: {},
+  folder: false,
 });
 
 describe('widget press targets', () => {

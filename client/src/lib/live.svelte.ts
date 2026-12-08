@@ -5,6 +5,9 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { decodeFrame, mergeNowPlaying, pickTint, type NowPlayingView, type NowPlayingWire } from './widgets';
 
+/** Tile ids of widget previews (card editor gallery): sample data the host never sends or clears. */
+export const PREVIEW_PREFIX = '@preview/';
+
 class Live {
   /** Widget payload per tile id. Now-playing tiles hold a resolved `NowPlayingView`. */
   readonly tiles = new SvelteMap<string, unknown>();
@@ -25,10 +28,10 @@ class Live {
     this.tiles.set(tile, data);
   }
 
-  /** Drop payloads of tiles no longer on screen (their next payload arrives on `Visible`). */
+  /** Drop payloads of tiles no longer on screen (their next payload arrives on `Visible`). Previews stay. */
   retain(ids: Iterable<string>) {
     const keep = new Set(ids);
-    for (const id of [...this.tiles.keys()]) if (!keep.has(id)) this.tiles.delete(id);
+    for (const id of [...this.tiles.keys()]) if (!keep.has(id) && !id.startsWith(PREVIEW_PREFIX)) this.tiles.delete(id);
   }
 }
 
