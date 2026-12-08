@@ -36,6 +36,21 @@ pub struct GlobalConfig {
     pub wallpaper: Option<WallpaperLayer>,
     pub devices: BTreeMap<String, DeviceCfg>,
     pub context: Vec<ContextRule>,
+    pub lyrics: LyricsCfg,
+}
+
+/// `[lyrics]` in `tessel.toml`. With `enabled = false` the host sends nothing to lrclib.net.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[serde(default)]
+pub struct LyricsCfg {
+    pub enabled: bool,
+}
+
+impl Default for LyricsCfg {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

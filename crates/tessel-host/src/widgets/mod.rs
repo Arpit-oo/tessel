@@ -253,6 +253,8 @@ struct Inner {
     /// Album-art hash each (session, tile) already has, so `art` is sent only when it changes.
     sent_art: Mutex<HashMap<(u64, String), String>>,
     clock: Mutex<Option<Clock>>,
+    /// Sessions on the lyrics screen: they need now-playing data without a now-playing tile.
+    lyrics_demand: Mutex<HashSet<u64>>,
     viz: Mutex<Viz>,
 }
 
@@ -383,7 +385,26 @@ impl Manager {
     pub fn session_ended(&self, sess: &Session) {
         self.inner.views.lock().unwrap().remove(&sess.id);
         self.inner.sent_art.lock().unwrap().retain(|(s, _), _| *s != sess.id);
+        self.inner.lyrics_demand.lock().unwrap().remove(&sess.id);
         self.inner.reconcile();
+    }
+
+    /// A session on the lyrics screen keeps the now-playing source running (or stops asking).
+    pub(crate) fn lyrics_demand(&self, session: u64, on: bool) {
+        {
+            let mut d = self.inner.lyrics_demand.lock().unwrap();
+            if on {
+                d.insert(session);
+            } else {
+                d.remove(&session);
+            }
+        }
+        self.inner.reconcile();
+    }
+
+    /// The last now-playing value polled, while the source runs.
+    pub(crate) fn cached_now_playing(&self) -> Option<Value> {
+        self.inner.cached("now_playing")
     }
 
     /// Slider drag on a tile the session shows. Volume level is clamped to 0..1.
@@ -593,8 +614,11 @@ impl Inner {
 
     /// Start sources whose kind is on screen somewhere and stop the rest; same for the timer tick.
     fn reconcile(self: &Arc<Self>) {
-        let shown: HashSet<&'static str> =
+        let mut shown: HashSet<&'static str> =
             self.views.lock().unwrap().values().flatten().map(|v| kind_name(&v.kind)).collect();
+        if !self.lyrics_demand.lock().unwrap().is_empty() {
+            shown.insert("now_playing");
+        }
         for (kind, slot) in self.sources.lock().unwrap().iter_mut() {
             let wanted = shown.contains(kind);
             if wanted && slot.task.is_none() {
@@ -661,6 +685,11 @@ async fn run_source(
             *last = Some(v.clone());
         }
         inner.publish(|view| kind_name(&view.kind) == kind, &v);
+        if kind == "now_playing" {
+            if let Some(st) = inner.app() {
+                crate::lyrics::track_changed(&st, &v, false);
+            }
+        }
     }
 }
 
@@ -784,7 +813,7 @@ async fn run_timers(inner: Weak<Inner>) {
 #[cfg(windows)]
 pub fn install_real(st: &AppState) {
     match now_playing::Smtc::new() {
-        Ok(m) => st.widgets.add_source(Box::new(now_playing::NowPlaying::new(Arc::new(m)))),
+        Ok(m) => st.widgets.add_source(Box::new(now_playing::NowPlaying::new(Arc::new(m)).with_store(st.art.clone()))),
         Err(e) => tracing::warn!("now playing unavailable: {e}"),
     }
     match volume::CoreAudio::new() {

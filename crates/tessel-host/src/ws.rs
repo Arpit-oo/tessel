@@ -82,6 +82,7 @@ async fn run(st: Arc<AppState>, sess: Arc<Session>, mut rx: tokio::sync::mpsc::U
     st.handler().session_ended(&sess);
     st.widgets.session_ended(&sess);
     st.procs.session_ended(sess.id);
+    crate::lyrics::session_ended(&st, &sess);
     st.remove_session(sess.id);
     tracing::info!("device {} disconnected (session {})", sess.device.0, sess.id);
 }
@@ -136,7 +137,7 @@ fn view_as(st: &AppState, sess: &Session, name: Option<String>) {
     sess.mark_dirty();
 }
 
-fn handle_text(st: &AppState, sess: &Arc<Session>, text: &str) {
+fn handle_text(st: &Arc<AppState>, sess: &Arc<Session>, text: &str) {
     let msg: ClientMsg = match serde_json::from_str(text) {
         Ok(m) => m,
         Err(e) => {
@@ -186,6 +187,7 @@ fn handle_text(st: &AppState, sess: &Arc<Session>, text: &str) {
         }
         ClientMsg::AsDevice { name } if sess.pc_editor => view_as(st, sess, name),
         ClientMsg::AsDevice { .. } => tracing::warn!("device {}: as_device ignored", sess.device.0),
+        ClientMsg::LyricsSub { on } => crate::lyrics::subscribe(st, sess, on),
         ClientMsg::Viewport { .. } if sess.pc_editor => {}
         ClientMsg::Viewport { w, h, dpr } => {
             let name = st.device_name(&sess.device);

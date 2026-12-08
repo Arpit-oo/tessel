@@ -39,6 +39,7 @@ mdns-sd = "0.22.1"
 if-addrs = "0.15"
 futures-util = "0.3.34"
 mime_guess = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 
 [features]
 # Exposes RecordingBackend to integration tests.

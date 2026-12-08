@@ -154,6 +154,10 @@ pub struct AppState {
     pub widgets: crate::widgets::Manager,
     /// Processes sheets streaming to sessions.
     pub procs: crate::procs::Streams,
+    /// Lyrics for the current track, fetched from LRCLIB for sessions on the lyrics screen.
+    pub lyrics: crate::lyrics::Lyrics,
+    /// The current album art as a JPEG, served at `/art/<hash>`.
+    pub art: crate::widgets::now_playing::ArtStore,
     /// Exe of the most recent foreground window, so a device that connects later starts on its
     /// context profile.
     pub foreground: Mutex<Option<String>>,
@@ -178,6 +182,8 @@ impl AppState {
             liveness: RwLock::new(Liveness::default()),
             widgets: crate::widgets::Manager::new(),
             procs: crate::procs::Streams::default(),
+            lyrics: crate::lyrics::Lyrics::default(),
+            art: Default::default(),
             foreground: Mutex::new(None),
         });
         st.widgets.bind(&st);

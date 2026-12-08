@@ -54,6 +54,9 @@ pub enum ClientMsg {
     /// A device's screen size (CSS px) and pixel ratio, on connect and resize. Kept per device
     /// name for the PC editor's preview. Ignored from the PC editor.
     Viewport { w: u32, h: u32, dpr: f32 },
+    /// The lyrics screen opened (`on`) or closed. While on, the session gets a `lyrics` message on
+    /// subscribe and on every track change.
+    LyricsSub { on: bool },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -80,6 +83,14 @@ pub enum ServerMsg {
     Processes { rows: Vec<crate::procs::ProcRow> },
     /// Outcome of a `kill` (the banner says why): the sheet stops showing "Ending…" on a refusal.
     KillResult { pid: u32, ok: bool },
+    /// Lyrics for the current track (raw LRCLIB text; the client parses the LRC). `track_key` is
+    /// `"{artist}\u{1f}{title}\u{1f}{dur_s}"`.
+    Lyrics {
+        track_key: String,
+        synced: Option<String>,
+        plain: Option<String>,
+        status: crate::lyrics::Status,
+    },
 }
 
 impl ServerMsg {
@@ -139,6 +150,8 @@ mod tests {
         assert_eq!(m, ClientMsg::AsDevice { name: None });
         let m: ClientMsg = serde_json::from_str(r#"{"t":"viewport","w":1340,"h":800,"dpr":1.5}"#).unwrap();
         assert_eq!(m, ClientMsg::Viewport { w: 1340, h: 800, dpr: 1.5 });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"lyrics_sub","on":true}"#).unwrap();
+        assert_eq!(m, ClientMsg::LyricsSub { on: true });
         let m: ClientMsg = serde_json::from_str(
             r#"{"t":"edit","rev":4,"op":{"op":"move","profile":"home","orientation":"portrait","folder":["apps"],"id":"home/apps/a","pos":[1,2]}}"#,
         )
@@ -168,6 +181,17 @@ mod tests {
         assert_eq!(
             v,
             serde_json::json!({"t":"processes","rows":[{"pid":9,"name":"a.exe","cpu":1.5,"ram_mb":20.0,"gpu":0.0,"protected":false}]})
+        );
+        let v = serde_json::to_value(ServerMsg::Lyrics {
+            track_key: "a\u{1f}b\u{1f}3".into(),
+            synced: Some("[00:01.00]x".into()),
+            plain: None,
+            status: crate::lyrics::Status::Ok,
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"t":"lyrics","track_key":"a\u{1f}b\u{1f}3","synced":"[00:01.00]x","plain":null,"status":"ok"})
         );
         let v = serde_json::to_value(ServerMsg::KillResult { pid: 9, ok: false }).unwrap();
         assert_eq!(v, serde_json::json!({"t":"kill_result","pid":9,"ok":false}));

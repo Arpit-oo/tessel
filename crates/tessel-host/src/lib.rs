@@ -7,6 +7,7 @@ pub mod devices;
 pub mod edit;
 pub mod embed;
 pub mod install_hooks;
+pub mod lyrics;
 pub mod mdns;
 pub mod media;
 pub mod pair_page;

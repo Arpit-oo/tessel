@@ -192,6 +192,33 @@ fn app_cors() -> tower_http::cors::CorsLayer {
         .allow_headers([header::CONTENT_TYPE])
 }
 
+/// `GET /art/<hash>?token=`: the current album art (JPEG). `Cross-Origin-Resource-Policy:
+/// cross-origin` plus the app's CORS headers (from [`app_cors`]) let the app's webview read its
+/// pixels on a canvas for the palette.
+async fn art(State(st): State<Shared>, axum::extract::Path(hash): axum::extract::Path<String>, Query(q): Query<WsQuery>) -> Response {
+    if q.token.as_deref().and_then(|t| st.devices.verify(t)).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    art_response(&st, &hash)
+}
+
+/// `GET /art/<hash>` on the loopback listener (PC editor): as [`art`], no token.
+async fn art_local(State(st): State<Shared>, axum::extract::Path(hash): axum::extract::Path<String>) -> Response {
+    art_response(&st, &hash)
+}
+
+fn art_response(st: &AppState, hash: &str) -> Response {
+    match st.art.get(hash) {
+        Some(jpeg) => Response::builder()
+            .header(header::CONTENT_TYPE, "image/jpeg")
+            .header(header::CACHE_CONTROL, "private, max-age=31536000, immutable")
+            .header("Cross-Origin-Resource-Policy", "cross-origin")
+            .body(axum::body::Body::from(jpeg.as_ref().clone()))
+            .unwrap(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 pub fn lan_router(st: Shared) -> Router {
     let r = Router::new()
         .route("/api/pair", post(pair))
@@ -201,6 +228,7 @@ pub fn lan_router(st: Shared) -> Router {
         // The 15 MB upload limit is enforced inside the handler, so no other route is affected.
         .route("/api/media", post(crate::media::upload))
         .route("/media/{name}", get(crate::media::serve))
+        .route("/art/{hash}", get(art))
         // Unknown API paths are 404, not the client's SPA fallback.
         .route("/api/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
         .route("/hooks/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
@@ -250,6 +278,7 @@ pub fn loopback_router(st: Shared, port: u16, lan_port: u16) -> Router {
         .route("/ws-local", get(ws_local))
         .route("/api/media", post(crate::media::upload_local))
         .route("/media/{name}", get(crate::media::serve_local))
+        .route("/art/{hash}", get(art_local))
         .with_state(st)
         .layer(middleware::from_fn_with_state(port, loopback_only))
 }
