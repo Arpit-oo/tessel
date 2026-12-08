@@ -8,6 +8,7 @@
   import DotTimer from '../widgets/DotTimer.svelte';
   import FlipClock from '../widgets/FlipClock.svelte';
   import Gauge from '../widgets/Gauge.svelte';
+  import Lyrics from '../widgets/Lyrics.svelte';
   import NowPlaying from '../widgets/NowPlaying.svelte';
   import Visualizer from '../widgets/Visualizer.svelte';
   import Volume from '../widgets/Volume.svelte';
@@ -69,6 +70,8 @@
   <Gauge id={tile.id} metric={widget.metric} />
 {:else if widget.kind === 'timer'}
   <DotTimer id={tile.id} minutes={widget.minutes} mode={widget.mode} chips={deck} {activeSub} />
+{:else if widget.kind === 'lyrics'}
+  <Lyrics {deck} />
 {/if}
 
 <style>

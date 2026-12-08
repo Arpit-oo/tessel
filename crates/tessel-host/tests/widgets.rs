@@ -24,7 +24,7 @@ use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::Message;
 
 const HOME: &str = r#"name = "Home"
-grid = { cols = 4, rows = 2 }
+grid = { cols = 5, rows = 2 }
 
 [[tile]]
 pos = [0, 0]
@@ -54,6 +54,10 @@ on.tap = { text = "hi" }
 [[tile]]
 pos = [2, 1]
 widget = "clock"
+
+[[tile]]
+pos = [4, 0]
+widget = "lyrics"
 "#;
 
 fn write_config(dir: &std::path::Path) {
@@ -1053,4 +1057,23 @@ async fn hiding_visualizer_clears_pending_frame() {
     a.send_frame(vec![0x56, 1]);
     st.widgets.visible(&a, &["home/3,0".into()]);
     assert!(a.take_frame().is_none());
+}
+
+/// A lyrics card draws the track's position and art: on screen it gets now-playing data under its
+/// own id, like a now-playing card.
+#[tokio::test(start_paused = true)]
+async fn lyrics_card_gets_now_playing_data() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let media = Arc::new(FakeMedia { info: Mutex::new(Some(track(2000, Some(png(&[[40, 200, 40]]))))), changed: Arc::default() });
+    st.widgets.add_source(Box::new(NowPlaying::new(media.clone())));
+    let (a, mut rx_a) = session(&st);
+    st.widgets.visible(&a, &["home/4,0".into()]);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let got = widgets_for(&drain(&mut rx_a), "home/4,0");
+    assert!(!got.is_empty(), "lyrics card gets now-playing data");
+    assert_eq!(got[0]["title"], "Song");
+    assert!(got[0]["art"].is_string());
+    // A plain press on it is an ordinary tile press (the client opens the lyrics screen).
+    assert_eq!(st.widgets.press(&a, "home/4,0", None, PressKind::Tap), WidgetPress::NotWidget);
 }

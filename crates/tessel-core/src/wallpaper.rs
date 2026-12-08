@@ -11,6 +11,12 @@ pub enum WallKind { #[default] None, Color, Gradient, Image, Live, AlbumArt }
 #[serde(rename_all = "snake_case")]
 pub enum LiveKind { #[default] Aurora, Orbs, Grain }
 
+/// How `kind = "album_art"` draws the cover: Tessel's slow drift, or one of Bountiful Lyrics'
+/// backdrops (frosted glass, film grain over album colours, cinematic blur, ambient light).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AlbumLook { #[default] Drift, Frosted, Grain, Cinematic, Ambient }
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Orientation { Landscape, Portrait }
@@ -22,6 +28,8 @@ pub enum Orientation { Landscape, Portrait }
 pub struct WallpaperLayer {
     pub kind: Option<WallKind>,
     pub live: Option<LiveKind>,
+    /// Album-art look (`kind = "album_art"`).
+    pub album_look: Option<AlbumLook>,
     pub color: Option<String>,
     pub gradient: Option<Vec<String>>,
     /// Gradient direction in degrees (CSS `linear-gradient` angle, 0..=360).
@@ -44,6 +52,7 @@ pub struct WallpaperLayer {
 pub struct Wallpaper {
     pub kind: WallKind,
     pub live: LiveKind,
+    pub album_look: AlbumLook,
     pub color: String,
     pub gradient: Vec<String>,
     pub angle: u16,
@@ -60,6 +69,7 @@ impl Default for Wallpaper {
         Wallpaper {
             kind: WallKind::None,
             live: LiveKind::Aurora,
+            album_look: AlbumLook::Drift,
             color: "#0b0b10".into(),
             gradient: vec![],
             angle: 155,
@@ -75,6 +85,7 @@ impl Default for Wallpaper {
 fn apply(w: &mut Wallpaper, l: &WallpaperLayer) {
     if let Some(v) = l.kind { w.kind = v; }
     if let Some(v) = l.live { w.live = v; }
+    if let Some(v) = l.album_look { w.album_look = v; }
     if let Some(v) = &l.color { w.color = v.clone(); }
     if let Some(v) = &l.gradient { w.gradient = v.clone(); }
     if let Some(v) = l.angle { w.angle = v; }
@@ -158,6 +169,18 @@ mod tests {
         validate(&l, "wallpaper").unwrap();
         let l: WallpaperLayer = toml::from_str("angle = 400").unwrap();
         assert!(validate(&l, "wallpaper").unwrap_err().contains("angle"));
+    }
+
+    #[test]
+    fn album_look_defaults_to_drift_and_rejects_unknown() {
+        assert_eq!(resolve_wallpaper(&[], Orientation::Landscape).album_look, AlbumLook::Drift);
+        let l: WallpaperLayer = toml::from_str("kind = \"album_art\"
+album_look = \"frosted\"").unwrap();
+        assert_eq!(resolve_wallpaper(&[&l], Orientation::Portrait).album_look, AlbumLook::Frosted);
+        for v in ["grain", "cinematic", "ambient", "drift"] {
+            toml::from_str::<WallpaperLayer>(&format!("album_look = \"{v}\"")).unwrap();
+        }
+        assert!(toml::from_str::<WallpaperLayer>("album_look = \"sky\"").is_err());
     }
 
     #[test]

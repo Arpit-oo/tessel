@@ -56,6 +56,7 @@ pub fn kind_name(k: &WidgetKind) -> &'static str {
         WidgetKind::Volume => "volume",
         WidgetKind::Gauge { .. } => "gauge",
         WidgetKind::Timer { .. } => "timer",
+        WidgetKind::Lyrics { .. } => "lyrics",
     }
 }
 
@@ -350,7 +351,12 @@ impl Manager {
                     if id == NOW_PLAYING_FEED {
                         return Some(View { tile: id.clone(), kind: WidgetKind::NowPlaying });
                     }
-                    let kind = widget_at(&cfg, &device, &nav, id)?;
+                    let kind = match widget_at(&cfg, &device, &nav, id)? {
+                        // A lyrics card draws now-playing data (position, art); its lyrics come
+                        // through `lyrics_sub` like the lyrics screen's.
+                        WidgetKind::Lyrics { .. } => WidgetKind::NowPlaying,
+                        k => k,
+                    };
                     Some(View { tile: id.clone(), kind })
                 })
                 .collect()

@@ -68,6 +68,12 @@
       onprocesses(t, t.widget.metric);
       return;
     }
+    if (e.kind === 'tap' && t?.widget?.kind === 'lyrics' && !t.has.tap) {
+      buzz('press');
+      flashes[e.tile] = (flashes[e.tile] ?? 0) + 1;
+      send({ t: 'nav', cmd: { open_screen: 'lyrics' } });
+      return;
+    }
     send({ t: 'press', tile: e.tile, kind: e.kind });
     buzz('press');
     flashes[e.tile] = (flashes[e.tile] ?? 0) + 1;

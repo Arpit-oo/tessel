@@ -157,6 +157,12 @@ pub(super) fn run(files: &mut Files, cfg: &Config, device: &str, known: &[String
             }
             save(files, &rel, &doc)
         }
+        SetLyrics { patch } => {
+            let mut doc = parse_doc(files, GLOBAL_FILE)?;
+            let t = table_at(doc.as_item_mut(), &["devices", named(device)?, "lyrics"], false)?;
+            apply_patch(t, patch)?;
+            save(files, GLOBAL_FILE, &doc)
+        }
     }
 }
 

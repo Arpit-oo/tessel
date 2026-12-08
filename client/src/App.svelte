@@ -4,6 +4,7 @@
   import TopBar from './components/TopBar.svelte';
   import Agents from './screens/Agents.svelte';
   import Deck from './screens/Deck.svelte';
+  import Lyrics from './screens/Lyrics.svelte';
   import EditDeck from './screens/EditDeck.svelte';
   import Pair from './screens/Pair.svelte';
   import Settings from './screens/Settings.svelte';
@@ -20,6 +21,7 @@
   import { createIdleTimer } from './lib/idle';
   import { hostClock, ingestBinary, live } from './lib/live.svelte';
   import { layoutFor, levelTiles, orientationOf } from './lib/layout';
+  import { lyricsFeed } from './lib/lyricsFeed.svelte';
   import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, Theme, TileView, Wallpaper as WallpaperT } from './lib/protocol';
   import { loadPerfMode, QualityGovernor, type PerfMode, type Tier } from './lib/quality';
   import { keepEqual } from './lib/stable';
@@ -96,6 +98,7 @@
           NOW_PLAYING_FEED,
         ]);
         snap = s;
+        lyricsFeed.look = s.lyrics;
         editor.onSnapshot(s.rev, s.can_undo);
         break;
       }
@@ -113,6 +116,9 @@
         break;
       case 'processes':
         if (procsTile) procRows = m.rows;
+        break;
+      case 'lyrics':
+        lyricsFeed.ingest(m);
         break;
       case 'kill_result':
         procEnding = endingReply(procEnding, m.pid, m.ok);
@@ -142,6 +148,7 @@
         // (or another PC) counts revisions from 1 again.
         editor.disconnected();
         status = st;
+        if (st === 'open') lyricsFeed.reconnected();
       },
       // Drop the token only: in the app the host stays, so pairing again needs just a new code.
       onUnauthorized: () => {
@@ -153,6 +160,7 @@
       },
     });
     sock = s;
+    lyricsFeed.attach(send);
     return () => {
       s.close();
       if (sock === s) sock = null;
@@ -185,7 +193,7 @@
 
   /** Before the first snapshot (pairing, connecting): today's look. */
   const NO_WALLPAPER: WallpaperT = {
-    kind: 'none', live: 'aurora', color: '#0b0b10', gradient: [], angle: 155, image: null,
+    kind: 'none', live: 'aurora', album_look: 'drift', color: '#0b0b10', gradient: [], angle: 155, image: null,
     dim: 0, blur: 0, saturation: 1, parallax: false,
   };
   // Every snapshot is a new object tree: keep the wallpaper's identity while its value is the
@@ -239,10 +247,16 @@
    * Album art drives the look (wallpaper in either orientation, so it's ready on rotation, or
    * the accent): keep now-playing data coming.
    */
+  const onLyrics = $derived(snap?.screen === 'lyrics');
   const needsArt = $derived(
     !!snap && (snap.wallpaper.landscape.kind === 'album_art' || snap.wallpaper.portrait.kind === 'album_art'
-      || theme?.accent_from === 'album_art'),
+      || theme?.accent_from === 'album_art' || snap.screen === 'lyrics'),
   );
+  // Lyrics follow every now-playing frame (clock, answer timer).
+  $effect(() => {
+    void live.nowPlaying;
+    untrack(() => lyricsFeed.tick());
+  });
 
   // ── Screensaver: after theme.idle_minutes without a touch; never while a permission card waits.
   let asleep = $state(false);
@@ -254,7 +268,8 @@
   const cardsWaiting = $derived(pending.some((p) => p.state === 'pending'));
   $effect(() => idle.setMinutes(snap?.theme.idle_minutes ?? 5));
   // Never fall asleep in the middle of editing.
-  $effect(() => idle.setPaused(!snap || cardsWaiting || editing));
+  // Nor on the lyrics screen: it is something to watch.
+  $effect(() => idle.setPaused(!snap || cardsWaiting || editing || snap.screen === 'lyrics'));
   // A permission prompt must never sit behind the screensaver.
   $effect(() => { if (cardsWaiting) asleep = false; });
   $effect(() => {
@@ -344,9 +359,10 @@
 <Wallpaper
   {wallpaper}
   albumArt={live.nowPlaying?.artUrl ?? null}
+  albumPalette={live.nowPlaying?.palette ?? null}
   {tier}
   {accent}
-  paused={asleep || pageHidden}
+  paused={asleep || pageHidden || onLyrics}
   onframe={(dt) => governor.frame(dt)}
 />
 
@@ -365,6 +381,18 @@
     </div>
   {:else if editing && snap.screen === 'deck'}
     <EditDeck {snap} {viewport} {editor} {edit} {send} oncustomise={() => (customiseOpen = true)} ondone={stopEditing} />
+  {:else if snap.screen === 'lyrics'}
+    <Lyrics
+      look={snap.lyrics}
+      {editor}
+      ready={edit.ready}
+      rev={snap.rev}
+      paused={asleep || pageHidden}
+      waiting={pending.filter((p) => p.state === 'pending').length}
+      onagents={() => nav({ open_screen: 'agents' })}
+      onclose={() => nav({ open_screen: 'deck' })}
+      onerror={(msg) => toast('error', msg)}
+    />
   {:else}
     <TopBar
       profileName={snap.profile_name}

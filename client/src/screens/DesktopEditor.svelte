@@ -25,6 +25,7 @@
   import { mediaUrl } from '../lib/host';
   import { ui } from '../lib/icons';
   import { layoutFor, levelTiles } from '../lib/layout';
+  import { lyricsFeed } from '../lib/lyricsFeed.svelte';
   import { hostClock, ingestBinary, live } from '../lib/live.svelte';
   import { endingReply, type Ending, type ProcRow, type ProcSort } from '../lib/procs';
   import type { ClientMsg, Orientation, ServerMsg, Snapshot, Theme, Wallpaper as WallpaperT } from '../lib/protocol';
@@ -104,6 +105,7 @@
         hostClock.offset = s.server_time_ms - Date.now();
         live.retain([...levelTiles(s).filter((t) => t.widget).map((t) => t.id), NOW_PLAYING_FEED]);
         snap = s;
+        lyricsFeed.look = s.lyrics;
         editor.onSnapshot(s.rev, s.can_undo);
         break;
       }
@@ -163,7 +165,7 @@
   let customiseOpen = $state(false);
   let lookOverlay = $state<LookOverlay>(emptyOverlay());
   const NO_WALLPAPER: WallpaperT = {
-    kind: 'none', live: 'aurora', color: '#0b0b10', gradient: [], angle: 155, image: null,
+    kind: 'none', live: 'aurora', album_look: 'drift', color: '#0b0b10', gradient: [], angle: 155, image: null,
     dim: 0, blur: 0, saturation: 1, parallax: false,
   };
   const sameWallpaper = keepEqual<WallpaperT>();
@@ -282,7 +284,7 @@
 {/snippet}
 
 {#snippet backdrop()}
-  <Wallpaper {wallpaper} albumArt={live.nowPlaying?.artUrl ?? null} tier={1} {accent} paused={pageHidden} />
+  <Wallpaper {wallpaper} albumArt={live.nowPlaying?.artUrl ?? null} albumPalette={live.nowPlaying?.palette ?? null} tier={1} {accent} paused={pageHidden} />
 {/snippet}
 
 {#snippet topbar()}

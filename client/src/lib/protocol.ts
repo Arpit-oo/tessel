@@ -1,5 +1,6 @@
 /** Wire types mirrored from the host (crates/tessel-host/src/protocol.rs, tessel-core snapshot.rs). */
 import type { Has, PressKind } from './gesture';
+import type { LyricsMsg } from './lyrics';
 import type { ProcRow, ProcSort } from './procs';
 
 export type AccentFrom = 'manual' | 'wallpaper' | 'album_art';
@@ -24,11 +25,14 @@ export interface Theme {
 }
 export type WallKind = 'none' | 'color' | 'gradient' | 'image' | 'live' | 'album_art';
 export type LiveKind = 'aurora' | 'orbs' | 'grain';
+/** How `album_art` draws the cover: Tessel's drift, or a Bountiful Lyrics backdrop. */
+export type AlbumLook = 'drift' | 'frosted' | 'grain' | 'cinematic' | 'ambient';
 export type Orientation = 'landscape' | 'portrait';
 /** Fully resolved wallpaper for one orientation. `image` is a file name served by the host. */
 export interface Wallpaper {
   kind: WallKind;
   live: LiveKind;
+  album_look: AlbumLook;
   color: string;
   gradient: string[];
   /** Gradient direction in degrees (CSS linear-gradient). */
@@ -58,7 +62,9 @@ export type WidgetKind =
   | { kind: 'visualizer'; style: 'bars' | 'mirror' | 'radial' }
   | { kind: 'volume' }
   | { kind: 'gauge'; metric: 'cpu' | 'ram' | 'gpu' | 'gpu_temp' | 'net' }
-  | { kind: 'timer'; minutes: number; mode: TimerMode };
+  | { kind: 'timer'; minutes: number; mode: TimerMode }
+  /** Synced lyrics of what's playing (Bountiful Lyrics, in this device's lyrics look). */
+  | { kind: 'lyrics' };
 export type ClockStyle = 'dot_matrix' | 'flip';
 export type TimerMode = 'countdown' | 'stopwatch';
 /**
@@ -108,7 +114,7 @@ export interface Snapshot {
   device_name: string;
   path: string[];
   locked: boolean;
-  screen: 'deck' | 'agents';
+  screen: Screen;
   banners: Banner[];
   agents_badge: number;
   /** This device has an edit it could undo (the host keeps the history across sessions). */
@@ -116,9 +122,19 @@ export interface Snapshot {
   server_time_ms: number;
   /** Keys more specific layers set for this device (Customise: "This device overrides this"). */
   overrides: Overrides;
+  /** This device's lyrics look (`[devices.<name>.lyrics]`). */
+  lyrics: LyricsLook;
   /** PC editor only: the paired devices it can view and edit as. */
   devices?: DeviceInfo[];
 }
+export type Screen = 'deck' | 'agents' | 'lyrics';
+/** Bountiful Lyrics ids (vendor/bountiful-lyrics/packages/core/src/settings.ts). */
+export type LyricStyle = 'fisheye' | 'chat' | 'constellation' | 'garden' | 'codestyle' | 'brat' | 'zine' | 'riso' | 'riot' | 'typewriter' | 'karaoke';
+export type LyricFont = 'jakarta' | 'dm' | 'serif' | 'bagel' | 'shrikhand' | 'marker' | 'anton' | 'fredoka' | 'gluten' | 'samarkan' | 'electro' | 'bethellen' | 'chatfavour' | 'didoska' | 'bangers' | 'mono';
+export type LyricBackground = 'auto' | 'gradient' | 'cinematic' | 'ambient' | 'art' | 'raw' | 'grain' | 'sky' | 'black';
+/** Edge glow animation; `none` = no glow. */
+export type LyricGlow = 'music' | 'orbit' | 'default' | 'idle' | 'none';
+export interface LyricsLook { style: LyricStyle; font: LyricFont; background: LyricBackground; glow: LyricGlow }
 /** A device's screen (CSS px) as it last reported it, and its pixel ratio. */
 export interface DeviceViewport { w: number; h: number; dpr: number }
 /** A paired device in the PC editor's picker. */
@@ -166,7 +182,9 @@ export type ServerMsg =
   /** Top processes, every second while this session's Processes sheet is open. */
   | { t: 'processes'; rows: ProcRow[] }
   /** Outcome of a `kill` (a banner says why). */
-  | { t: 'kill_result'; pid: number; ok: boolean };
+  | { t: 'kill_result'; pid: number; ok: boolean }
+  /** Lyrics for the track `track_key` (only while this session subscribed with `lyrics_sub`). */
+  | ({ t: 'lyrics' } & LyricsMsg);
 
 /** The level a tile op works on (crates/tessel-host/src/edit/mod.rs `Target`). */
 export interface EditTarget { profile: string; orientation: Orientation; folder: string[] }
@@ -189,7 +207,9 @@ export type EditOp =
   | { op: 'fork_page'; profile: string }
   | { op: 'unfork_page'; profile: string }
   | { op: 'set_theme'; scope: 'global' | 'device'; preset?: string; patch: Record<string, unknown> }
-  | { op: 'set_wallpaper'; scope: 'global' | 'device' | 'page'; profile?: string; orientation?: Orientation; patch: Record<string, unknown> };
+  | { op: 'set_wallpaper'; scope: 'global' | 'device' | 'page'; profile?: string; orientation?: Orientation; patch: Record<string, unknown> }
+  /** This device's lyrics look; `null` values clear a key. */
+  | { op: 'set_lyrics'; patch: Partial<Record<keyof LyricsLook, string | null>> };
 
 /** Reply to `edit` / `undo`. `rev`: config revision after a successful one. */
 export interface EditResult { ok: boolean; msg?: string; rev?: number; can_undo: boolean }
@@ -199,7 +219,7 @@ export type NavCmd =
   | 'toggle_lock'
   | { folder: string }
   | { profile: string }
-  | { open_screen: 'agents' | 'deck' };
+  | { open_screen: Screen };
 
 export type ClientMsg =
   | { t: 'press'; tile: string; kind: PressKind }
@@ -218,5 +238,7 @@ export type ClientMsg =
   | { t: 'kill'; pid: number; name: string }
   /** PC editor: view and edit as this paired device (`null` = shared, no device layer). */
   | { t: 'as_device'; name: string | null }
+  /** Lyrics screen or a lyrics card is up (`on`) or gone: the host sends `lyrics` while on. */
+  | { t: 'lyrics_sub'; on: boolean }
   /** This device's screen (on connect and resize), for the PC editor's preview. */
   | ({ t: 'viewport' } & DeviceViewport);

@@ -13,7 +13,13 @@ approve or deny Claude Code permission requests.
 
 ## Build
 
-You need Rust (stable) and Node 22+.
+You need Rust (stable) and Node 22+. The lyrics screen uses
+[Bountiful Lyrics](https://github.com/Arpit-oo/bountiful-lyrics), a git submodule in
+`vendor/bountiful-lyrics`: clone with `--recurse-submodules`, or fetch it once with
+
+```sh
+git submodule update --init
+```
 
 ```sh
 cd client

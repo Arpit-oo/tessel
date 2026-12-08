@@ -1,6 +1,7 @@
 pub mod config;
 pub mod context;
 pub mod layout;
+pub mod lyrics;
 pub mod nav;
 pub mod snapshot;
 pub mod theme;
@@ -13,9 +14,10 @@ pub use config::{
 };
 pub use context::match_context;
 pub use layout::{tile_key, tile_key_at};
+pub use lyrics::{resolve_lyrics, LyricBackground, LyricFont, LyricGlow, LyricStyle, LyricsLayer, LyricsLook};
 pub use nav::{NavCmd, NavState, Screen};
 pub use snapshot::{
     build_snapshot, tile_by_id, Banner, DeviceView, LevelLayout, OrientKeys, Overrides, PageInfo, Snapshot, TileView, Unplaced, Viewport, WallpaperSet,
 };
 pub use theme::{preset, preset_wallpaper, resolve_theme, Theme, ThemeLayer, PRESETS};
-pub use wallpaper::{resolve_wallpaper, Orientation, Wallpaper, WallpaperLayer};
+pub use wallpaper::{resolve_wallpaper, AlbumLook, Orientation, Wallpaper, WallpaperLayer};

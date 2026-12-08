@@ -61,6 +61,7 @@
   import DotTimer from '../widgets/DotTimer.svelte';
   import FlipClock from '../widgets/FlipClock.svelte';
   import Gauge from '../widgets/Gauge.svelte';
+  import Lyrics from '../widgets/Lyrics.svelte';
   import NowPlaying from '../widgets/NowPlaying.svelte';
   import Visualizer from '../widgets/Visualizer.svelte';
   import Volume from '../widgets/Volume.svelte';
@@ -78,6 +79,7 @@
   const CARDS: { kind: WidgetName; name: string; blurb: string; wide: boolean }[] = [
     { kind: 'clock', name: 'Clock', blurb: 'Dot matrix or flip, plus a timer', wide: true },
     { kind: 'now_playing', name: 'Now playing', blurb: 'Track, art and controls', wide: true },
+    { kind: 'lyrics', name: 'Lyrics', blurb: 'Synced lyrics, Bountiful styles', wide: true },
     { kind: 'visualizer', name: 'Visualizer', blurb: 'Your PC’s audio, live', wide: true },
     { kind: 'volume', name: 'Volume', blurb: 'Drag to set, tap to mute', wide: false },
     { kind: 'gauge', name: 'Gauge', blurb: 'CPU, RAM, GPU, network', wide: false },
@@ -131,6 +133,8 @@
           <Gauge id={previewId('gauge')} metric={w.metric} />
         {:else if w.kind === 'timer'}
           <DotTimer id={previewId('timer')} minutes={w.minutes} mode={w.mode} />
+        {:else if w.kind === 'lyrics'}
+          <Lyrics />
         {/if}
       </div>
       <div class="cap">
@@ -144,7 +148,9 @@
   {/each}
 </div>
 
-{#if value && value.kind !== 'now_playing' && value.kind !== 'volume'}
+{#if value?.kind === 'lyrics'}
+  <p class="note">Draws in this device's lyrics look (Customise → Lyrics, or Look on the lyrics screen). Tap the card to open lyrics full screen.</p>
+{:else if value && value.kind !== 'now_playing' && value.kind !== 'volume'}
   <section class="opts" aria-label="Widget options">
     {#if value.kind === 'clock'}
       <div class="opt col">

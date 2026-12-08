@@ -10,7 +10,7 @@
   import { wallPaint, wallpaperPatch, type Patch } from '../lib/customise';
   import { mediaUrl, uploadMedia } from '../lib/host';
   import { ui } from '../lib/icons';
-  import type { LiveKind, WallKind, Wallpaper } from '../lib/protocol';
+  import type { AlbumLook, LiveKind, WallKind, Wallpaper } from '../lib/protocol';
   import { livePalette } from '../lib/theme';
   import Icon from './Icon.svelte';
   import Slider from './Slider.svelte';
@@ -42,6 +42,14 @@
     { live: 'aurora', label: 'Aurora', blurb: 'Flowing bands' },
     { live: 'orbs', label: 'Orbs', blurb: 'Slow colour blobs' },
     { live: 'grain', label: 'Grain', blurb: 'Film grain over a gradient' },
+  ];
+  /** Album-art looks: Tessel's drift, then Bountiful Lyrics' backdrops. */
+  const ALBUM: { look: AlbumLook; label: string; blurb: string }[] = [
+    { look: 'drift', label: 'Drift', blurb: 'Blurred, slowly moving' },
+    { look: 'frosted', label: 'Frosted', blurb: 'Behind frosted glass' },
+    { look: 'grain', label: 'Film grain', blurb: 'Album colours, live grain' },
+    { look: 'cinematic', label: 'Cinematic', blurb: 'Deep blur, dark edges' },
+    { look: 'ambient', label: 'Ambient', blurb: 'Glowing colour light' },
   ];
   const COLORS = ['#0b0b10', '#05070f', '#12002b', '#0b1a12', '#1a0f0a', '#0e0e0e', '#f2ede3', '#e9eef5'];
   const GRADIENTS: string[][] = [
@@ -197,12 +205,17 @@
         {/each}
       </div>
     {:else if wall.kind === 'album_art'}
-      <div class="photo">
-        <div class="thumb" style:background-image={albumArt ? `url('${albumArt}')` : null}>
-          {#if !albumArt}<Icon node={ui.Music} size={28} />{/if}
-        </div>
-        <p class="hint">{albumArt ? 'The cover of what’s playing, blurred and slowly drifting.' : 'Shows the cover of what’s playing on your PC. Until music plays, the colours of your theme stand in.'}</p>
+      <div class="looks" role="radiogroup" aria-label="Album art look">
+        {#each ALBUM as a (a.look)}
+          <button class="alook {a.look}" role="radio" aria-checked={(wall.album_look ?? 'drift') === a.look} class:on={(wall.album_look ?? 'drift') === a.look}
+            onclick={() => onchange(wallpaperPatch('album_look', a.look))}>
+            <span class="av" style:--art={albumArt ? `url('${albumArt}')` : 'none'} style:--l0={palette[0]} style:--l1={palette[1]}><i></i></span>
+            <span class="ln">{a.label}</span>
+            <span class="lb">{a.blurb}</span>
+          </button>
+        {/each}
       </div>
+      <p class="hint">{albumArt ? 'The cover of what’s playing on your PC. Frosted, Film grain, Cinematic and Ambient are Bountiful Lyrics backdrops in the album’s colours.' : 'Shows the cover of what’s playing on your PC. Until music plays, the colours of your theme stand in.'}</p>
     {/if}
     {#if error}<p class="err" role="alert">{error}</p>{/if}
     <input bind:this={fileInput} type="file" accept="image/*" hidden onchange={onFile} />
@@ -214,7 +227,7 @@
         oninput={(v) => oninput(wallpaperPatch('dim', v))} onchange={(v) => onchange(wallpaperPatch('dim', v))} {oncancel} {ondrag} />
       <Slider label="Saturation" value={wall.saturation} min={0} max={2} step={0.05} reset={1} format={pct} note={note('saturation')}
         oninput={(v) => oninput(wallpaperPatch('saturation', v))} onchange={(v) => onchange(wallpaperPatch('saturation', v))} {oncancel} {ondrag} />
-      {#if wall.kind === 'image' || wall.kind === 'album_art'}
+      {#if wall.kind === 'image' || (wall.kind === 'album_art' && (wall.album_look ?? 'drift') === 'drift')}
         <Slider label="Blur" value={wall.blur} min={0} max={48} step={1} reset={0} format={(v) => `${v} px`} note={note('blur')}
           oninput={(v) => oninput(wallpaperPatch('blur', v))} onchange={(v) => onchange(wallpaperPatch('blur', v))} {oncancel} {ondrag} />
       {/if}
@@ -230,6 +243,25 @@
 </div>
 
 <style>
+  .looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+  .alook { display: flex; flex-direction: column; gap: 4px; padding: 6px 6px 12px; border-radius: 18px; text-align: left; background: var(--surface); border: 1px solid var(--line); transition: transform 180ms var(--ease-out), border-color 180ms var(--ease-out); }
+  .alook:active { transform: scale(0.96); }
+  .alook.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 14px 30px -20px var(--accent-glow); }
+  .alook .ln { font-size: 14px; font-weight: 800; padding: 4px 6px 0; }
+  .alook .lb { font-size: 12px; color: var(--muted); padding: 0 6px; }
+  .av { position: relative; aspect-ratio: 16 / 10; border-radius: 12px; overflow: hidden; background: linear-gradient(135deg, var(--l0), var(--l1)); }
+  .av::before { content: ''; position: absolute; inset: -20%; background: var(--art) center / cover; }
+  .av i { position: absolute; inset: 0; }
+  .drift .av::before { filter: blur(10px) saturate(1.2); }
+  .frosted .av::before { filter: blur(9px) saturate(1.5) brightness(0.7); }
+  .frosted .av i { background: linear-gradient(160deg, rgb(255 255 255 / 0.16), transparent 40%, rgb(0 0 0 / 0.2)); }
+  .grain .av::before { opacity: 0; }
+  .grain .av { background: color-mix(in oklab, var(--l0) 22%, #0e0d0c); }
+  .grain .av i { opacity: 0.35; background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+  .cinematic .av::before { filter: blur(14px) saturate(1.3) brightness(0.5); }
+  .cinematic .av i { background: radial-gradient(110% 85% at 50% 48%, transparent 25%, rgb(0 0 0 / 0.75)); }
+  .ambient .av::before { opacity: 0; }
+  .ambient .av { background: radial-gradient(60% 70% at 30% 35%, var(--l0), transparent 70%), radial-gradient(60% 70% at 75% 70%, var(--l1), transparent 70%), #08070c; }
   .studio { display: flex; flex-direction: column; gap: 22px; }
   .kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
   .kind { display: flex; flex-direction: column; gap: 8px; padding: 6px 6px 10px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); transition: transform 180ms var(--ease-out), border-color 180ms var(--ease-out); }

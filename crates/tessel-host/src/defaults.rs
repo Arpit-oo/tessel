@@ -175,7 +175,7 @@ widget = "now_playing"
 [[tile]]
 pos = [2, 0]
 span = [3, 1]
-widget = { kind = "visualizer", style = "mirror" }
+widget = "lyrics"
 
 [[tile]]
 pos = [2, 1]
@@ -199,6 +199,12 @@ on.tap = { media = "next" }
 pos = [0, 2]
 span = [3, 1]
 widget = "volume"
+
+[[tile]]
+pos = [3, 2]
+label = "Lyrics"
+icon = "mic-vocal"
+on.tap = { open_screen = "lyrics" }
 
 [[tile]]
 pos = [4, 2]
@@ -251,11 +257,12 @@ mod tests {
                         WidgetKind::Volume => "volume",
                         WidgetKind::Gauge { .. } => "gauge",
                         WidgetKind::Timer { .. } => "timer",
+                        WidgetKind::Lyrics { .. } => "lyrics",
                     });
                 }
             }
         }
-        assert_eq!(seen.len(), 6);
+        assert_eq!(seen.len(), 7);
         // Home shows CPU, RAM and GPU side by side.
         let metrics: Vec<_> = cfg.profiles["home"]
             .tiles

@@ -690,3 +690,27 @@ fn widget_table_writes_kind_first() {
     assert!(text.contains("kind = \"image\"
 image = \"ab.jpg\""), "{text}");
 }
+
+#[test]
+fn set_lyrics_writes_device_table_validates_and_undoes() {
+    let e = Env::new("basic");
+    let before = e.read("tessel.toml");
+    e.edit(json!({"op":"set_lyrics","patch":{"style":"chat","background":"art"}})).unwrap();
+    let cfg = e.cfg();
+    let l = cfg.global.devices["Tab"].lyrics.as_ref().unwrap();
+    assert_eq!((l.style, l.background, l.font), (Some(tessel_core::LyricStyle::Chat), Some(tessel_core::LyricBackground::Art), None));
+    assert!(e.read("tessel.toml").contains("[devices.Tab.lyrics]\n"));
+    // Strict: an unknown id or key is refused and nothing is written.
+    let after = e.read("tessel.toml");
+    assert!(e.edit(json!({"op":"set_lyrics","patch":{"style":"texting"}})).is_err());
+    assert!(e.edit(json!({"op":"set_lyrics","patch":{"size":2}})).is_err());
+    assert_eq!(e.read("tessel.toml"), after);
+    // `null` clears a key.
+    e.edit(json!({"op":"set_lyrics","patch":{"background":null,"glow":"none"}})).unwrap();
+    let cfg = e.cfg();
+    let l = cfg.global.devices["Tab"].lyrics.as_ref().unwrap();
+    assert_eq!((l.background, l.glow), (None, Some(tessel_core::LyricGlow::None)));
+    edit::undo(&e.st, &e.tab).unwrap();
+    edit::undo(&e.st, &e.tab).unwrap();
+    assert_eq!(e.read("tessel.toml"), before);
+}

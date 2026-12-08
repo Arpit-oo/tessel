@@ -226,6 +226,7 @@ fn screen(name: &str) -> Result<Screen, String> {
     match name {
         "agents" => Ok(Screen::Agents),
         "deck" => Ok(Screen::Deck),
+        "lyrics" => Ok(Screen::Lyrics),
         other => Err(format!("unknown screen \"{other}\"")),
     }
 }

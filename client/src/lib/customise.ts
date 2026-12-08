@@ -51,7 +51,7 @@ export function themePatch<K extends ThemeField>(field: K, value: Theme[K]): Pat
   }
 }
 
-export type WallField = 'kind' | 'live' | 'color' | 'gradient' | 'angle' | 'image' | 'dim' | 'blur' | 'saturation' | 'parallax';
+export type WallField = 'kind' | 'live' | 'album_look' | 'color' | 'gradient' | 'angle' | 'image' | 'dim' | 'blur' | 'saturation' | 'parallax';
 
 /** One wallpaper key as the host stores it. Choosing a colour, gradient, photo or live style switches `kind` with it. */
 export function wallpaperPatch<K extends WallField>(field: K, value: Wallpaper[K]): Patch {
@@ -60,6 +60,7 @@ export function wallpaperPatch<K extends WallField>(field: K, value: Wallpaper[K
     case 'gradient': return { kind: 'gradient', gradient: (value as string[]).map((c) => c.toLowerCase()) };
     case 'image': return { kind: 'image', image: value };
     case 'live': return { kind: 'live', live: value };
+    case 'album_look': return { kind: 'album_art', album_look: value };
     case 'angle': return { angle: int(value as number, 0, 360) };
     case 'dim': return { dim: cent(value as number, 0, 1) };
     case 'blur': return { blur: int(value as number, 0, 64) };

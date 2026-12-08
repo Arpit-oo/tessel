@@ -33,6 +33,7 @@ describe('actions', () => {
       'back',
       { profile: 'stream' },
       { open_screen: 'agents' },
+      { open_screen: 'lyrics' },
       { timer: { minutes: 25 } },
     ];
     for (const v of all) expect(actionToToml(actionFromToml(v))).toEqual(v);
@@ -40,6 +41,8 @@ describe('actions', () => {
     expect(actionToToml(actionFromToml({ launch: { path: 'a.exe', args: [] } }))).toEqual({ launch: { path: 'a.exe' } });
     // Multi is shown, not edited: kept as it was.
     expect(actionFromToml(all[9])).toMatchObject({ kind: 'multi' });
+    // The lyrics screen is its own action in the editor.
+    expect(actionFromToml({ open_screen: 'lyrics' })).toEqual({ kind: 'lyrics' });
     // Nothing bound.
     expect(actionFromToml(undefined)).toEqual({ kind: 'none' });
     expect(actionFromToml(null)).toEqual({ kind: 'none' });
