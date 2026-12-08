@@ -8,6 +8,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
+  import { driftTiming, resumeDelay } from '../lib/drift';
   import { mediaUrl } from '../lib/host';
   import { startParallax } from '../lib/parallax';
   import type { Wallpaper } from '../lib/protocol';
@@ -190,7 +191,7 @@
   // layer. A paused CSS animation stays promoted, and on the Tab A8 every repaint of anything (a
   // clock tick, a gauge) then re-composites that oversized layer under all the glass: 50–70 ms
   // frames. So the animation is dropped; it holds where it was (--frozen-at), read just before the
-  // `frozen` class lands.
+  // `frozen` class lands, and restarts from that point (--drift-delay) when it unfreezes.
   let classicEl = $state<HTMLDivElement>();
   let artEl = $state<HTMLDivElement>();
   $effect.pre(() => {
@@ -198,8 +199,14 @@
     untrack(() => {
       const hold = (el: HTMLElement | undefined, pseudo: string | null) => {
         if (!el || el.style.getPropertyValue('--frozen-at')) return;
+        // Both read before anything is written: a new --drift-delay retimes the still-running
+        // animation at once, so a transform read after it would be from the wrong point.
         const t = getComputedStyle(el, pseudo).transform;
+        const timing = driftTiming(el);
         if (t && t !== 'none') el.style.setProperty('--frozen-at', t);
+        // Where the loop had got to, so it resumes from there on unfreeze instead of jumping back
+        // to its first frame.
+        if (timing) el.style.setProperty('--drift-delay', `${resumeDelay(timing)}ms`);
       };
       hold(classicEl, '::before');
       hold(artEl, null);
@@ -281,6 +288,7 @@
     background-size: cover;
     background-position: center;
     animation: art-drift 72s linear infinite;
+    animation-delay: var(--drift-delay, 0s);
     will-change: transform;
   }
   /* Frozen: a still, unpromoted layer held where the drift was (see the script). */
@@ -358,6 +366,7 @@
       radial-gradient(30% 28% at 88% 92%, color-mix(in oklab, var(--accent) 10%, #1d6bff 8%), transparent 70%);
     filter: blur(20px);
     animation: drift 38s ease-in-out infinite alternate;
+    animation-delay: var(--drift-delay, 0s);
     will-change: transform;
   }
   .classic::after {
