@@ -22,8 +22,8 @@ pub async fn run_session(st: Arc<AppState>, device: DeviceId, sock: WebSocket) {
 /// background service. It gets only `permissions` messages (the cards still waiting) and may only
 /// send `agent_decision`. Allow is refused for a card that needs the deck's confirm (a hold or a
 /// cut summary): the notification opens the app for those instead.
-pub async fn run_notify_session(st: Arc<AppState>, device: DeviceId, mut sock: WebSocket) {
-    let (sess, mut rx) = st.add_notify_session(device);
+pub async fn run_notify_session(st: Arc<AppState>, device: DeviceId, can_show: bool, mut sock: WebSocket) {
+    let (sess, mut rx) = st.add_notify_session(device, can_show);
     tracing::info!("device {} notify connected (session {})", sess.device.0, sess.id);
     let liveness = st.liveness.read().unwrap().for_notify();
     let mut heartbeat = tokio::time::interval(liveness.ping_every);
@@ -75,6 +75,8 @@ fn handle_notify_text(st: &AppState, sess: &Session, text: &str) {
                 tracing::debug!("device {} notify: {req_id} already answered", sess.device.0);
             }
         }
+        Ok(ClientMsg::NotifyState { can_show }) => st.set_notify_can_show(sess, can_show),
+        Ok(ClientMsg::Ping) => sess.send_notify(ServerMsg::Pong),
         Ok(other) => tracing::warn!("device {} notify: {other:?} refused (permission answers only)", sess.device.0),
         Err(e) => tracing::warn!("device {} notify: bad message: {e}", sess.device.0),
     }
@@ -250,6 +252,8 @@ fn handle_text(st: &Arc<AppState>, sess: &Arc<Session>, text: &str) {
         ClientMsg::AsDevice { name } if sess.pc_editor => view_as(st, sess, name),
         ClientMsg::AsDevice { .. } => tracing::warn!("device {}: as_device ignored", sess.device.0),
         ClientMsg::LyricsSub { on } => crate::lyrics::subscribe(st, sess, on),
+        ClientMsg::Ping => {}
+        ClientMsg::NotifyState { .. } => tracing::debug!("device {}: notify_state ignored on a deck session", sess.device.0),
         ClientMsg::Viewport { .. } if sess.pc_editor => {}
         ClientMsg::Viewport { w, h, dpr } => {
             let name = st.device_name(&sess.device);

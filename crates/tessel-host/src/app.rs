@@ -25,6 +25,10 @@ pub struct Session {
     /// only [`ServerMsg::Permissions`], may only answer permission requests. Counts as a live
     /// device for permission requests.
     pub notify: bool,
+    /// Notify role: the device can show request notifications right now (notification permission
+    /// granted, requests channel not blocked). Only then does it count as a live device; reported
+    /// on connect and on every change.
+    pub can_show: std::sync::atomic::AtomicBool,
     /// PC editor: the paired device whose view it shows and edits; `None` = the shared view (no
     /// device layer). Always `None` for a device's own session.
     pub view_as: Mutex<Option<String>>,
@@ -226,7 +230,8 @@ impl AppState {
         Ok(st)
     }
 
-    /// Device sessions (deck or notify role) that sent a frame within the liveness window; a
+    /// Device sessions (deck, or notify role that can show requests) that sent a frame within the
+    /// liveness window; a
     /// half-open socket from a sleeping phone does not count, and neither does the PC editor (it
     /// shows no permission cards).
     pub fn live_session_count(&self) -> usize {
@@ -234,7 +239,8 @@ impl AppState {
         let notify_stale = live.for_notify().stale_after;
         self.all_sessions()
             .iter()
-            .filter(|s| !s.pc_editor && s.is_live(if s.notify { notify_stale } else { live.stale_after }))
+            .filter(|s| !s.pc_editor && (!s.notify || s.can_show.load(Ordering::Relaxed)))
+            .filter(|s| s.is_live(if s.notify { notify_stale } else { live.stale_after }))
             .count()
     }
 
@@ -314,9 +320,23 @@ impl AppState {
     }
 
     /// Register a notify-role session of `device` (permission requests only).
-    pub fn add_notify_session(&self, device: DeviceId) -> (Arc<Session>, mpsc::UnboundedReceiver<Out>) {
+    pub fn add_notify_session(&self, device: DeviceId, can_show: bool) -> (Arc<Session>, mpsc::UnboundedReceiver<Out>) {
         let nav = NavState::new(self.start_profile(&device));
-        self.insert_session(device, false, true, nav)
+        let (s, rx) = self.insert_session(device, false, true, nav);
+        s.can_show.store(can_show, Ordering::Relaxed);
+        (s, rx)
+    }
+
+    /// A notify session reports whether it can show requests. When it no longer can and no other
+    /// device is live, waiting hooks get "no decision" at once (terminal prompt).
+    pub fn set_notify_can_show(&self, sess: &Session, can_show: bool) {
+        if !sess.notify || sess.can_show.swap(can_show, Ordering::Relaxed) == can_show {
+            return;
+        }
+        tracing::info!("device {} notify: can_show = {can_show} (session {})", sess.device.0, sess.id);
+        if !can_show && self.live_session_count() == 0 {
+            self.agents.abandon_all();
+        }
     }
 
     /// Register a PC editor session: starts on the shared view, and does not follow the
@@ -333,6 +353,7 @@ impl AppState {
             device,
             pc_editor,
             notify,
+            can_show: std::sync::atomic::AtomicBool::new(false),
             view_as: Mutex::new(None),
             nav: Mutex::new(nav),
             visible: Mutex::new(vec![]),

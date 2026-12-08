@@ -1,5 +1,6 @@
 package dev.tessel.notify
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,6 +15,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.net.Uri
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -43,15 +47,23 @@ private data class Card(
  * in the terminal, or timed out) are cancelled. Allow from the notification only for tools the
  * deck allows with one tap; for the rest (Bash etc.) "Allow…" opens the app on the card.
  *
- * Battery: no wake lock and no own timers while connected. The host pings (OkHttp answers); a
- * dropped socket is retried with backoff, and at once when a network comes back.
+ * Battery and sleep: while connected, the host pings (OkHttp answers) and OkHttp pings every 25 s
+ * while the CPU is awake. Because timers stop while the CPU sleeps, an allow-while-idle alarm
+ * wakes the service every few minutes (Doze: at most every ~9 min) and sends an app-level `ping`.
+ * No `pong` within a few seconds means the socket is dead, and the service reconnects. Retries
+ * after a drop also use allow-while-idle alarms. A short partial wake lock is held only during the
+ * probe or reconnect attempt, and is released when it ends (or by its timeout).
+ *
+ * The service tells the host whether it can show request notifications (permission and channel),
+ * on connect and on every change, so a device that cannot show them never holds a hook.
  */
 class NotifyService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .readTimeout(30, TimeUnit.SECONDS) // handshake; OkHttp clears it once the socket is open
+            .pingInterval(25, TimeUnit.SECONDS) // under the host's 45 s silence window
             .build()
     }
     private var host: String? = null
@@ -67,6 +79,16 @@ class NotifyService : Service() {
     /** Decisions tapped while the socket was down; sent on (re)connect. */
     private val queued = LinkedHashMap<String, Boolean>()
     private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private var currentNet: Network? = null
+    /** The `can_show` the host last heard from this connection. */
+    private var reportedCanShow: Boolean? = null
+    /** A watchdog `ping` is out; cleared by any message from the host. */
+    private var probing = false
+    private val wake: PowerManager.WakeLock by lazy {
+        (getSystemService(POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tessel:notify-reconnect")
+            .apply { setReferenceCounted(false) }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -108,12 +130,16 @@ class NotifyService : Service() {
             }
             ACTION_REFRESH -> render()
         }
+        scheduleAlarm(ACTION_WATCHDOG, WATCHDOG_MS)
         return START_STICKY
     }
 
     override fun onDestroy() {
         instance = null
         main.removeCallbacksAndMessages(null)
+        cancelAlarm(ACTION_WATCHDOG)
+        cancelAlarm(ACTION_RECONNECT)
+        releaseWake()
         netCallback?.let {
             try {
                 (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it)
@@ -135,7 +161,90 @@ class NotifyService : Service() {
             h.startsWith("http://") -> "ws://" + h.removePrefix("http://")
             else -> return null
         }
-        return "$base/ws?token=${java.net.URLEncoder.encode(t, "UTF-8")}&role=notify"
+        reportedCanShow = canShow()
+        val cs = if (reportedCanShow == true) 1 else 0
+        return "$base/ws?token=${java.net.URLEncoder.encode(t, "UTF-8")}&role=notify&can_show=$cs"
+    }
+
+    /** Request notifications can be shown: app notifications on and the requests channel not blocked. */
+    private fun canShow(): Boolean {
+        val nm = NotificationManagerCompat.from(this)
+        if (!nm.areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= 26) {
+            val ch = getSystemService(NotificationManager::class.java).getNotificationChannel(CHANNEL_REQUESTS)
+            if (ch != null && ch.importance == NotificationManager.IMPORTANCE_NONE) return false
+        }
+        return true
+    }
+
+    /** Tell the host if the ability to show requests changed since it last heard. */
+    private fun reportCanShow() {
+        val c = canShow()
+        if (!open || reportedCanShow == c) return
+        if (socket?.send(JSONObject().put("t", "notify_state").put("can_show", c).toString()) == true) {
+            reportedCanShow = c
+        }
+    }
+
+    // ── sleep-proof timers ────────────────────────────────────────────────────────────────────
+
+    /** Keep the CPU up for one reconnect or probe; released when it ends, or by the timeout. */
+    fun holdWake() {
+        try { wake.acquire(WAKE_MS) } catch (_: Exception) {}
+    }
+
+    private fun releaseWake() {
+        try { if (wake.isHeld) wake.release() } catch (_: Exception) {}
+    }
+
+    private fun alarmIntent(action: String): PendingIntent =
+        PendingIntent.getBroadcast(
+            this, action.hashCode(), Intent(this, AlarmReceiver::class.java).setAction(action),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private fun scheduleAlarm(action: String, delayMs: Long) {
+        val am = getSystemService(ALARM_SERVICE) as AlarmManager
+        val at = SystemClock.elapsedRealtime() + delayMs
+        try {
+            if (Build.VERSION.SDK_INT >= 23) am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, alarmIntent(action))
+            else am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, alarmIntent(action))
+        } catch (e: Exception) {
+            Log.w(TAG, "alarm refused: ${e.message}")
+        }
+    }
+
+    private fun cancelAlarm(action: String) {
+        try { (getSystemService(ALARM_SERVICE) as AlarmManager).cancel(alarmIntent(action)) } catch (_: Exception) {}
+    }
+
+    /** From [AlarmReceiver] (the wake lock is already held). */
+    fun onAlarm(action: String) {
+        when (action) {
+            ACTION_RECONNECT -> {
+                reconnectPending = false
+                main.removeCallbacks(reconnectTask)
+                if (socket == null) connect() else releaseWake() // already connecting or open
+            }
+            ACTION_WATCHDOG -> {
+                scheduleAlarm(ACTION_WATCHDOG, WATCHDOG_MS)
+                reportCanShow()
+                val s = socket
+                if (s == null) { connect(); return }
+                if (!open) { releaseWake(); return }
+                probing = true
+                if (!s.send("""{"t":"ping"}""")) { reconnectNow(); return }
+                main.postDelayed(probeTimeout, PROBE_MS)
+            }
+        }
+    }
+
+    private val probeTimeout = Runnable {
+        if (probing) {
+            Log.i(TAG, "no pong: reconnecting")
+            probing = false
+            reconnectNow()
+        }
     }
 
     private fun reconnectNow() {
@@ -155,7 +264,9 @@ class NotifyService : Service() {
     private fun scheduleReconnect() {
         if (reconnectPending || instance !== this) return
         reconnectPending = true
+        // Both: the handler while the CPU is awake, the alarm if it sleeps (Doze may defer it).
         main.postDelayed(reconnectTask, backoffMs)
+        scheduleAlarm(ACTION_RECONNECT, backoffMs)
         backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
     }
 
@@ -169,15 +280,27 @@ class NotifyService : Service() {
     private inner class Listener : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) = main.post {
             if (socket !== webSocket) return@post
-            open = true
-            backoffMs = MIN_BACKOFF_MS
-            updateOngoing(true)
-            for ((req, allow) in queued) send(req, allow)
-            queued.clear()
+            try {
+                open = true
+                backoffMs = MIN_BACKOFF_MS
+                cancelAlarm(ACTION_RECONNECT)
+                updateOngoing(true)
+                for ((req, allow) in queued) send(req, allow)
+                queued.clear()
+                reportCanShow()
+            } finally {
+                releaseWake()
+            }
         }.let {}
 
         override fun onMessage(webSocket: WebSocket, text: String) = main.post {
-            if (socket === webSocket) onText(text)
+            if (socket !== webSocket) return@post
+            if (probing) {
+                probing = false
+                main.removeCallbacks(probeTimeout)
+                releaseWake()
+            }
+            onText(text)
         }.let {}
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = main.post {
@@ -204,17 +327,44 @@ class NotifyService : Service() {
 
     private fun dropped(ws: WebSocket) {
         if (socket !== ws) return
-        socket = null
-        open = false
-        updateOngoing(false)
-        scheduleReconnect()
+        try {
+            socket = null
+            open = false
+            probing = false
+            main.removeCallbacks(probeTimeout)
+            updateOngoing(false)
+            scheduleReconnect()
+        } finally {
+            releaseWake()
+        }
     }
 
     private fun watchNetwork() {
         val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                main.post { if (!open) reconnectNow() }
+                main.post {
+                    val first = currentNet == null
+                    val changed = network != currentNet
+                    currentNet = network
+                    // A new default network: the old socket may be bound to the old one even if it
+                    // looks open. The first callback (at registration) only counts if we are down.
+                    if ((changed && !first) || !open) {
+                        holdWake()
+                        reconnectNow()
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                main.post {
+                    if (network != currentNet) return@post
+                    currentNet = null
+                    val s = socket ?: return@post
+                    Log.i(TAG, "network lost")
+                    s.cancel()
+                    dropped(s)
+                }
             }
         }
         try {
@@ -248,6 +398,7 @@ class NotifyService : Service() {
         for (gone in cards.keys - now.keys) cancelCard(gone)
         cards.clear()
         cards.putAll(now)
+        reportCanShow()
         render()
     }
 
@@ -272,6 +423,7 @@ class NotifyService : Service() {
     // ── notifications ───────────────────────────────────────────────────────────────────────
 
     private fun render() {
+        reportCanShow()
         val nm = NotificationManagerCompat.from(this)
         if (appVisible) {
             for (id in cards.keys) cancelCard(id)
@@ -302,9 +454,12 @@ class NotifyService : Service() {
     private fun openAppIntent(req: String?): PendingIntent? {
         val launch = packageManager.getLaunchIntentForPackage(packageName) ?: return null
         launch.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        if (req != null) launch.putExtra(EXTRA_OPEN_REQUEST, req)
+        if (req != null) {
+            launch.putExtra(EXTRA_OPEN_REQUEST, req)
+            launch.data = Uri.parse("tessel-notify://open/" + Uri.encode(req)) // unique per request
+        }
         return PendingIntent.getActivity(
-            this, req?.hashCode() ?: 0, launch,
+            this, 0, launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
@@ -314,8 +469,9 @@ class NotifyService : Service() {
             .setAction(if (allow) ACTION_ALLOW else ACTION_DENY)
             .putExtra(EXTRA_REQ, req)
             .putExtra(EXTRA_ALLOW, allow)
+            .setData(Uri.parse("tessel-notify://decide/" + Uri.encode(req) + "/" + allow)) // unique per request
         return PendingIntent.getBroadcast(
-            this, (req + allow).hashCode(), i,
+            this, 0, i,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
@@ -379,6 +535,9 @@ class NotifyService : Service() {
     }
 
     private fun stopEverything() {
+        cancelAlarm(ACTION_WATCHDOG)
+        cancelAlarm(ACTION_RECONNECT)
+        releaseWake()
         socket?.cancel()
         socket = null
         open = false
@@ -402,6 +561,11 @@ class NotifyService : Service() {
         const val EXTRA_REQ = "req_id"
         const val EXTRA_ALLOW = "allow"
         const val EXTRA_OPEN_REQUEST = "dev.tessel.notify.OPEN_REQUEST"
+        const val ACTION_RECONNECT = "dev.tessel.notify.RECONNECT"
+        const val ACTION_WATCHDOG = "dev.tessel.notify.WATCHDOG"
+        private const val WATCHDOG_MS = 5 * 60_000L
+        private const val PROBE_MS = 8_000L
+        private const val WAKE_MS = 15_000L
         private const val ONGOING_ID = 1
         private const val MIN_BACKOFF_MS = 1_000L
         private const val MAX_BACKOFF_MS = 30_000L
@@ -436,6 +600,12 @@ class NotifyService : Service() {
             ctx.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putString(KEY_HOST, host).putString(KEY_TOKEN, token).apply()
             ContextCompat.startForegroundService(ctx, Intent(ctx, NotifyService::class.java))
+        }
+
+        /** A pairing is stored (the service should run). */
+        fun hasConfig(ctx: Context): Boolean {
+            val p = ctx.getSharedPreferences(PREFS, MODE_PRIVATE)
+            return p.getString(KEY_HOST, null) != null && p.getString(KEY_TOKEN, null) != null
         }
 
         fun clearConfig(ctx: Context) {

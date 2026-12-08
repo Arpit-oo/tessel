@@ -68,6 +68,8 @@ struct WsConnectQuery {
     token: Option<String>,
     /// `notify`: the Android app's background service (permission requests only). Absent = deck.
     role: Option<String>,
+    /// Notify role: `1` = the device can show request notifications now (default: cannot).
+    can_show: Option<String>,
 }
 
 /// `/ws?token=<device token>[&role=notify]`. The deck role (default) is the full deck; the
@@ -85,8 +87,9 @@ async fn ws_handler(
         Some("notify") => true,
         Some(_) => return (StatusCode::BAD_REQUEST, "unknown role").into_response(),
     };
+    let can_show = matches!(q.can_show.as_deref(), Some("1" | "true"));
     match ws {
-        Ok(ws) if notify => ws.on_upgrade(move |sock| crate::ws::run_notify_session(st, id, sock)),
+        Ok(ws) if notify => ws.on_upgrade(move |sock| crate::ws::run_notify_session(st, id, can_show, sock)),
         Ok(ws) => ws.on_upgrade(move |sock| crate::ws::run_session(st, id, sock)),
         Err(rej) => rej.into_response(),
     }

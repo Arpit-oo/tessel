@@ -84,7 +84,8 @@ async fn upgrade_status(h: &TestHost, path: &str) -> u16 {
 }
 
 async fn connect(h: &TestHost, token: &str, role: Option<&str>) -> Ws {
-    let q = role.map(|r| format!("&role={r}")).unwrap_or_default();
+    // Notify connections in these tests can show notifications unless a test says otherwise.
+    let q = role.map(|r| if r == "notify" { format!("&role={r}&can_show=1") } else { format!("&role={r}") }).unwrap_or_default();
     tokio_tungstenite::connect_async(format!("ws://{}/ws?token={token}{q}", h.lan)).await.unwrap().0
 }
 
@@ -310,4 +311,55 @@ async fn silent_notify_session_counts_for_three_deck_windows() {
     assert_eq!(h.state.live_session_count(), 1, "still live inside the longer notify window");
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(h.state.live_session_count(), 0, "stale after the notify window");
+}
+
+#[tokio::test]
+async fn notify_that_cannot_show_is_not_a_live_device() {
+    let (_d, h) = host().await;
+    let (_, token) = h.state.devices.add("Tab").unwrap();
+    // Connected without `can_show` (notifications denied): requests fall back at once.
+    let (mut n, _) = tokio_tungstenite::connect_async(format!("ws://{}/ws?token={token}&role=notify", h.lan)).await.unwrap();
+    expect(&mut n, "permissions", |_| true).await;
+    assert_eq!(h.state.live_session_count(), 0);
+    let start = std::time::Instant::now();
+    let (_, resp) = post(h.lo.port(), "/hooks/permission", &perm("Bash", json!({"command":"ls"}))).await;
+    assert_eq!(serde_json::from_str::<Value>(&resp).unwrap(), json!({"decision":"none"}));
+    assert!(start.elapsed() < Duration::from_millis(500));
+    // It reports it can show now: it counts and holds the next request.
+    say(&mut n, json!({"t":"notify_state","can_show":true})).await;
+    wait_live(&h, 1).await;
+    let port = h.lo.port();
+    let req = tokio::spawn(async move { post(port, "/hooks/permission", &perm("Bash", json!({"command":"ls"}))).await });
+    let v = expect(&mut n, "permissions", |v| pending_len(v) == 1).await;
+    let id = v["pending"][0]["req_id"].as_str().unwrap().to_string();
+    say(&mut n, json!({"t":"agent_decision","req_id":id,"allow":false})).await;
+    assert_eq!(serde_json::from_str::<Value>(&req.await.unwrap().1).unwrap(), json!({"decision":"deny"}));
+}
+
+#[tokio::test]
+async fn notify_losing_the_ability_to_show_releases_waiting_hooks() {
+    let (_d, h) = host().await;
+    let (_, token) = h.state.devices.add("Tab").unwrap();
+    let mut n = connect(&h, &token, Some("notify")).await;
+    expect(&mut n, "permissions", |_| true).await;
+    wait_live(&h, 1).await;
+    let port = h.lo.port();
+    let start = std::time::Instant::now();
+    let req = tokio::spawn(async move { post(port, "/hooks/permission", &perm("Bash", json!({"command":"ls"}))).await });
+    expect(&mut n, "permissions", |v| pending_len(v) == 1).await;
+    // The user blocked the channel: the hook gets "none" now, not after 20 s.
+    say(&mut n, json!({"t":"notify_state","can_show":false})).await;
+    assert_eq!(serde_json::from_str::<Value>(&req.await.unwrap().1).unwrap(), json!({"decision":"none"}));
+    assert!(start.elapsed() < Duration::from_secs(3));
+    assert_eq!(h.state.live_session_count(), 0);
+}
+
+#[tokio::test]
+async fn notify_ping_gets_pong() {
+    let (_d, h) = host().await;
+    let (_, token) = h.state.devices.add("Tab").unwrap();
+    let mut n = connect(&h, &token, Some("notify")).await;
+    expect(&mut n, "permissions", |_| true).await;
+    say(&mut n, json!({"t":"ping"})).await;
+    expect(&mut n, "pong", |_| true).await;
 }

@@ -57,6 +57,11 @@ pub enum ClientMsg {
     /// The lyrics screen opened (`on`) or closed. While on, the session gets a `lyrics` message on
     /// subscribe and on every track change.
     LyricsSub { on: bool },
+    /// Notify role only: whether the device can show request notifications now (permission and
+    /// channel). Ignored from other sessions.
+    NotifyState { can_show: bool },
+    /// Notify role only: liveness probe from a sleeping tablet's watchdog; answered with `pong`.
+    Ping,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -69,6 +74,8 @@ pub enum ServerMsg {
     /// Notify-role connections only: the cards still waiting on an answer. Sent on connect and on
     /// every change; a request missing from the list was answered or expired.
     Permissions { pending: Vec<Pending> },
+    /// Notify role only: answer to `ping`.
+    Pong,
     Banner { level: String, text: String },
     Haptic { pattern: String },
     /// Reply to `edit` / `undo`. `rev` (on success): the config revision after it, usable for
@@ -155,6 +162,8 @@ mod tests {
         assert_eq!(m, ClientMsg::Viewport { w: 1340, h: 800, dpr: 1.5 });
         let m: ClientMsg = serde_json::from_str(r#"{"t":"lyrics_sub","on":true}"#).unwrap();
         assert_eq!(m, ClientMsg::LyricsSub { on: true });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"notify_state","can_show":false}"#).unwrap();
+        assert_eq!(m, ClientMsg::NotifyState { can_show: false });
         let m: ClientMsg = serde_json::from_str(
             r#"{"t":"edit","rev":4,"op":{"op":"move","profile":"home","orientation":"portrait","folder":["apps"],"id":"home/apps/a","pos":[1,2]}}"#,
         )
