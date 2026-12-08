@@ -105,11 +105,29 @@ impl Default for Liveness {
     }
 }
 
+/// The live config together with its revision. Stored as one value in [`AppState::config`], so
+/// every reader sees a matching pair: a snapshot can never carry a `rev` for a config other than
+/// the one it was built from. Derefs to [`Config`].
+#[derive(Debug)]
+pub struct RevConfig {
+    pub config: Config,
+    /// Bumped every time a new config is swapped in (see [`AppState::store_config`]).
+    pub rev: u64,
+}
+
+impl std::ops::Deref for RevConfig {
+    type Target = Config;
+    fn deref(&self) -> &Config {
+        &self.config
+    }
+}
+
 struct LogOnly;
 impl ClientHandler for LogOnly {}
 
 pub struct AppState {
-    pub config: ArcSwap<Config>,
+    /// Live config and its revision, swapped atomically as one unit.
+    pub config: ArcSwap<RevConfig>,
     pub config_dir: PathBuf,
     pub devices: Devices,
     pub pairing: Pairing,
@@ -128,8 +146,6 @@ pub struct AppState {
     /// Exe of the most recent foreground window, so a device that connects later starts on its
     /// context profile.
     pub foreground: Mutex<Option<String>>,
-    /// Config revision: bumped every time a reload swaps in a new config. Sent in snapshots.
-    pub rev: AtomicU64,
     next_session: AtomicU64,
     handler: RwLock<Arc<dyn ClientHandler>>,
 }
@@ -138,7 +154,7 @@ impl AppState {
     pub fn new(config_dir: PathBuf, config: Config, client_dir: Option<PathBuf>) -> anyhow::Result<Arc<Self>> {
         let devices = Devices::load(&config_dir)?;
         let st = Arc::new(Self {
-            config: ArcSwap::from_pointee(config),
+            config: ArcSwap::from_pointee(RevConfig { config, rev: 1 }),
             config_dir,
             devices,
             pairing: Pairing::new(),
@@ -151,7 +167,6 @@ impl AppState {
             liveness: RwLock::new(Liveness::default()),
             widgets: crate::widgets::Manager::new(),
             foreground: Mutex::new(None),
-            rev: AtomicU64::new(1),
         });
         st.widgets.bind(&st);
         let weak = Arc::downgrade(&st);
@@ -187,9 +202,16 @@ impl AppState {
         self.devices.name_of(device).unwrap_or_default()
     }
 
-    /// Current config revision (see [`AppState::rev`]).
+    /// Current config revision. To pair it with a config, read both from one
+    /// `self.config.load()` instead.
     pub fn rev(&self) -> u64 {
-        self.rev.load(Ordering::Relaxed)
+        self.config.load().rev
+    }
+
+    /// Swap in `config` with the next revision, as one atomic store. Returns the new revision.
+    pub fn store_config(&self, config: Config) -> u64 {
+        let prev = self.config.rcu(|cur| RevConfig { config: config.clone(), rev: cur.rev + 1 });
+        prev.rev + 1
     }
 
     /// Profile a new session of `device` starts on: the `start_profile` of its
@@ -223,7 +245,7 @@ impl AppState {
         let (tx, rx) = mpsc::unbounded_channel();
         let mut nav = NavState::new(self.start_profile(&device));
         if let Some(exe) = self.foreground.lock().unwrap().as_deref() {
-            nav.follow_context(exe, &self.config.load().global.context);
+            nav.follow_context(exe, &self.config.load(), &self.device_name(&device));
         }
         let s = Arc::new(Session {
             id: self.next_session.fetch_add(1, Ordering::Relaxed),

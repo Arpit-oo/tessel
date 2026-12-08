@@ -314,3 +314,31 @@ async fn host_can_push_to_one_or_all() {
         }
     }
 }
+
+/// Config and rev are one atomic unit: a reader racing a stream of swaps always sees the rev
+/// that was stored with the config it got.
+#[tokio::test]
+async fn config_and_rev_swap_together() {
+    let (_d, h) = host().await;
+    let base = h.state.config.load().config.clone();
+    let r0 = h.state.rev();
+    let st = h.state.clone();
+    let writer = std::thread::spawn(move || {
+        for i in 1..=500u64 {
+            let mut c = base.clone();
+            c.profiles.get_mut("home").unwrap().name = format!("m{i}");
+            assert_eq!(st.store_config(c), r0 + i);
+        }
+    });
+    let mut checked = 0;
+    while !writer.is_finished() || checked == 0 {
+        let cfg = h.state.config.load();
+        let name = &cfg.profiles["home"].name;
+        if let Some(i) = name.strip_prefix('m') {
+            assert_eq!(cfg.rev, r0 + i.parse::<u64>().unwrap(), "rev must match its config");
+            checked += 1;
+        }
+    }
+    writer.join().unwrap();
+    assert_eq!(h.state.rev(), r0 + 500);
+}

@@ -60,14 +60,41 @@ fn profile_switch_clears_stack() {
 
 #[test]
 fn locked_ignores_context() {
-    let c = cfg();
+    let mut c = cfg();
+    c.global.context = rules();
     let mut n = NavState::new("work");
     n.apply(NavCmd::ToggleLock, &c, "").unwrap();
-    assert!(!n.follow_context("game.exe", &rules()));
+    assert!(!n.follow_context("game.exe", &c, ""));
     assert_eq!(n.profile, "work");
     n.apply(NavCmd::ToggleLock, &c, "").unwrap();
-    assert!(n.follow_context("Game.exe", &rules()));
+    assert!(n.follow_context("Game.exe", &c, ""));
     assert_eq!(n.profile, "game");
+}
+
+#[test]
+fn context_skips_pages_the_device_cannot_see() {
+    let mut c = cfg();
+    let solo: Profile = toml::from_str("name = \"Solo\"
+grid = { cols = 1, rows = 1 }").unwrap();
+    c.device_profiles.entry("Tab".into()).or_default().insert("solo".into(), solo);
+    c.global.context = vec![
+        ContextRule { app: "Code.exe".into(), profile: "solo".into() },
+        ContextRule { app: "Code.exe".into(), profile: "game".into() },
+        ContextRule { app: "Paint.exe".into(), profile: "solo".into() },
+    ];
+    // the owning device follows the device-only rule
+    let mut tab = NavState::new("work");
+    assert!(tab.follow_context("code.exe", &c, "Tab"));
+    assert_eq!(tab.profile, "solo");
+    // another device skips it and takes the next matching rule it can see
+    let mut other = NavState::new("work");
+    assert!(other.follow_context("code.exe", &c, "Other"));
+    assert_eq!(other.profile, "game");
+    // ...or stays where it is (folder included) when no visible rule matches
+    let mut other = NavState::new("work");
+    other.apply(NavCmd::Folder("apps".into()), &c, "Other").unwrap();
+    assert!(!other.follow_context("Paint.exe", &c, "Other"));
+    assert_eq!((other.profile.as_str(), other.folder_stack.len()), ("work", 1));
 }
 
 #[test]

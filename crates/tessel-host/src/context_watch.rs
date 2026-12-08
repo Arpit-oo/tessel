@@ -25,7 +25,8 @@ pub fn apply_foreground(state: &AppState, exe: &str) -> usize {
     let sessions: Vec<_> = state.sessions.lock().unwrap().values().cloned().collect();
     let mut changed = 0;
     for s in sessions {
-        if s.nav.lock().unwrap().follow_context(exe, &cfg.global.context) {
+        let device = state.device_name(&s.device);
+        if s.nav.lock().unwrap().follow_context(exe, &cfg, &device) {
             s.mark_dirty();
             changed += 1;
         }

@@ -55,10 +55,9 @@ pub fn reload_now(st: &AppState) {
     match tessel_core::load_dir(&st.config_dir) {
         Ok(cfg) => {
             let had_error = st.last_error.lock().unwrap().take().is_some();
-            if had_error || **st.config.load() != cfg {
-                tracing::info!("config reloaded");
-                st.config.store(Arc::new(cfg));
-                st.rev.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if had_error || st.config.load().config != cfg {
+                let rev = st.store_config(cfg);
+                tracing::info!("config reloaded (rev {rev})");
                 st.refresh_all();
             }
         }

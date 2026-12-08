@@ -1,4 +1,4 @@
-use crate::config::{profile_for, Config, ContextRule, Tile};
+use crate::config::{profile_for, Config, Tile};
 use crate::context::match_context;
 use crate::layout::level;
 use serde::Serialize;
@@ -71,11 +71,18 @@ impl NavState {
         Ok(())
     }
 
-    /// Switch profile for a foreground-app change. Returns true only if the profile changed.
-    /// Never switches while locked.
-    pub fn follow_context(&mut self, exe: &str, rules: &[ContextRule]) -> bool {
+    /// Switch profile for a foreground-app change on a session of `device`. Returns true only if
+    /// the profile changed. Never switches while locked. Rules naming a page `device` cannot see
+    /// (another device's device-only page) are skipped; the first remaining match wins.
+    pub fn follow_context(&mut self, exe: &str, cfg: &Config, device: &str) -> bool {
         if self.locked { return false; }
-        match match_context(rules, exe) {
+        let rule = cfg
+            .global
+            .context
+            .iter()
+            .filter(|r| profile_for(cfg, device, &r.profile).is_some())
+            .find(|r| match_context(std::slice::from_ref(*r), exe).is_some());
+        match rule.map(|r| r.profile.as_str()) {
             Some(p) if p != self.profile => {
                 self.profile = p.to_string();
                 self.folder_stack.clear();

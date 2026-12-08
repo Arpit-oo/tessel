@@ -89,7 +89,8 @@ fn snapshot_for(st: &AppState, sess: &Session) -> Snapshot {
     let mut nav = sess.nav.lock().unwrap();
     nav.repair(&cfg, &device, &fallback);
     let banners: Vec<Banner> = st.last_error.lock().unwrap().iter().cloned().collect();
-    build_snapshot(&cfg, &nav, &device, st.rev(), &banners, st.agents.badge())
+    // `cfg.rev` comes from the same load as `cfg`, so the pair is always consistent.
+    build_snapshot(&cfg, &nav, &device, cfg.rev, &banners, st.agents.badge())
 }
 
 fn handle_text(st: &AppState, sess: &Session, text: &str) {
