@@ -1,4 +1,4 @@
-<!-- Minimal top bar: Home (tap = deck root, long-press = toggle profile lock), location, agents. -->
+<!-- Minimal top bar: Home (tap = deck root, long-press = toggle profile lock), location, agents, edit, settings. -->
 <script lang="ts">
   import { ui } from '../lib/icons';
   import { pressable } from '../lib/press';
@@ -6,7 +6,7 @@
   import type { ConnStatus } from '../lib/ws';
   import Icon from './Icon.svelte';
 
-  let { profileName, path, locked, screen, badge, status, onhome, onlock, onagents, onsettings, oncrumb }: {
+  let { profileName, path, locked, screen, badge, status, onhome, onlock, onagents, onedit, onsettings, oncrumb }: {
     profileName: string;
     path: string[];
     locked: boolean;
@@ -16,6 +16,8 @@
     onhome: () => void;
     onlock: () => void;
     onagents: () => void;
+    /** Enter edit mode (the only way in). */
+    onedit: () => void;
     onsettings: () => void;
     /** Go back to crumb `depth` (0 = profile root). */
     oncrumb: (depth: number) => void;
@@ -72,6 +74,12 @@
     <Icon node={ui.Bot} size={20} />
     {#if badge > 0}<span class="badge">{badge > 9 ? '9+' : badge}</span>{/if}
   </button>
+
+  {#if screen === 'deck'}
+    <button class="gear" aria-label="Edit this page" onclick={() => { buzz('press'); onedit(); }}>
+      <Icon node={ui.Pencil} size={19} />
+    </button>
+  {/if}
 
   <button class="gear" aria-label="Settings" onclick={() => { buzz('press'); onsettings(); }}>
     <Icon node={ui.Settings} size={20} />

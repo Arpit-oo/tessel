@@ -4,7 +4,7 @@
   import Tile from '../components/Tile.svelte';
   import { createPressTracker, type GestureEvent } from '../lib/gesture';
   import { buzz } from '../lib/haptics';
-  import { layoutFor, type Viewport } from '../lib/layout';
+  import { cellSize, layoutFor, type Viewport } from '../lib/layout';
   import type { ClientMsg, Snapshot } from '../lib/protocol';
   import { splitSub, widgetHas } from '../lib/widgets';
 
@@ -28,21 +28,8 @@
   const rows = $derived(Math.max(1, layout.grid.rows));
   const gap = $derived(snap.theme.gap);
 
-  /*
-   * Cells fill the stage. Landscape keeps them near square (h ≤ 1.15w, w ≤ 1.6h); portrait lets
-   * rows stretch to use the height, up to h = 1.6w, and centres what is left.
-   */
-  const MAX_TALL_LANDSCAPE = 1.15;
-  const MAX_TALL_PORTRAIT = 1.6;
-  const MAX_WIDE = 1.6;
-  const cell = $derived.by(() => {
-    let w = (stageW - gap * (cols - 1)) / cols;
-    let h = (stageH - gap * (rows - 1)) / rows;
-    const maxTall = stageH > stageW ? MAX_TALL_PORTRAIT : MAX_TALL_LANDSCAPE;
-    if (h > w * maxTall) h = w * maxTall;
-    if (w > h * MAX_WIDE) w = h * MAX_WIDE;
-    return { w: Math.max(0, Math.floor(w)), h: Math.max(0, Math.floor(h)) };
-  });
+  /** Cells fill the stage (shared with edit mode, so cards keep their size between modes). */
+  const cell = $derived(cellSize(stageW, stageH, { cols, rows }, gap));
 
   /** Grid cells not covered by any tile: drawn as faint sockets. */
   const emptyCells = $derived.by(() => {

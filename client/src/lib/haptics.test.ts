@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const vibrate = vi.fn(async (_ms: number) => null);
-vi.mock('@tauri-apps/plugin-haptics', () => ({ vibrate }));
+const selectionFeedback = vi.fn(async () => null);
+vi.mock('@tauri-apps/plugin-haptics', () => ({ vibrate, selectionFeedback }));
 
 import { buzz, pulses } from './haptics';
 
@@ -21,6 +22,7 @@ describe('buzz', () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     vibrate.mockClear();
+    selectionFeedback.mockClear();
   });
   const storage = (v: string | null) => ({ getItem: () => v });
 
@@ -46,6 +48,20 @@ describe('buzz', () => {
     vi.advanceTimersByTime(90);
     expect(vibrate).toHaveBeenCalledTimes(2);
     expect(nv).not.toHaveBeenCalled();
+  });
+
+  it('ticks on snap: 5 ms in the browser, a selection click in the app', async () => {
+    const nv = vi.fn();
+    vi.stubGlobal('localStorage', storage(null));
+    vi.stubGlobal('navigator', { vibrate: nv });
+    vi.stubGlobal('window', {});
+    buzz('tick');
+    expect(nv).toHaveBeenCalledWith(5);
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    buzz('tick');
+    await vi.waitFor(() => expect(selectionFeedback).toHaveBeenCalledTimes(1));
+    expect(vibrate).not.toHaveBeenCalled();
+    expect(nv).toHaveBeenCalledTimes(1);
   });
 
   it('respects the opt-out in both modes', async () => {

@@ -35,3 +35,21 @@ export function layoutFor(
     orientation,
   };
 }
+
+/*
+ * Cell size for a grid filling a stage. Landscape keeps cells near square (h ≤ 1.15w, w ≤ 1.6h);
+ * portrait lets rows stretch to use the height, up to h = 1.6w, and centres what is left.
+ */
+const MAX_TALL_LANDSCAPE = 1.15;
+const MAX_TALL_PORTRAIT = 1.6;
+const MAX_WIDE = 1.6;
+export function cellSize(stageW: number, stageH: number, grid: Grid, gap: number): { w: number; h: number } {
+  const cols = Math.max(1, grid.cols);
+  const rows = Math.max(1, grid.rows);
+  let w = (stageW - gap * (cols - 1)) / cols;
+  let h = (stageH - gap * (rows - 1)) / rows;
+  const maxTall = stageH > stageW ? MAX_TALL_PORTRAIT : MAX_TALL_LANDSCAPE;
+  if (h > w * maxTall) h = w * maxTall;
+  if (w > h * MAX_WIDE) w = h * MAX_WIDE;
+  return { w: Math.max(0, Math.floor(w)), h: Math.max(0, Math.floor(h)) };
+}

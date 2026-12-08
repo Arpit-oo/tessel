@@ -125,7 +125,34 @@ export type ServerMsg =
   | { t: 'widget'; tile: string; data: unknown }
   | { t: 'agents'; sessions: AgentSession[]; pending: Pending[] }
   | { t: 'banner'; level: string; text: string }
-  | { t: 'haptic'; pattern: string };
+  | { t: 'haptic'; pattern: string }
+  | ({ t: 'edit_result' } & EditResult);
+
+/** The level a tile op works on (crates/tessel-host/src/edit/mod.rs `Target`). */
+export interface EditTarget { profile: string; orientation: Orientation; folder: string[] }
+type At = { pos: [number, number] };
+type Size = { span: [number, number] };
+/** Editor op (wire: `{"op":"move", ...}`). Tile ids are snapshot ids. */
+export type EditOp =
+  | ({ op: 'move'; id: string } & EditTarget & At)
+  | ({ op: 'resize'; id: string } & EditTarget & Size)
+  | ({ op: 'swap'; a: string; b: string } & EditTarget)
+  | ({ op: 'place'; id: string } & EditTarget & At & Size)
+  | ({ op: 'unplace'; id: string } & EditTarget)
+  | ({ op: 'add_tile'; tile: Record<string, unknown> } & EditTarget & At & Size)
+  | ({ op: 'update_tile'; id: string; patch: Record<string, unknown> } & EditTarget)
+  | ({ op: 'delete_tile'; id: string } & EditTarget)
+  | ({ op: 'set_grid'; cols: number; rows: number } & EditTarget)
+  | { op: 'add_page'; name: string; device_only: boolean }
+  | { op: 'rename_page'; profile: string; name: string }
+  | { op: 'delete_page'; profile: string }
+  | { op: 'fork_page'; profile: string }
+  | { op: 'unfork_page'; profile: string }
+  | { op: 'set_theme'; scope: 'global' | 'device'; preset?: string; patch: Record<string, unknown> }
+  | { op: 'set_wallpaper'; scope: 'global' | 'device' | 'page'; profile?: string; orientation?: Orientation; patch: Record<string, unknown> };
+
+/** Reply to `edit` / `undo`. `rev`: config revision after a successful one. */
+export interface EditResult { ok: boolean; msg?: string; rev?: number; can_undo: boolean }
 
 export type NavCmd =
   | 'back'
@@ -139,4 +166,6 @@ export type ClientMsg =
   | { t: 'nav'; cmd: NavCmd }
   | { t: 'visible'; widgets: string[] }
   | { t: 'agent_decision'; req_id: string; allow: boolean }
-  | { t: 'slider'; tile: string; value: number };
+  | { t: 'slider'; tile: string; value: number }
+  | { t: 'edit'; rev: number; op: EditOp }
+  | { t: 'undo' };

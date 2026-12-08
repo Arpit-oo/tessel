@@ -8,6 +8,8 @@ import { isApp } from './host';
 const PATTERNS: Record<string, number | number[]> = {
   attention: [30, 60, 30],
   press: 10,
+  /** Edit mode: a dragged card snapped to a new cell. */
+  tick: 5,
   /** A timer reached zero. */
   finish: [180, 90, 180, 90, 420],
 };
@@ -39,10 +41,21 @@ function nativeVibrate(p: number | number[]): void {
     .catch(() => { plugin = null; });
 }
 
+/** The app's tick is the platform's selection click (crisper than a 5 ms buzz on a weak motor). */
+function nativeTick(): void {
+  plugin ??= import('@tauri-apps/plugin-haptics');
+  void plugin
+    .then(({ selectionFeedback, vibrate }) => selectionFeedback().catch(() => vibrate(5)).catch(() => {}))
+    .catch(() => { plugin = null; });
+}
+
 export function buzz(pattern: string): void {
   if (localStorage.getItem('tessel.haptics') === 'off') return;
   const p = PATTERNS[pattern];
   if (p == null) return;
-  if (isApp()) nativeVibrate(p);
+  if (isApp()) {
+    if (pattern === 'tick') nativeTick();
+    else nativeVibrate(p);
+  }
   else if ('vibrate' in navigator) navigator.vibrate(p);
 }

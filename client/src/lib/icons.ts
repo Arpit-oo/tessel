@@ -35,6 +35,19 @@ import Monitor from 'lucide/dist/esm/icons/monitor.mjs';
 import Settings from 'lucide/dist/esm/icons/settings.mjs';
 import ArrowLeftRight from 'lucide/dist/esm/icons/arrow-left-right.mjs';
 import LogOut from 'lucide/dist/esm/icons/log-out.mjs';
+import Pencil from 'lucide/dist/esm/icons/pencil.mjs';
+import PenLine from 'lucide/dist/esm/icons/pen-line.mjs';
+import Plus from 'lucide/dist/esm/icons/plus.mjs';
+import Minus from 'lucide/dist/esm/icons/minus.mjs';
+import Undo2 from 'lucide/dist/esm/icons/undo-2.mjs';
+import Redo2 from 'lucide/dist/esm/icons/redo-2.mjs';
+import Trash from 'lucide/dist/esm/icons/trash.mjs';
+import Globe from 'lucide/dist/esm/icons/globe.mjs';
+import Tablet from 'lucide/dist/esm/icons/tablet.mjs';
+import MoveDiagonal2 from 'lucide/dist/esm/icons/move-diagonal-2.mjs';
+import Inbox from 'lucide/dist/esm/icons/inbox.mjs';
+import RectangleHorizontal from 'lucide/dist/esm/icons/rectangle-horizontal.mjs';
+import RectangleVertical from 'lucide/dist/esm/icons/rectangle-vertical.mjs';
 
 export type IconNode = [string, Record<string, string | number>][];
 
@@ -42,7 +55,8 @@ export const ui = {
   Bot, House, Lock, X, ChevronRight, ChevronLeft, Terminal, ShieldAlert, Check, CircleAlert,
   TriangleAlert, Info, WifiOff, Clock, Music, AudioLines, Volume2, Gauge, Timer, Square,
   Volume1, VolumeX, Cpu, MemoryStick, Microchip, Thermometer, ArrowDownUp, ScanQrCode, Usb, Monitor,
-  Settings, ArrowLeftRight, LogOut,
+  Settings, ArrowLeftRight, LogOut, Pencil, PenLine, Plus, Minus, Undo2, Redo2, Trash, Globe, Tablet,
+  MoveDiagonal2, Inbox, RectangleHorizontal, RectangleVertical,
 } satisfies Record<string, IconNode>;
 
 /** "arrow-left" / "arrow_left" / "ArrowLeft" → "ArrowLeft". */

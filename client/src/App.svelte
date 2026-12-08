@@ -4,10 +4,12 @@
   import TopBar from './components/TopBar.svelte';
   import Agents from './screens/Agents.svelte';
   import Deck from './screens/Deck.svelte';
+  import EditDeck from './screens/EditDeck.svelte';
   import Pair from './screens/Pair.svelte';
   import Settings from './screens/Settings.svelte';
   import Screensaver from './screens/Screensaver.svelte';
   import Wallpaper from './components/Wallpaper.svelte';
+  import { Editor } from './lib/edit';
   import { buzz } from './lib/haptics';
   import { clearHost, getHost, isApp, mediaUrl } from './lib/host';
   import { createIdleTimer } from './lib/idle';
@@ -46,6 +48,19 @@
   const send = (m: ClientMsg) => sock?.send(m);
   const nav = (cmd: NavCmd) => send({ t: 'nav', cmd });
 
+  function toast(level: string, text: string) {
+    const id = ++toastSeq;
+    toasts = [...toasts, { id, level, text }].slice(-3);
+    setTimeout(() => (toasts = toasts.filter((x) => x.id !== id)), TOAST_MS);
+  }
+
+  // ── Edit mode (pencil in the top bar; Done leaves). ──
+  let editing = $state(false);
+  const editor = new Editor({ send, onError: (msg) => toast('error', msg) });
+  const editState = () => ({ canUndo: editor.canUndo, canRedo: editor.canRedo, ready: editor.ready });
+  let edit = $state(editState());
+  editor.onchange = () => (edit = editState());
+
   function onMessage(m: ServerMsg) {
     switch (m.t) {
       case 'snapshot': {
@@ -54,18 +69,21 @@
         hostClock.offset = offset;
         live.retain([...levelTiles(s).filter((t) => t.widget).map((t) => t.id), NOW_PLAYING_FEED]);
         snap = s;
+        editor.onSnapshot(s.rev);
+        break;
+      }
+      case 'edit_result': {
+        const { t: _, ...r } = m;
+        editor.onResult(r);
         break;
       }
       case 'agents':
         sessions = m.sessions;
         pending = m.pending;
         break;
-      case 'banner': {
-        const id = ++toastSeq;
-        toasts = [...toasts, { id, level: m.level, text: m.text }].slice(-3);
-        setTimeout(() => (toasts = toasts.filter((x) => x.id !== id)), TOAST_MS);
+      case 'banner':
+        toast(m.level, m.text);
         break;
-      }
       case 'haptic':
         buzz(m.pattern);
         if (m.pattern === 'finish') wake(); // a timer finished: show it
@@ -86,7 +104,11 @@
     const s = connectDeck(tk, {
       onMessage,
       onBinary: ingestBinary,
-      onStatus: (st) => (status = st),
+      onStatus: (st) => {
+        status = st;
+        // Whatever was sent on the old socket will never be answered.
+        if (st !== 'open') editor.disconnected();
+      },
       // Drop the token only: in the app the host stays, so pairing again needs just a new code.
       onUnauthorized: () => {
         localStorage.removeItem(TOKEN_KEY);
@@ -187,7 +209,8 @@
   }
   const cardsWaiting = $derived(pending.some((p) => p.state === 'pending'));
   $effect(() => idle.setMinutes(snap?.theme.idle_minutes ?? 5));
-  $effect(() => idle.setPaused(!snap || cardsWaiting));
+  // Never fall asleep in the middle of editing.
+  $effect(() => idle.setPaused(!snap || cardsWaiting || editing));
   // A permission prompt must never sit behind the screensaver.
   $effect(() => { if (cardsWaiting) asleep = false; });
   $effect(() => {
@@ -249,6 +272,7 @@
   /** Forget the token here (after Unpair, or Switch PC); the Pair screen takes over. */
   function leave(notice: string | null, forgetHost: boolean) {
     localStorage.removeItem(TOKEN_KEY);
+    editing = false;
     if (forgetHost) clearHost();
     settingsOpen = false;
     snap = null;
@@ -285,6 +309,8 @@
       </svg>
       <p>{status === 'reconnecting' ? 'Waiting for your PC…' : 'Connecting…'}</p>
     </div>
+  {:else if editing && snap.screen === 'deck'}
+    <EditDeck {snap} {viewport} {editor} {edit} {send} ondone={() => (editing = false)} />
   {:else}
     <TopBar
       profileName={snap.profile_name}
@@ -296,6 +322,7 @@
       onhome={goHome}
       onlock={() => nav('toggle_lock')}
       onagents={toggleAgents}
+      onedit={() => (editing = true)}
       onsettings={() => (settingsOpen = true)}
       oncrumb={toCrumb}
     />
