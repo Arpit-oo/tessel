@@ -147,5 +147,6 @@ async fn art_is_served_for_canvas_reads() {
     assert!(!head.contains("access-control-allow-origin"), "{head}");
     // No token, or an art hash that is not current.
     assert_eq!(raw(h.lan, get(format!("/art/{hash}"), "http://tauri.localhost")).await.0, 401);
+    assert_eq!(raw(h.lan, get(format!("/art/{hash}?token=wrong"), "http://tauri.localhost")).await.0, 401);
     assert_eq!(raw(h.lan, get(format!("/art/0000?token={token}"), "http://tauri.localhost")).await.0, 404);
 }

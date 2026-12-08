@@ -137,7 +137,7 @@ pub fn subscribe(st: &Arc<AppState>, sess: &Session, on: bool) {
         None => {
             // The source starts now and reports within a poll; until then say what we know.
             if !enabled(st) {
-                deliver(st, &Found::empty("", Status::Disabled));
+                send_to(st, sess.id, &Found::empty("", Status::Disabled));
             }
             let (st, id) = (st.clone(), sess.id);
             tokio::spawn(async move {
@@ -159,6 +159,10 @@ pub fn session_ended(st: &AppState, sess: &Session) {
 /// A fresh `now_playing` value. Does nothing while the track is the one already handled, except
 /// finishing a delivery a new subscriber is waiting for (and, with `retry`, redoing an error).
 pub fn track_changed(st: &Arc<AppState>, np: &Value, retry: bool) {
+    // Song info goes to LRCLIB only for someone on the lyrics screen; `subscribe` calls this again.
+    if st.lyrics.state.lock().unwrap().subs.is_empty() {
+        return;
+    }
     let t = track_of(np);
     let on = enabled(st);
     let fetch = {
@@ -266,7 +270,13 @@ async fn fetch_lrclib(l: &Lyrics, t: &Track) -> anyhow::Result<Option<(Option<St
     if t.dur_s > 0 {
         q.push(("duration", t.dur_s.to_string()));
     }
-    let res = l.client().get(format!("{base}/api/get")).query(&q).timeout(timeout).send().await?;
+    let get = |q: &[(&str, String)]| l.client().get(format!("{base}/api/get")).query(q).timeout(timeout).send();
+    let mut res = get(&q).await?;
+    // LRCLIB may reject or miss a query with album/duration that differ from its record: retry once
+    // with just artist and title.
+    if q.len() > 2 && matches!(res.status(), reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::BAD_REQUEST) {
+        res = get(&q[..2]).await?;
+    }
     let status = res.status();
     if status == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);

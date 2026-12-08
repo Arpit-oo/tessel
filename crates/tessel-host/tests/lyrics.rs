@@ -28,6 +28,7 @@ async fn api_get(
     m.hits.fetch_add(1, Ordering::SeqCst);
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let artist = q.get("artist_name").cloned().unwrap_or_default();
+    let q2 = q.clone();
     *m.last.lock().unwrap() = Some((q, ua));
     match artist.as_str() {
         "Missing" => StatusCode::NOT_FOUND.into_response(),
@@ -36,6 +37,7 @@ async fn api_get(
             tokio::time::sleep(Duration::from_secs(3)).await;
             Json(json!({"syncedLyrics": "[00:01.00]late"})).into_response()
         }
+        "NoAlbum" if q2.contains_key("album_name") => StatusCode::NOT_FOUND.into_response(),
         "Plain" => Json(json!({"syncedLyrics": null, "plainLyrics": "just words"})).into_response(),
         _ => Json(json!({"syncedLyrics": "[00:01.00]hello", "plainLyrics": "hello"})).into_response(),
     }
@@ -274,4 +276,30 @@ impl Rig {
         let _ = m; // the mock server keeps running without this handle
         url
     }
+}
+
+#[tokio::test]
+async fn no_subscriber_means_no_request() {
+    let mut r = rig(ON, Some(song("Band", "Song"))).await;
+    // A now-playing tile is on screen, but nobody is on the lyrics screen.
+    r.st.widgets.visible(&r.sess, &[tessel_host::widgets::NOW_PLAYING_FEED.into()]);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    r.set(song("Plain", "Next"));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(r.mock.hits.load(Ordering::SeqCst), 0);
+    // Opening the lyrics screen fetches the current track.
+    r.sub(true);
+    assert_eq!(r.lyrics(3000).await.unwrap()["track_key"], "Plain\u{1f}Next\u{1f}200");
+    assert_eq!(r.mock.hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn retries_without_album_and_duration() {
+    let mut r = rig(ON, Some(song("NoAlbum", "Song"))).await;
+    r.sub(true);
+    let m = r.lyrics(3000).await.unwrap();
+    assert_eq!(m["status"], "ok");
+    assert_eq!(r.mock.hits.load(Ordering::SeqCst), 2);
+    let (q, _) = r.mock.last.lock().unwrap().clone().unwrap();
+    assert!(!q.contains_key("album_name") && !q.contains_key("duration"));
 }
