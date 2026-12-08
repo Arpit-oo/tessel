@@ -293,6 +293,23 @@ accent = "#00ff00"
 }
 
 #[test]
+fn device_folder_names_are_windows_safe_and_round_trip() {
+    let name = "Tab: A8 <x>?.";
+    let folder = device_dir_name(name);
+    assert_eq!(folder, "Tab%3A A8 %3Cx%3E%3F%2E");
+    assert_eq!(device_dir_name("Arpit's Tab A8"), "Arpit's Tab A8");
+    assert_eq!(device_dir_name("50% "), "50%25%20");
+    let c = load(&[
+        ("profiles/home.toml", HOME),
+        (&format!("devices/{folder}/profiles/mine.toml"), "name = \"Mine\"\ngrid = { cols = 1, rows = 1 }\n"),
+        ("devices/50%25%20/profiles/x.toml", "name = \"X\"\ngrid = { cols = 1, rows = 1 }\n"),
+    ])
+    .unwrap();
+    assert!(c.device_profiles[name].contains_key("mine"));
+    assert!(c.device_profiles["50% "].contains_key("x"));
+}
+
+#[test]
 fn start_profile_may_name_device_only_page() {
     // ...but only for that device
     let e = load(&[

@@ -1,0 +1,432 @@
+//! Edit ops on the TOML files: format preservation, validation, history and per-device undo.
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use tessel_core::config::{Grid, WallKind};
+use tessel_host::app::AppState;
+use tessel_host::devices::DeviceId;
+use tessel_host::edit::{self, EditOp};
+use tokio_tungstenite::tungstenite::Message;
+
+const STALE: &str = "Changed elsewhere — try again";
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/edit").join(name)
+}
+
+/// Copy a fixture (line endings normalised to `\n`, whatever git checked out) into `to`.
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dst = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &dst);
+        } else {
+            let text = std::fs::read_to_string(e.path()).unwrap().replace("\r\n", "\n");
+            std::fs::write(dst, text).unwrap();
+        }
+    }
+}
+
+struct Env {
+    dir: tempfile::TempDir,
+    st: Arc<AppState>,
+    tab: DeviceId,
+}
+
+impl Env {
+    fn new(fixture_name: &str) -> Self {
+        Self::with_device(fixture_name, "Tab")
+    }
+
+    fn with_device(fixture_name: &str, device: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        copy_dir(&fixture(fixture_name), dir.path());
+        let cfg = tessel_core::load_dir(dir.path()).expect("fixture loads");
+        let st = AppState::new(dir.path().to_path_buf(), cfg, None).unwrap();
+        let (tab, _) = st.devices.add(device).unwrap();
+        Env { dir, st, tab }
+    }
+
+    fn device(&self, name: &str) -> DeviceId {
+        self.st.devices.add(name).unwrap().0
+    }
+
+    fn path(&self, rel: &str) -> PathBuf {
+        self.dir.path().join(rel)
+    }
+
+    fn read(&self, rel: &str) -> String {
+        std::fs::read_to_string(self.path(rel)).unwrap()
+    }
+
+    fn rev(&self) -> u64 {
+        self.st.config.load().rev
+    }
+
+    /// Apply `op` (wire JSON) as `dev` at the current revision.
+    fn edit_as(&self, dev: &DeviceId, op: Value) -> Result<(), String> {
+        let op: EditOp = serde_json::from_value(op).expect("op parses");
+        edit::apply(&self.st, dev, self.rev(), op)
+    }
+
+    fn edit(&self, op: Value) -> Result<(), String> {
+        self.edit_as(&self.tab, op)
+    }
+
+    fn cfg(&self) -> tessel_core::Config {
+        tessel_core::load_dir(self.dir.path()).expect("config on disk is valid")
+    }
+}
+
+fn tile<'a>(p: &'a tessel_core::config::Profile, label: &str) -> &'a tessel_core::config::Tile {
+    p.tiles.iter().find(|t| t.label.as_deref() == Some(label)).unwrap_or_else(|| panic!("no tile {label}"))
+}
+
+fn placement(p: &tessel_core::config::Profile, id: &str) -> Option<([u8; 2], [u8; 2])> {
+    p.portrait.as_ref().unwrap().place.iter().find(|pl| pl.id == id).map(|pl| (pl.pos, pl.span))
+}
+
+#[test]
+fn move_tile_updates_pos() {
+    let e = Env::new("basic");
+    let rev = e.rev();
+    e.edit(json!({"op":"move","profile":"home","orientation":"landscape","id":"home/vol","pos":[0,1]})).unwrap();
+    let cfg = e.cfg();
+    assert_eq!(tile(&cfg.profiles["home"], "Apps").pos, Some([1, 0]));
+    assert_eq!(cfg.profiles["home"].tiles[2].pos, Some([0, 1]));
+    // The edit was hot-reloaded and bumped the revision.
+    assert_eq!(e.st.config.load().profiles["home"].tiles[2].pos, Some([0, 1]));
+    assert!(e.rev() > rev);
+}
+
+#[test]
+fn edit_preserves_comments_and_folder_tables() {
+    let e = Env::new("basic");
+    let before = e.read("profiles/home.toml");
+    e.edit(json!({"op":"move","profile":"home","orientation":"landscape","id":"home/0,0","pos":[0,1]})).unwrap();
+    let expected = before.replacen(
+        "pos = [0, 0]\nlabel = \"Build\"\non.tap = { hotkey = \"ctrl+shift+b\" }   # VS build\n",
+        "pos = [0, 1]\nlabel = \"Build\"\non.tap = { hotkey = \"ctrl+shift+b\" }   # VS build\nid = \"build\"\n",
+        1,
+    );
+    assert_ne!(expected, before);
+    assert_eq!(e.read("profiles/home.toml"), expected);
+
+    // A folder-level edit keeps the folder table and its comment too.
+    e.edit(json!({"op":"move","profile":"home","orientation":"landscape","folder":["apps"],"id":"home/apps/0,0","pos":[1,0]}))
+        .unwrap();
+    let after = e.read("profiles/home.toml");
+    assert!(after.contains("[tile.folder]\nid = \"apps\"\ngrid = { cols = 2, rows = 1 }\n\n# inside the folder\n[[tile.folder.tile]]\npos = [1, 0]\nlabel = \"Term\""), "{after}");
+    assert!(after.contains("id = \"term\""), "{after}");
+    assert!(after.starts_with("# Home page — written by hand\nname = \"Home\"\ngrid = { cols = 4, rows = 2 }  # wide\n"));
+}
+
+#[test]
+fn portrait_edit_seeds_from_transpose() {
+    let e = Env::new("basic");
+    // The client addresses the id-less tile by its position id, as in the snapshot it saw.
+    e.edit(json!({"op":"move","profile":"home","orientation":"portrait","id":"home/0,0","pos":[1,0]})).unwrap();
+    let cfg = e.cfg();
+    let p = &cfg.profiles["home"];
+    let port = p.portrait.as_ref().expect("portrait seeded");
+    assert_eq!(port.grid, Grid { cols: 2, rows: 4 });
+    assert_eq!(placement(p, "build"), Some(([1, 0], [1, 1])));
+    assert_eq!(placement(p, "apps"), Some(([0, 1], [1, 2])));
+    assert_eq!(placement(p, "vol"), Some(([0, 3], [1, 1])));
+    assert_eq!(port.place.len(), 3, "the unplaced tile stays unplaced");
+    // Landscape untouched.
+    assert_eq!(p.tiles[0].pos, Some([0, 0]));
+
+    // Same inside a folder (a 2x1 folder grid is wide too).
+    e.edit(json!({"op":"move","profile":"home","orientation":"portrait","folder":["apps"],"id":"home/apps/0,0","pos":[0,1]}))
+        .unwrap();
+    let cfg = e.cfg();
+    let f = tile(&cfg.profiles["home"], "Apps").folder.as_ref().unwrap();
+    let port = f.portrait.as_ref().unwrap();
+    assert_eq!((port.grid, port.place[0].id.as_str(), port.place[0].pos), (Grid { cols: 1, rows: 2 }, "term", [0, 1]));
+}
+
+#[test]
+fn resize_into_occupied_rejected() {
+    let e = Env::new("basic");
+    let before = e.read("profiles/home.toml");
+    let err = e.edit(json!({"op":"resize","profile":"home","orientation":"landscape","id":"home/0,0","span":[2,1]})).unwrap_err();
+    assert!(err.contains("overlaps"), "{err}");
+    assert_eq!(e.read("profiles/home.toml"), before);
+}
+
+#[test]
+fn swap_same_size() {
+    let e = Env::new("basic");
+    e.edit(json!({"op":"swap","profile":"home","orientation":"landscape","a":"home/0,0","b":"home/vol"})).unwrap();
+    let cfg = e.cfg();
+    assert_eq!(tile(&cfg.profiles["home"], "Build").pos, Some([3, 0]));
+    assert_eq!(cfg.profiles["home"].tiles[2].pos, Some([0, 0]));
+}
+
+#[test]
+fn add_tile_assigns_unique_id_and_places_other_orientation() {
+    let e = Env::new("portrait");
+    let add = |o: &str, pos: [u8; 2]| {
+        e.edit(json!({"op":"add_tile","profile":"home","orientation":o,"pos":pos,"span":[1,1],
+            "tile":{"label":"Build","on":{"tap":{"hotkey":"ctrl+n"}}}}))
+    };
+    add("landscape", [1, 0]).unwrap();
+    let cfg = e.cfg();
+    let p = &cfg.profiles["home"];
+    let t = &p.tiles[1];
+    assert_eq!((t.id.as_deref(), t.pos), (Some("build-2"), Some([1, 0])));
+    assert_eq!(placement(p, "build-2"), Some(([0, 1], [1, 1])), "first free portrait cell");
+
+    add("portrait", [0, 2]).unwrap();
+    let cfg = e.cfg();
+    let p = &cfg.profiles["home"];
+    assert_eq!((p.tiles[2].id.as_deref(), p.tiles[2].pos), (Some("build-3"), Some([2, 0])));
+    assert_eq!(placement(p, "build-3"), Some(([0, 2], [1, 1])));
+
+    // Both full: a landscape add with no free landscape cell is refused by validation...
+    assert!(add("landscape", [0, 0]).unwrap_err().contains("overlaps"));
+    // ...and one added after growing the landscape grid lands in the portrait tray.
+    e.edit(json!({"op":"set_grid","profile":"home","orientation":"landscape","cols":4,"rows":1})).unwrap();
+    add("landscape", [3, 0]).unwrap();
+    let cfg = e.cfg();
+    let p = &cfg.profiles["home"];
+    assert_eq!(p.tiles[3].pos, Some([3, 0]));
+    assert_eq!(placement(p, p.tiles[3].id.as_deref().unwrap()), None);
+}
+
+#[test]
+fn delete_tile_removes_everywhere() {
+    let e = Env::new("portrait");
+    e.edit(json!({"op":"delete_tile","profile":"home","orientation":"landscape","id":"home/build"})).unwrap();
+    let cfg = e.cfg();
+    let p = &cfg.profiles["home"];
+    assert!(p.tiles.is_empty());
+    assert!(p.portrait.as_ref().unwrap().place.is_empty());
+}
+
+#[test]
+fn set_grid_shrink_unplaces() {
+    let e = Env::new("basic");
+    e.edit(json!({"op":"set_grid","profile":"home","orientation":"landscape","cols":2,"rows":2})).unwrap();
+    let cfg = e.cfg();
+    let p = &cfg.profiles["home"];
+    assert_eq!(p.grid, Grid { cols: 2, rows: 2 });
+    assert_eq!(tile(p, "Build").pos, Some([0, 0]));
+    assert_eq!(tile(p, "Apps").pos, None, "2-wide tile at x=1 no longer fits");
+    assert_eq!(p.tiles[2].pos, None);
+    assert_eq!(p.tiles.len(), 4, "nothing deleted");
+    assert!(e.read("profiles/home.toml").contains("grid = { cols = 2, rows = 2 }  # wide\n"));
+}
+
+#[test]
+fn stale_rev_rejected() {
+    let e = Env::new("basic");
+    let other = e.device("Phone");
+    let seen = e.rev();
+    let op = |pos: [u8; 2]| -> EditOp {
+        serde_json::from_value(json!({"op":"move","profile":"home","orientation":"landscape","id":"home/vol","pos":pos})).unwrap()
+    };
+    edit::apply(&e.st, &e.tab, seen, op([0, 1])).unwrap();
+    let after_first = e.read("profiles/home.toml");
+    // The phone still holds the old revision.
+    assert_eq!(edit::apply(&e.st, &other, seen, op([1, 1])).unwrap_err(), STALE);
+    assert_eq!(e.read("profiles/home.toml"), after_first);
+}
+
+#[test]
+fn invalid_edit_leaves_file_untouched() {
+    let e = Env::new("basic");
+    let before = e.read("profiles/home.toml");
+    let err = e
+        .edit(json!({"op":"update_tile","profile":"home","orientation":"landscape","id":"home/0,0",
+            "patch":{"on":{"tap":{"power":"shutdown"}}}}))
+        .unwrap_err();
+    assert!(err.contains("only allowed on `hold`"), "{err}");
+    assert_eq!(e.read("profiles/home.toml"), before);
+    assert!(!edit::can_undo(&e.st, &e.tab));
+    // The same action on hold is fine.
+    e.edit(json!({"op":"update_tile","profile":"home","orientation":"landscape","id":"home/0,0",
+        "patch":{"on":{"hold":{"power":"shutdown"}},"label":"Off","icon":null}}))
+        .unwrap();
+    let cfg = e.cfg();
+    let t = tile(&cfg.profiles["home"], "Off");
+    assert!(t.on.hold.is_some() && t.on.tap.is_none());
+}
+
+#[test]
+fn fork_and_unfork_page() {
+    let e = Env::new("basic");
+    let shared = e.read("profiles/home.toml");
+    e.edit(json!({"op":"fork_page","profile":"home"})).unwrap();
+    assert_eq!(e.read("devices/Tab/profiles/home.toml"), shared);
+    assert!(e.cfg().device_profiles["Tab"].contains_key("home"));
+
+    // Tile edits now go to this device's copy only.
+    e.edit(json!({"op":"move","profile":"home","orientation":"landscape","id":"home/vol","pos":[0,1]})).unwrap();
+    assert_eq!(e.read("profiles/home.toml"), shared);
+    assert_eq!(e.cfg().device_profiles["Tab"]["home"].tiles[2].pos, Some([0, 1]));
+
+    e.edit(json!({"op":"unfork_page","profile":"home"})).unwrap();
+    assert!(!e.path("devices/Tab/profiles/home.toml").exists());
+    assert!(e.cfg().device_profiles.is_empty());
+}
+
+#[test]
+fn fork_page_for_odd_device_name() {
+    let name = "Arpit's Tab: A8.";
+    let e = Env::with_device("basic", name);
+    e.edit(json!({"op":"fork_page","profile":"home"})).unwrap();
+    assert!(e.path("devices/Arpit's Tab%3A A8%2E/profiles/home.toml").exists());
+    e.edit(json!({"op":"rename_page","profile":"home","name":"Mine \"really\""})).unwrap();
+    e.edit(json!({"op":"set_theme","scope":"device","preset":null,"patch":{"accent":"#00ff00"}})).unwrap();
+    let cfg = e.cfg();
+    assert_eq!(cfg.device_profiles[name]["home"].name, "Mine \"really\"");
+    assert_eq!(cfg.profiles["home"].name, "Home");
+    assert_eq!(cfg.global.devices[name].theme.as_ref().unwrap().accent.as_deref(), Some("#00ff00"));
+    // Device-only new page lands in the same folder.
+    e.edit(json!({"op":"add_page","name":"Games!","device_only":true})).unwrap();
+    assert_eq!(e.cfg().device_profiles[name]["games"].name, "Games!");
+}
+
+#[test]
+fn set_theme_preset_clears_explicit_keys() {
+    let e = Env::new("basic");
+    e.edit(json!({"op":"set_theme","scope":"global","preset":"mono","patch":{"gap":4}})).unwrap();
+    let cfg = e.cfg();
+    let t = &cfg.global.theme;
+    assert_eq!(t.preset.as_deref(), Some("mono"));
+    assert_eq!(t.gap, Some(4));
+    assert_eq!((t.accent.as_deref(), t.radius), (None, None));
+    let text = e.read("tessel.toml");
+    assert!(text.starts_with("# Tessel global settings\n[theme]\n"), "{text}");
+    assert!(text.contains("[devices.default]\nstart_profile = \"home\"\n"), "{text}");
+    // Without a preset, a patch only touches its keys.
+    e.edit(json!({"op":"set_theme","scope":"global","preset":null,"patch":{"radius":8,"gap":null}})).unwrap();
+    let t = e.cfg().global.theme;
+    assert_eq!((t.preset.as_deref(), t.radius, t.gap), (Some("mono"), Some(8), None));
+}
+
+#[test]
+fn set_wallpaper_device_portrait() {
+    let e = Env::new("basic");
+    e.edit(json!({"op":"set_wallpaper","scope":"device","profile":null,"orientation":"portrait",
+        "patch":{"kind":"color","color":"#112233","dim":0.5}}))
+        .unwrap();
+    e.edit(json!({"op":"set_wallpaper","scope":"page","profile":"home","orientation":null,"patch":{"kind":"live","live":"orbs"}}))
+        .unwrap();
+    let cfg = e.cfg();
+    let w = cfg.global.devices["Tab"].wallpaper.as_ref().unwrap();
+    let p = w.portrait.as_ref().unwrap();
+    assert_eq!((p.kind, p.color.as_deref(), p.dim), (Some(WallKind::Color), Some("#112233"), Some(0.5)));
+    assert!(w.kind.is_none() && w.landscape.is_none());
+    assert_eq!(cfg.profiles["home"].wallpaper.as_ref().unwrap().kind, Some(WallKind::Live));
+    assert!(e.read("tessel.toml").contains("[devices.Tab.wallpaper.portrait]\n"));
+}
+
+#[test]
+fn undo_own_edit() {
+    let e = Env::new("basic");
+    let before = e.read("profiles/home.toml");
+    assert!(!edit::can_undo(&e.st, &e.tab));
+    e.edit(json!({"op":"move","profile":"home","orientation":"landscape","id":"home/0,0","pos":[0,1]})).unwrap();
+    e.edit(json!({"op":"fork_page","profile":"media"})).unwrap();
+    assert!(edit::can_undo(&e.st, &e.tab));
+    edit::undo(&e.st, &e.tab).unwrap();
+    assert!(!e.path("devices/Tab/profiles/media.toml").exists());
+    edit::undo(&e.st, &e.tab).unwrap();
+    assert_eq!(e.read("profiles/home.toml"), before);
+    assert_eq!(e.st.config.load().profiles["home"].tiles[0].pos, Some([0, 0]));
+    assert!(!edit::can_undo(&e.st, &e.tab));
+    assert!(edit::undo(&e.st, &e.tab).is_err());
+}
+
+#[test]
+fn undo_refused_after_foreign_change() {
+    let e = Env::new("basic");
+    let phone = e.device("Phone");
+    e.edit(json!({"op":"move","profile":"home","orientation":"landscape","id":"home/vol","pos":[0,1]})).unwrap();
+    e.edit_as(&phone, json!({"op":"move","profile":"home","orientation":"landscape","id":"home/0,0","pos":[1,1]})).unwrap();
+    let now = e.read("profiles/home.toml");
+    assert_eq!(edit::undo(&e.st, &e.tab).unwrap_err(), "Changed elsewhere — can't undo");
+    assert_eq!(e.read("profiles/home.toml"), now);
+    // The phone's own edit is still its latest, so it can undo it.
+    edit::undo(&e.st, &phone).unwrap();
+
+    // A hand edit counts as a foreign change too.
+    e.edit(json!({"op":"rename_page","profile":"media","name":"Music"})).unwrap();
+    std::fs::write(e.path("profiles/media.toml"), "name = \"Hand\"\ngrid = { cols = 2, rows = 1 }\n").unwrap();
+    assert_eq!(edit::undo(&e.st, &e.tab).unwrap_err(), "Changed elsewhere — can't undo");
+}
+
+#[test]
+fn history_keeps_50() {
+    let e = Env::new("basic");
+    for i in 0..55u8 {
+        e.edit(json!({"op":"move","profile":"home","orientation":"landscape","id":"home/vol","pos":[3, (i + 1) % 2]})).unwrap();
+    }
+    let entries: Vec<_> = std::fs::read_dir(e.path("history")).unwrap().map(|d| d.unwrap().path()).collect();
+    assert_eq!(entries.len(), 50);
+    let entry: Value = serde_json::from_str(&std::fs::read_to_string(&entries[0]).unwrap()).unwrap();
+    assert_eq!(entry["device"], e.tab.0.as_str());
+    assert_eq!(entry["op"]["op"], "move");
+    assert_eq!(entry["files"][0]["path"], "profiles/home.toml");
+}
+
+#[test]
+fn page_ops() {
+    let e = Env::new("basic");
+    e.edit(json!({"op":"add_page","name":"Media","device_only":false})).unwrap();
+    let cfg = e.cfg();
+    assert_eq!(cfg.profiles["media-2"].name, "Media");
+    e.edit(json!({"op":"delete_page","profile":"media-2"})).unwrap();
+    e.edit(json!({"op":"delete_page","profile":"media"})).unwrap();
+    assert_eq!(e.edit(json!({"op":"delete_page","profile":"home"})).unwrap_err(), "Can't delete the last page");
+    assert!(e.edit(json!({"op":"delete_page","profile":"../tessel"})).is_err());
+}
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Next text message of type `t`.
+async fn recv(ws: &mut Ws, t: &str) -> Value {
+    loop {
+        let m = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.unwrap().unwrap().unwrap();
+        if let Message::Text(text) = m {
+            let v: Value = serde_json::from_str(text.as_str()).unwrap();
+            if v["t"] == t {
+                return v;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn edit_over_ws_replies() {
+    let dir = tempfile::tempdir().unwrap();
+    copy_dir(&fixture("basic"), dir.path());
+    let h = tessel_host::server::spawn_test(dir.path()).await;
+    let (_, token) = h.state.devices.add("Tab").unwrap();
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{}/ws?token={token}", h.lan)).await.unwrap();
+    let rev = recv(&mut ws, "snapshot").await["rev"].as_u64().unwrap();
+    let op = json!({"op":"move","profile":"home","orientation":"landscape","id":"home/vol","pos":[0,1]});
+    let msg = |v: Value| Message::Text(v.to_string().into());
+
+    ws.send(msg(json!({"t":"edit","rev":rev,"op":op}))).await.unwrap();
+    let r = recv(&mut ws, "edit_result").await;
+    assert_eq!((r["ok"].as_bool(), r["can_undo"].as_bool()), (Some(true), Some(true)), "{r}");
+    // The reload pushes a fresh snapshot too (in either order relative to the reply).
+    assert!(h.state.config.load().rev > rev);
+
+    ws.send(msg(json!({"t":"edit","rev":rev,"op":op}))).await.unwrap();
+    let r = recv(&mut ws, "edit_result").await;
+    assert_eq!((r["ok"].as_bool(), r["msg"].as_str()), (Some(false), Some(STALE)), "{r}");
+
+    ws.send(msg(json!({"t":"undo"}))).await.unwrap();
+    let r = recv(&mut ws, "edit_result").await;
+    assert_eq!((r["ok"].as_bool(), r["can_undo"].as_bool()), (Some(true), Some(false)), "{r}");
+}
+

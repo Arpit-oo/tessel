@@ -7,7 +7,10 @@ pub mod theme;
 pub mod validate;
 pub mod wallpaper;
 
-pub use config::{global_json_schema, json_schema, load_dir, profile_for, Config, ConfigError, Scope};
+pub use config::{
+    device_dir_name, device_name_from_dir, global_json_schema, json_schema, load_dir, profile_for, Config,
+    ConfigError, Scope,
+};
 pub use context::match_context;
 pub use layout::{tile_key, tile_key_at};
 pub use nav::{NavCmd, NavState, Screen};

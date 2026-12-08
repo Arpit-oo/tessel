@@ -4,6 +4,7 @@ pub mod app;
 pub mod context_watch;
 pub mod defaults;
 pub mod devices;
+pub mod edit;
 pub mod embed;
 pub mod install_hooks;
 pub mod mdns;

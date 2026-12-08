@@ -295,8 +295,50 @@ fn load_profiles(pdir: &Path) -> Result<BTreeMap<String, Profile>, ConfigError> 
     Ok(profiles)
 }
 
-/// Load `tessel.toml` (optional), `profiles/*.toml` and `devices/<name>/profiles/*.toml` from
-/// `dir`. Profile key = file stem; device name = folder name.
+/// Folder name under `devices/` for the device called `name`. Windows-safe and reversible
+/// ([`device_name_from_dir`]): `< > : " / \ | ? * %`, control characters and a trailing dot or
+/// space are percent-encoded (`%XX` per UTF-8 byte); everything else is kept as is.
+pub fn device_dir_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut chars = name.chars().peekable();
+    while let Some(c) = chars.next() {
+        let last = chars.peek().is_none();
+        let encode = matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '%')
+            || c.is_control()
+            || (last && matches!(c, '.' | ' '));
+        if encode {
+            for b in c.to_string().bytes() {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The device name a `devices/` folder stands for: decodes `%XX`; malformed escapes are kept.
+pub fn device_name_from_dir(dir: &str) -> String {
+    let b = dir.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Load `tessel.toml` (optional), `profiles/*.toml` and `devices/<folder>/profiles/*.toml` from
+/// `dir`. Profile key = file stem; device name = folder name decoded by [`device_name_from_dir`].
 pub fn load_dir(dir: &Path) -> Result<Config, ConfigError> {
     let gfile = dir.join("tessel.toml");
     let global = if gfile.exists() { parse(&gfile, &read(&gfile)?)? } else { GlobalConfig::default() };
@@ -307,7 +349,7 @@ pub fn load_dir(dir: &Path) -> Result<Config, ConfigError> {
         for d in list_dir(&ddir)?.into_iter().filter(|p| p.is_dir()) {
             let pages = load_profiles(&d.join("profiles"))?;
             if !pages.is_empty() {
-                device_profiles.insert(d.file_name().unwrap().to_string_lossy().into_owned(), pages);
+                device_profiles.insert(device_name_from_dir(&d.file_name().unwrap().to_string_lossy()), pages);
             }
         }
     }

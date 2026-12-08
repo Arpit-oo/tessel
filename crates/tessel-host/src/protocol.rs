@@ -33,6 +33,10 @@ pub enum ClientMsg {
     Visible { widgets: Vec<String> },
     AgentDecision { req_id: String, allow: bool },
     Slider { tile: String, value: f32 },
+    /// Editor op, made against config revision `rev` (from the snapshot).
+    Edit { rev: u64, op: crate::edit::EditOp },
+    /// Undo this device's latest edit.
+    Undo,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -44,6 +48,13 @@ pub enum ServerMsg {
     Agents { sessions: Vec<AgentSession>, pending: Vec<Pending> },
     Banner { level: String, text: String },
     Haptic { pattern: String },
+    /// Reply to `edit` / `undo`. `can_undo`: this device has an edit it could undo.
+    EditResult {
+        ok: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        msg: Option<String>,
+        can_undo: bool,
+    },
 }
 
 impl ServerMsg {
@@ -88,6 +99,19 @@ mod tests {
         assert_eq!(m, ClientMsg::Slider { tile: "a".into(), value: 0.5 });
         let m: ClientMsg = serde_json::from_str(r#"{"t":"visible","widgets":["a"]}"#).unwrap();
         assert_eq!(m, ClientMsg::Visible { widgets: vec!["a".into()] });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"undo"}"#).unwrap();
+        assert_eq!(m, ClientMsg::Undo);
+        let m: ClientMsg = serde_json::from_str(
+            r#"{"t":"edit","rev":4,"op":{"op":"move","profile":"home","orientation":"portrait","folder":["apps"],"id":"home/apps/a","pos":[1,2]}}"#,
+        )
+        .unwrap();
+        let ClientMsg::Edit { rev: 4, op: crate::edit::EditOp::Move { target, id, pos } } = m else { panic!("{m:?}") };
+        assert_eq!((target.profile.as_str(), target.folder, id.as_str(), pos), ("home", vec!["apps".to_string()], "home/apps/a", [1, 2]));
+        let m: ClientMsg = serde_json::from_str(
+            r#"{"t":"edit","rev":1,"op":{"op":"set_theme","scope":"device","preset":"moss","patch":{}}}"#,
+        )
+        .unwrap();
+        assert!(matches!(m, ClientMsg::Edit { op: crate::edit::EditOp::SetTheme { .. }, .. }));
     }
 
     #[test]
@@ -97,5 +121,7 @@ mod tests {
         assert_eq!(v["level"], "error");
         let v = serde_json::to_value(ServerMsg::Haptic { pattern: "buzz".into() }).unwrap();
         assert_eq!(v["t"], "haptic");
+        let v = serde_json::to_value(ServerMsg::EditResult { ok: false, msg: Some("x".into()), can_undo: true }).unwrap();
+        assert_eq!(v, serde_json::json!({"t":"edit_result","ok":false,"msg":"x","can_undo":true}));
     }
 }

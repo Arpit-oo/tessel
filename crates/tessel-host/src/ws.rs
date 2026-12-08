@@ -117,7 +117,26 @@ fn handle_text(st: &AppState, sess: &Session, text: &str) {
             }
         }
         ClientMsg::Slider { tile, value } => st.widgets.slider(sess, &tile, value),
+        ClientMsg::Edit { rev, op } => {
+            let res = crate::edit::apply(st, &sess.device, rev, op);
+            edit_reply(st, sess, res);
+        }
+        ClientMsg::Undo => {
+            let res = crate::edit::undo(st, &sess.device);
+            edit_reply(st, sess, res);
+        }
     }
+}
+
+fn edit_reply(st: &AppState, sess: &Session, res: Result<(), String>) {
+    if let Err(e) = &res {
+        tracing::info!("device {}: edit refused: {e}", sess.device.0);
+    }
+    sess.send(ServerMsg::EditResult {
+        ok: res.is_ok(),
+        msg: res.err(),
+        can_undo: crate::edit::can_undo(st, &sess.device),
+    });
 }
 
 fn nav_cmd(m: NavMsg) -> Result<NavCmd, String> {

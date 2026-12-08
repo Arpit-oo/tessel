@@ -1,0 +1,34 @@
+# Home page — written by hand
+name = "Home"
+grid = { cols = 4, rows = 2 }  # wide
+
+# Build button
+[[tile]]
+pos = [0, 0]
+label = "Build"
+on.tap = { hotkey = "ctrl+shift+b" }   # VS build
+
+[[tile]]
+pos = [1, 0]
+span = [2, 1]
+label = "Apps"
+on.tap = { folder = "apps" }
+
+[tile.folder]
+id = "apps"
+grid = { cols = 2, rows = 1 }
+
+# inside the folder
+[[tile.folder.tile]]
+pos = [0, 0]
+label = "Term"
+on.tap = { launch = { path = "wt.exe" } }
+
+[[tile]]
+pos = [3, 0]
+id = "vol"
+widget = "volume"
+
+[[tile]]
+label = "Spare"
+on.tap = { url = "https://example.com" }
