@@ -186,6 +186,8 @@ interface Entry {
   /** queued → sent → saved (waiting for its snapshot) → gone. */
   state: 'queued' | 'sent' | 'saved';
   rev?: number;
+  /** Every push merged into this entry: told the op's answer (null if it never went out). */
+  waiters: ((r: EditResult | null) => void)[];
 }
 
 export class LookSaver {
@@ -229,17 +231,24 @@ export class LookSaver {
     this.onchange?.();
   }
 
-  /** Save `change` (after the debounce), previewing it until its snapshot is in. */
-  push(change: LookChange) {
+  /**
+   * Save `change` (after the debounce), previewing it until its snapshot is in. Resolves with the
+   * answer to the op that carried it (merged changes share one), or `null` if it never went out.
+   */
+  push(change: LookChange): Promise<EditResult | null> {
     this.#transient = null;
     const key = changeKey(change);
     const last = this.#entries.at(-1);
+    let entry: Entry;
     if (last && last.state === 'queued' && last.key === key) {
       if (change.kind === 'theme' && change.preset) last.change = { ...change, patch: { ...change.patch } };
       else last.change = { ...last.change, patch: { ...last.change.patch, ...change.patch } } as LookChange;
+      entry = last;
     } else {
-      this.#entries.push({ key, change: { ...change, patch: { ...change.patch } } as LookChange, state: 'queued' });
+      entry = { key, change: { ...change, patch: { ...change.patch } } as LookChange, state: 'queued', waiters: [] };
+      this.#entries.push(entry);
     }
+    const done = new Promise<EditResult | null>((r) => entry.waiters.push(r));
     this.#due = false;
     if (this.#timer) clearTimeout(this.#timer);
     this.#timer = setTimeout(() => {
@@ -248,6 +257,7 @@ export class LookSaver {
       this.#pump();
     }, this.o.delayMs ?? SAVE_DELAY_MS);
     this.onchange?.();
+    return done;
   }
 
   /** Send what's queued without waiting for the debounce (the sheet closed). */
@@ -278,6 +288,13 @@ export class LookSaver {
     if (this.#timer) clearTimeout(this.#timer);
     if (this.#retry) clearTimeout(this.#retry);
     this.#timer = this.#retry = null;
+    for (const e of this.#entries) if (e.state === 'queued') this.#settle(e, null);
+  }
+
+  #settle(e: Entry, r: EditResult | null) {
+    const w = e.waiters;
+    e.waiters = [];
+    for (const f of w) f(r);
   }
 
   #pump() {
@@ -292,6 +309,7 @@ export class LookSaver {
     if (r.ok) {
       e.state = 'saved';
       e.rev = r.rev;
+      this.#settle(e, r);
     } else if (r.msg === LOST || r.msg === BUSY) {
       // Never reached the host (or the answer was lost with the connection): try again once the
       // editor is ready — set_theme / set_wallpaper patches are safe to repeat.
@@ -302,6 +320,7 @@ export class LookSaver {
       return;
     } else {
       this.#entries = this.#entries.filter((x) => x !== e);
+      this.#settle(e, r);
       this.o.onError(r.msg ?? 'That change was not saved.');
     }
     this.kick();
@@ -346,5 +365,67 @@ export function wallPaint(
       return `radial-gradient(60% 50% at 18% 12%, ${rgba(acc, 0.35)}, transparent 70%), linear-gradient(180deg, #101016, #060608)`;
     default:
       return `radial-gradient(70% 60% at 30% 30%, ${rgba(acc, 0.5)}, transparent 70%), linear-gradient(160deg, ${mixHex(base, acc, 0.15)}, #060608)`;
+  }
+}
+
+// ── "Preset applied — Undo" ──
+
+/**
+ * The Undo offer after a preset tap. It appears only once that preset's own op succeeded, and
+ * may undo only while that op is still the latest edit: the config revision is still the one
+ * the preset produced (any later edit — this device's card move, another device's change — moves
+ * it on). Anything else (refused, superseded by another change, sheet closed) withdraws it.
+ */
+export class PresetUndo {
+  #seq = 0;
+  #at: { label: string; rev: number } | null = null;
+  onchange: (() => void) | null = null;
+
+  constructor(private o: { rev: () => number; undo: () => Promise<EditResult> }) {}
+
+  /** The preset label on offer, or null. */
+  get shown(): string | null {
+    return this.#at?.label ?? null;
+  }
+
+  get canUndo(): boolean {
+    return this.#at != null && this.o.rev() === this.#at.rev;
+  }
+
+  /** A preset `label` was tapped; `result` is its op's answer (LookSaver.push). */
+  async applied(label: string, result: Promise<EditResult | null>) {
+    const seq = ++this.#seq;
+    if (this.#at) this.#set(null);
+    const r = await result;
+    if (seq !== this.#seq || !r?.ok || r.rev == null) return;
+    this.#set({ label, rev: r.rev });
+  }
+
+  /** Withdraw the offer (another change, the sheet closed, dismissed). */
+  drop() {
+    this.#seq++;
+    this.#set(null);
+  }
+
+  /** A snapshot or result at revision `rev` arrived: a later edit ends the offer. */
+  seen(rev: number) {
+    if (this.#at && rev > this.#at.rev) this.drop();
+  }
+
+  /** Undo the preset if it's still the latest edit; `null` (offer withdrawn) if not. */
+  async undo(): Promise<EditResult | null> {
+    if (!this.canUndo) {
+      this.drop();
+      return null;
+    }
+    this.#seq++;
+    const r = await this.o.undo();
+    this.#set(null);
+    return r;
+  }
+
+  #set(v: { label: string; rev: number } | null) {
+    this.#at = v;
+    this.onchange?.();
   }
 }

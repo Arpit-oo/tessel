@@ -134,7 +134,27 @@ pub(super) fn run(files: &mut Files, cfg: &Config, device: &str, known: &[String
                 path.push(orientation_key(*o));
             }
             let mut doc = parse_doc(files, &rel)?;
-            apply_patch(table_at(doc.as_item_mut(), &path, inline)?, patch)?;
+            let t = table_at(doc.as_item_mut(), &path, inline)?;
+            apply_patch(t, patch)?;
+            if orientation.is_none() {
+                // "Both" means both: the same keys in this scope's orientation sub-tables would
+                // still win there, so they go (an emptied sub-table goes too).
+                let keys: Vec<&str> = patch.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
+                for side in ["landscape", "portrait"] {
+                    let emptied = match t.get_mut(side).and_then(|i| i.as_table_like_mut()) {
+                        Some(sub) => {
+                            for k in &keys {
+                                sub.remove(k);
+                            }
+                            sub.is_empty()
+                        }
+                        None => false,
+                    };
+                    if emptied {
+                        t.remove(side);
+                    }
+                }
+            }
             save(files, &rel, &doc)
         }
     }

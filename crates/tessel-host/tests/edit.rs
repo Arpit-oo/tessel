@@ -409,6 +409,44 @@ fn set_wallpaper_device_portrait() {
 }
 
 #[test]
+fn set_wallpaper_both_clears_those_keys_from_orientation_sub_tables() {
+    let e = Env::new("basic");
+    let w = |o: &str, patch: Value| {
+        let o = if o.is_empty() { Value::Null } else { json!(o) };
+        e.edit(json!({"op":"set_wallpaper","scope":"global","profile":null,"orientation":o,"patch":patch})).unwrap();
+    };
+    w("portrait", json!({"kind":"image","image":"a.jpg","dim":0.7}));
+    w("landscape", json!({"kind":"live"}));
+    w("", json!({"dim":0.2}));
+    // "Both": base key set, and the portrait dim that would still win is gone; other keys stay.
+    let g = e.cfg().global.wallpaper.unwrap();
+    assert_eq!(g.dim, Some(0.2));
+    let p = g.portrait.as_ref().unwrap();
+    assert_eq!((p.dim, p.kind, p.image.as_deref()), (None, Some(WallKind::Image), Some("a.jpg")));
+    // A "Both" kind change empties the landscape sub-table, which goes away.
+    w("", json!({"kind":"gradient","gradient":["#000000","#ffffff"]}));
+    let g = e.cfg().global.wallpaper.unwrap();
+    assert!(g.landscape.is_none(), "{}", e.read("tessel.toml"));
+    assert_eq!(g.portrait.as_ref().unwrap().kind, None);
+    assert_eq!(g.portrait.as_ref().unwrap().image.as_deref(), Some("a.jpg"));
+    // Resolved: both orientations show what "Both" wrote.
+    let cfg = e.cfg();
+    let layers = [cfg.global.wallpaper.as_ref().unwrap()];
+    for o in [tessel_core::Orientation::Landscape, tessel_core::Orientation::Portrait] {
+        let r = tessel_core::resolve_wallpaper(&layers, o);
+        assert_eq!((r.kind, r.dim), (WallKind::Gradient, 0.2));
+    }
+    // Same for an inline page wallpaper.
+    e.edit(json!({"op":"set_wallpaper","scope":"page","profile":"home","orientation":"portrait","patch":{"blur":5,"kind":"color"}})).unwrap();
+    e.edit(json!({"op":"set_wallpaper","scope":"page","profile":"home","orientation":null,"patch":{"blur":2}})).unwrap();
+    let pw = e.cfg().profiles["home"].wallpaper.clone().unwrap();
+    assert_eq!((pw.blur, pw.portrait.as_ref().unwrap().blur, pw.portrait.as_ref().unwrap().kind), (Some(2), None, Some(WallKind::Color)));
+    // One edit = one undo step.
+    edit::undo(&e.st, &e.tab).unwrap();
+    assert_eq!(e.cfg().profiles["home"].wallpaper.clone().unwrap().portrait.unwrap().blur, Some(5));
+}
+
+#[test]
 fn undo_own_edit() {
     let e = Env::new("basic");
     let before = e.read("profiles/home.toml");

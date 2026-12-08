@@ -16,7 +16,7 @@
   import Slider from '../components/Slider.svelte';
   import WallpaperPicker from '../components/WallpaperPicker.svelte';
   import {
-    emptyOverlay, LookSaver, SHADOW_NOTE, shadowOf, themePatch,
+    emptyOverlay, LookSaver, PresetUndo, SHADOW_NOTE, shadowOf, themePatch,
     type LookOverlay, type Patch, type ThemeField, type ThemeScope, type WallOrientation, type WallScope,
   } from '../lib/customise';
   import type { Editor } from '../lib/edit';
@@ -74,10 +74,21 @@
   let pending = $state(0);
   let dragging = $state(false);
   let peeking = $state(false);
-  /** The last preset tapped, while its "Undo" offer stands (until another change). */
+  /** The preset whose "Undo" offer stands: shown only after its op succeeded (lib/customise.ts PresetUndo). */
   let presetToast = $state<string | null>(null);
   let undoing = $state(false);
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  const presetUndo = new PresetUndo({ rev: () => editor.rev, undo: () => editor.undo({ quiet: true }) });
+  presetUndo.onchange = () => {
+    presetToast = presetUndo.shown;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = presetToast ? setTimeout(() => presetUndo.drop(), 10_000) : null;
+  };
+  // Any later edit (this device's or another's) ends the offer.
+  $effect(() => {
+    const rev = snap.rev;
+    untrack(() => presetUndo.seen(rev));
+  });
   /** Keys changed in this session ("theme:radius", "wall:dim"): notes show only for those. */
   let touched = $state<string[]>([]);
 
@@ -107,6 +118,7 @@
   });
 
   function close() {
+    presetUndo.drop();
     saver.flush();
     peeking = dragging = false;
     onclose();
@@ -127,11 +139,7 @@
     const add = keys.filter((k) => !touched.includes(k));
     if (add.length) touched = [...touched, ...add];
   }
-  function dropToast() {
-    presetToast = null;
-    if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = null;
-  }
+  const dropToast = () => presetUndo.drop();
 
   function tPreview<K extends ThemeField>(field: K, v: Theme[K]) {
     touch([`theme:${field}`]);
@@ -147,25 +155,17 @@
     buzz('press');
     error = null;
     touch(['theme:preset']);
-    saver.push(themeChange({}, name));
-    // No confirm: the tap replaces the look (and that scope's wallpaper), and Undo brings it back.
-    presetToast = PRESETS.find((p) => p.name === name)?.label ?? name;
-    if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(dropToast, 10_000);
+    // No confirm: the tap replaces the look (and that scope's wallpaper); once it has landed,
+    // the toast offers Undo for as long as it is still the latest edit.
+    void presetUndo.applied(PRESETS.find((p) => p.name === name)?.label ?? name, saver.push(themeChange({}, name)));
   }
   async function undoPreset() {
     if (undoing) return;
     undoing = true;
-    // The preset may still be on its way: send it now and let it land before undoing it.
-    saver.flush();
-    while (saver.pending > 0 || !editor.ready) {
-      await new Promise((r) => setTimeout(r, 80));
-      if (!open) break;
-    }
-    const r = await editor.undo();
+    const r = await presetUndo.undo();
     undoing = false;
-    if (r.ok) dropToast();
-    else error = r.msg ?? 'Couldn’t undo.';
+    if (r === null) error = 'Something changed since — that preset can no longer be undone here.';
+    else if (!r.ok) error = r.msg ?? 'Couldn’t undo.';
   }
 
   /** "This device overrides this" for a control the user changed where it won't show. */

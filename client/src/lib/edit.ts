@@ -171,8 +171,9 @@ export class Editor {
     return this.request({ t: 'edit', rev: this.rev, op }, 'edit', op, opts.quiet);
   }
 
-  undo(): Promise<EditResult> {
-    return this.request({ t: 'undo' }, 'undo', null);
+  /** Undo this device's latest edit. `quiet`: the caller shows a refusal itself. */
+  undo(opts: { quiet?: boolean } = {}): Promise<EditResult> {
+    return this.request({ t: 'undo' }, 'undo', null, opts.quiet);
   }
 
   redo(): Promise<EditResult> {

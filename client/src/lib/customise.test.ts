@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import themeRs from '../../../crates/tessel-core/src/theme.rs?raw';
-import { LookSaver, presetOp, shadowOf, themeOp, themePatch, wallpaperOp, wallpaperPatch, type Hidden, type LookChange } from './customise';
+import { LookSaver, PresetUndo, presetOp, shadowOf, themeOp, themePatch, wallpaperOp, wallpaperPatch, type Hidden, type LookChange } from './customise';
 import { BUSY, LOST } from './edit';
 import { PRESETS } from './presets';
 import type { EditOp, EditResult, Overrides } from './protocol';
@@ -266,5 +266,79 @@ describe('customise', () => {
     const o = saver.overlay().theme;
     expect(o.font).toBeUndefined();
     expect(o.tile_style).toBe('outline');
+  });
+
+  it('push_resolves_with_the_ops_result', async () => {
+    const { saver, answer } = setup();
+    const a = saver.push({ kind: 'theme', scope: 'global', preset: 'moss', patch: {} });
+    const b = saver.push(theme({ gap: 2 })); // merged into the same op
+    vi.advanceTimersByTime(300);
+    await answer({ ok: false, msg: 'Changed elsewhere' });
+    expect(await a).toMatchObject({ ok: false, msg: 'Changed elsewhere' });
+    expect(await b).toMatchObject({ ok: false });
+    const c = saver.push(theme({ gap: 3 }));
+    vi.advanceTimersByTime(300);
+    await answer({ ok: true, rev: 4 });
+    expect(await c).toMatchObject({ ok: true, rev: 4 });
+  });
+
+  describe('preset_undo', () => {
+    function undoSetup(rev = 5) {
+      const state = { rev };
+      const calls: number[] = [];
+      const u = new PresetUndo({
+        rev: () => state.rev,
+        undo: async () => { calls.push(state.rev); return { ok: true, can_undo: false }; },
+      });
+      return { u, state, calls };
+    }
+
+    it('refused_preset_shows_no_toast_and_never_undoes', async () => {
+      const { u, calls } = undoSetup();
+      await u.applied('Moss', Promise.resolve({ ok: false, msg: 'Changed elsewhere', can_undo: true }));
+      expect(u.shown).toBeNull();
+      expect(await u.undo()).toBeNull();
+      expect(calls).toEqual([]);
+    });
+
+    it('toast_after_success_and_undo_only_while_latest', async () => {
+      const { u, state, calls } = undoSetup(5);
+      await u.applied('Moss', Promise.resolve({ ok: true, rev: 5, can_undo: true }));
+      expect(u.shown).toBe('Moss');
+      expect(u.canUndo).toBe(true);
+      expect(await u.undo()).toMatchObject({ ok: true });
+      expect(calls).toEqual([5]);
+      expect(u.shown).toBeNull();
+      // A later edit (any device, any kind) moves the revision on: the offer goes.
+      await u.applied('Paper', Promise.resolve({ ok: true, rev: 6, can_undo: true }));
+      state.rev = 7;
+      u.seen(7);
+      expect(u.shown).toBeNull();
+      expect(await u.undo()).toBeNull();
+      expect(calls).toEqual([5]);
+    });
+
+    it('closed_or_superseded_before_the_answer_shows_nothing', async () => {
+      const { u, calls } = undoSetup(5);
+      let answer!: (r: { ok: boolean; rev?: number; can_undo: boolean }) => void;
+      const p = u.applied('Moss', new Promise((r) => (answer = r)));
+      u.drop(); // the sheet closed, or another change was made
+      answer({ ok: true, rev: 5, can_undo: true });
+      await p;
+      expect(u.shown).toBeNull();
+      // Even if rev matches, nothing to undo was offered.
+      expect(await u.undo()).toBeNull();
+      expect(calls).toEqual([]);
+    });
+
+    it('rev_moved_since_the_preset_refuses_undo', async () => {
+      const { u, state, calls } = undoSetup(5);
+      await u.applied('Moss', Promise.resolve({ ok: true, rev: 5, can_undo: true }));
+      state.rev = 6; // a card move landed, its snapshot not yet seen
+      expect(u.canUndo).toBe(false);
+      expect(await u.undo()).toBeNull();
+      expect(calls).toEqual([]);
+      expect(u.shown).toBeNull();
+    });
   });
 });
