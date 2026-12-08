@@ -37,6 +37,7 @@ qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 tray-icon = "0.28.0"
 mdns-sd = "0.22.1"
 if-addrs = "0.15"
+futures-util = "0.3.34"
 
 [features]
 # Exposes RecordingBackend to integration tests.
@@ -44,7 +45,6 @@ test-util = []
 
 [dev-dependencies]
 tessel-host = { path = ".", features = ["test-util"] }
-futures-util = "0.3.34"
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 tokio-tungstenite = "0.26"

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  apiUrl, clearHost, displayHost, getHost, HOST_KEY, isApp, normalizeHost, parsePairUrl, setHost, wsUrl,
+  apiUrl, clearHost, displayHost, getHost, HOST_KEY, isApp, mediaUrl, normalizeHost, parsePairUrl, setHost, wsUrl,
 } from './host';
 
 function memStorage() {
@@ -120,5 +120,25 @@ describe('app mode', () => {
     clearHost();
     expect(getHost()).toBe('');
     expect(localStorage.getItem(HOST_KEY)).toBeNull();
+  });
+});
+
+describe('mediaUrl', () => {
+  const file = `${'a'.repeat(64)}.jpg`;
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is relative in the browser, with the token', () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('localStorage', memStorage());
+    localStorage.setItem('tessel.token', 'tok en');
+    expect(mediaUrl(file)).toBe(`/media/${file}?token=tok%20en`);
+  });
+
+  it('is absolute in the app, with the token', () => {
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    vi.stubGlobal('localStorage', memStorage());
+    setHost('192.168.1.5');
+    localStorage.setItem('tessel.token', 'abc');
+    expect(mediaUrl(file)).toBe(`http://192.168.1.5:7420/media/${file}?token=abc`);
   });
 });

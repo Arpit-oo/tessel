@@ -1,3 +1,5 @@
+import { TOKEN_KEY } from './ws';
+
 /**
  * Where the host lives. In the browser the client is served by the host itself, so every URL is
  * relative. In the Tessel app (Tauri) the client is loaded from `http://tauri.localhost` and talks
@@ -80,4 +82,25 @@ export function parsePairUrl(text: string): { host: string; code: string } | nul
   if (!code) return null;
   const host = normalizeHost(s);
   return host ? { host, code } : null;
+}
+
+/** URL of an uploaded image (`<sha256>.<ext>` as stored in the config), with this device's token. */
+export function mediaUrl(file: string): string {
+  const token = localStorage.getItem(TOKEN_KEY) ?? '';
+  return apiUrl(`/media/${encodeURIComponent(file)}?token=${encodeURIComponent(token)}`);
+}
+
+/** Upload an image (JPEG/PNG/WebP, up to 15 MB) and resolve to the stored file name for the config. */
+export async function uploadMedia(blob: Blob): Promise<string> {
+  const token = localStorage.getItem(TOKEN_KEY) ?? '';
+  const r = await fetch(apiUrl(`/api/media?token=${encodeURIComponent(token)}`), {
+    method: 'POST',
+    headers: { 'content-type': blob.type || 'application/octet-stream' },
+    body: blob,
+  });
+  if (r.status === 413) throw new Error('Image is over 15 MB.');
+  if (r.status === 415) throw new Error('Only JPEG, PNG or WebP images.');
+  if (r.status === 401) throw new Error('This device is not paired.');
+  if (!r.ok) throw new Error(`Upload failed (${r.status}).`);
+  return (await r.json()).file as string;
 }

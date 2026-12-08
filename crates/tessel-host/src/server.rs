@@ -171,6 +171,9 @@ pub fn lan_router(st: Shared) -> Router {
         .route("/api/whoami", get(whoami))
         .route("/api/unpair", post(unpair))
         .route("/ws", get(ws_handler))
+        // The 15 MB upload limit is enforced inside the handler, so no other route is affected.
+        .route("/api/media", post(crate::media::upload))
+        .route("/media/{name}", get(crate::media::serve))
         // Unknown API paths are 404, not the client's SPA fallback.
         .route("/api/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
         .route("/hooks/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
