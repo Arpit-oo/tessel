@@ -133,6 +133,20 @@ async fn loopback_asset(axum::extract::Path(path): axum::extract::Path<String>) 
     crate::embed::file(&format!("assets/{path}")).unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
+/// Origins of the Tessel Android app's webview (Tauri v2: `http://tauri.localhost` with
+/// `useHttpsScheme` off, `https://` with it on, `tauri://localhost` on other platforms).
+pub const APP_ORIGINS: [&str; 3] = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"];
+
+/// CORS for the app, which loads the client from its own origin and calls the LAN host by absolute
+/// URL. Not a security boundary: every API still needs the device token (or the pairing code).
+fn app_cors() -> tower_http::cors::CorsLayer {
+    use axum::http::{HeaderValue, Method};
+    tower_http::cors::CorsLayer::new()
+        .allow_origin(APP_ORIGINS.map(HeaderValue::from_static))
+        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+        .allow_headers([header::CONTENT_TYPE])
+}
+
 pub fn lan_router(st: Shared) -> Router {
     let r = Router::new()
         .route("/api/pair", post(pair))
@@ -142,7 +156,7 @@ pub fn lan_router(st: Shared) -> Router {
         .route("/api/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
         .route("/hooks/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
         .with_state(st.clone());
-    crate::embed::with_client(r, st.client_dir.as_ref())
+    crate::embed::with_client(r, st.client_dir.as_ref()).layer(app_cors())
 }
 
 /// Status hook: update the session store. Fire-and-forget for the hook.
