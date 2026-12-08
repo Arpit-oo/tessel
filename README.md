@@ -28,8 +28,8 @@
 <td width="33%" valign="top">
 
 **Claude Code approvals**<br>
-Permission prompts show up as cards. Deny with a tap, Allow with a hold. Locked tablet? Answer
-from the notification.
+Permission prompts show up as cards. Deny with a tap; `Bash` and other command tools need a hold
+to Allow. Locked tablet? Answer from the notification <sub>(new in M3)</sub>.
 
 </td>
 <td width="33%" valign="top">
@@ -43,7 +43,7 @@ you focus an app.
 
 **Live widgets**<br>
 Dot-matrix clock and timer, now playing, audio visualizer, volume, and CPU/RAM/GPU gauges with a
-Processes sheet and End task.
+Processes sheet and End task. GPU load and temperature gauges need an NVIDIA GPU.
 
 </td>
 </tr>
@@ -80,7 +80,7 @@ The same editor in your PC browser, with mouse and keyboard, for any paired devi
 </td>
 <td valign="top">
 
-**Encrypted and pinned**<br>
+**Encrypted and pinned** <sub>(new in M3)</sub><br>
 The app talks to your PC over TLS pinned to the PC's key from the QR code, and finds the PC
 again by mDNS when its IP changes.
 
@@ -141,7 +141,7 @@ No app? Any phone or tablet browser on the same Wi-Fi works as a deck at `http:/
 1. Put the tablet on the same Wi-Fi as the PC.
 2. On the PC, choose **Pair a device** from the Tessel tray icon. A page with a QR code and a
    6-digit code opens.
-3. In the app, tap **Scan QR** and point it at the code. That's it: the deck appears.
+3. In the app, tap **Scan QR code** and point it at the code. That's it: the deck appears.
 
 Prefer a cable? Connect the tablet over USB, run `adb reverse tcp:7420 tcp:7420`, tap **USB** on
 the connect screen and type the code. Details and fixes in
@@ -162,11 +162,11 @@ tessel install-hooks
 permission prompts then appear on the deck's Agents screen.
 
 - **Deny** is one tap.
-- **Allow** is one tap for reading and editing tools. `Bash` and anything else that can run
-  commands needs a 600 ms hold.
-- **Tablet locked or app in the background?** A notification with Allow and Deny appears. Read and
-  edit tools can be allowed from the lock screen. `Bash`-class requests open the app so you unlock
-  and hold. The host enforces this rule too.
+- **Allow** is one tap for `Read`, `Glob`, `Grep`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`,
+  `WebFetch` and `WebSearch`. Every other tool, including `Bash`, needs a 600 ms hold.
+- **Tablet locked or app in the background?** <sub>(new in M3)</sub> A notification with Allow
+  and Deny appears. The one-tap tools above can be allowed from the lock screen. Hold-class
+  requests such as `Bash` open the app so you unlock and hold. The host enforces this rule too.
 - If no device is connected, or Tessel isn't running, Claude Code falls back to its normal
   terminal prompt. Tessel never allows anything on its own.
 
@@ -183,7 +183,7 @@ The lyrics screen and the lyrics card are drawn by
 used as a git submodule and not forked.
 
 - 11 styles. **Fisheye** and **Texting** are featured; the others are Constellation, Garden,
-  Codestyle, Brat, Zine, Riso, Riot, Typewriter and Karaoke.
+  Code, Brat, Zine, Riso, Riot, Typewriter and Karaoke.
 - Backdrops: frosted album art, film grain, cinematic, ambient, sky, gradient and more, with an
   edge glow in the album's colours.
 - Lyrics come from [LRCLIB](https://lrclib.net). The host sends the track's artist, title, album and
@@ -204,8 +204,8 @@ Tap the palette on the deck (or use the PC settings window):
 - **Cards:** glass, solid, outline or minimal; corner radius, gaps, opacity, blur and icon size.
 - **Fonts:** Plus Jakarta Sans, DM Sans, Space Grotesk, JetBrains Mono.
 - **Accent:** any colour, or taken from the album art.
-- **Wallpapers:** colour, gradient, your photo, live Aurora, Orbs or Grain, or the album art
-  (drifting, frosted, grain, cinematic or ambient).
+- **Wallpapers:** colour, gradient, photo, live Aurora, Orbs or Grain, or the album art
+  (drift, frosted, film grain, cinematic or ambient).
 - Apply a look to every device or just this one. A quality governor steps effects down on a slow
   GPU.
 
@@ -220,7 +220,7 @@ More: [Customise guide](docs/guide/customise.md) and [Editing guide](docs/guide/
 **Pairing a device gives it control of your PC.** A paired device can set a card to launch any
 program or type any text, then press it. Treat it like handing over your keyboard.
 
-- **The app** connects over TLS on port 7443, pinned to the PC's key from the QR code. If you pair
+- **The app** <sub>(new in M3)</sub> connects over TLS on port 7443, pinned to the PC's key from the QR code. If you pair
   by typing an address instead, the app pins the key the PC sends on that first contact.
 - **Browser decks** use plain HTTP on port 7420, and their key travels in the open. Use them only
   on a Wi-Fi network you trust. **USB mode** keeps traffic off the Wi-Fi.
@@ -264,7 +264,8 @@ The Android app needs JDK 17, the Android SDK and NDK 27. See
 
 - [x] Deck, hotkeys, apps, media, widgets, auto-switching profiles
 - [x] In-app editor, PC settings window, Customise
-- [x] Lock-screen approvals, pinned TLS, mDNS re-find, small APK
+- [x] Small signed APK
+- [ ] Lock-screen approvals, pinned TLS and mDNS re-find: built in M3, device test pending
 - [x] Lyrics from Bountiful Lyrics
 - [ ] First release: `tessel.exe` and the APK on the Releases page
 - [ ] Grout (the mascot) in the app: launcher icon, loading and empty screens

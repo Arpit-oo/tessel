@@ -30,7 +30,7 @@ your Claude Code sessions and what each one is doing.
 
 ## Answer from the lock screen
 
-When the tablet is locked or the app is in the background, a notification with **Allow** and
+New in M3; still being tested on devices. When the tablet is locked or the app is in the background, a notification with **Allow** and
 **Deny** appears (Android asks for notification permission the first time).
 
 - **Deny** always works from the notification.

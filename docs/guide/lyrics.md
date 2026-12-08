@@ -18,7 +18,7 @@ Tessel uses its core package unchanged, as a git submodule in `vendor/bountiful-
 
 Tap **Look** on the Lyrics screen. The look is saved per device.
 
-- **Style:** Fisheye and Texting are featured at the top. Then Constellation, Garden, Codestyle,
+- **Style:** Fisheye and Texting are featured at the top. Then Constellation, Garden, Code,
   Brat, Zine, Riso, Riot, Typewriter and Karaoke (11 in all).
 - **Backdrop:** Best for style, frosted art, film grain, cinematic, ambient, gradient, cover,
   night sky or black.

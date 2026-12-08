@@ -50,8 +50,9 @@ sets the level (default `warn,tessel=info`).
 ## Pair the app
 
 1. Choose **Pair a device** from the tray. The pair page shows a QR code and a 6-digit code.
-2. Open the Tessel app and tap **Scan QR**. Point the camera at the code.
-3. The deck appears. The app now talks to the PC over TLS pinned to the key in the QR code.
+2. Open the Tessel app and tap **Scan QR code**. Point the camera at the code.
+3. The deck appears. The app now talks to the PC over TLS pinned to the key in the QR code
+   (new in M3).
 
 Other ways in, on the app's connect screen:
 
@@ -75,7 +76,7 @@ In Chrome, **Add to Home screen** gives a full-screen deck.
 
 ## Unpair
 
-Tap **Unpair** in the device's Settings (the gear). For a lost device, delete its entry in
+Tap **Unpair this device** in the device's Settings (the gear). For a lost device, delete its entry in
 `%APPDATA%\Tessel\devices.toml`.
 
 ## Next

@@ -34,7 +34,7 @@ can then change any of them.
 ## Wallpapers
 
 - None, a colour or a gradient.
-- **Your photo** (the Android photo picker), with blur and saturation.
+- **Photo** (your own picture, from the Android photo picker), with blur and saturation.
 - **Live:** Aurora, Orbs or Grain.
 - **Album art:** drift, frosted, film grain, cinematic or ambient.
 
@@ -45,4 +45,4 @@ can then change any of them.
 **Auto** keeps full looks and steps down by itself when frames drop. **Best looks** always runs at
 full quality. **Smooth** uses a lighter live wallpaper and blur. This is stored per tablet.
 
-Hold the preview in Customise to peek at the deck behind the sheet.
+Hold **Peek** in Customise to see the deck behind the sheet.

@@ -22,7 +22,7 @@ Tap the **pencil** (top right) to enter edit mode.
 ### Shared or device-only pages
 
 A page can be shared by every device, or copied for one tablet only. In edit mode, the page menu
-has **Make a copy for this tablet** and **Use the shared page**. Deleting a shared page asks
+has **Make a copy for** *(device name)* and **Use the shared page**. Deleting a shared page asks
 whether to delete it for all devices.
 
 ### What a card can do
@@ -39,7 +39,9 @@ Don't put passwords in "Type text" cards: every paired device can read every car
 ### Widgets
 
 Clock (dot-matrix or flip) with a timer view, now playing, audio visualizer, volume, gauges (CPU,
-RAM, GPU, GPU temperature, network) and lyrics. Tap a gauge to open **Processes**: a sortable
+RAM, GPU, GPU temperature, network) and lyrics. The GPU load and temperature gauges and the GPU
+model/VRAM line need an NVIDIA GPU (read through NVML); without one they are hidden. The per-process
+GPU column in Processes uses Windows' own GPU counters, so it works on any GPU. Tap a gauge to open **Processes**: a sortable
 table where you can **hold End task** to end a process. Protected system processes can't be
 ended.
 
