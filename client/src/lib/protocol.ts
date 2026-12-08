@@ -38,7 +38,8 @@ export interface Wallpaper {
 }
 export interface WallpaperSet { landscape: Wallpaper; portrait: Wallpaper }
 export type Scope = 'shared' | 'device';
-export interface PageInfo { key: string; name: string; scope: Scope }
+/** `shared`: a shared page with this key exists (a device copy of it can go back to shared). */
+export interface PageInfo { key: string; name: string; scope: Scope; shared: boolean }
 export interface Grid { cols: number; rows: number }
 export interface TileStyle {
   bg: string | null;
@@ -95,6 +96,8 @@ export interface Snapshot {
   screen: 'deck' | 'agents';
   banners: Banner[];
   agents_badge: number;
+  /** This device has an edit it could undo (the host keeps the history across sessions). */
+  can_undo: boolean;
   server_time_ms: number;
 }
 

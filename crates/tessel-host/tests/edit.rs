@@ -515,3 +515,37 @@ async fn edit_over_ws_replies() {
     assert_eq!((r["ok"].as_bool(), r["can_undo"].as_bool()), (Some(true), Some(false)), "{r}");
 }
 
+
+#[tokio::test]
+async fn snapshot_carries_can_undo_and_shared_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    copy_dir(&fixture("basic"), dir.path());
+    let h = tessel_host::server::spawn_test(dir.path()).await;
+    let (_, token) = h.state.devices.add("Tab").unwrap();
+    let url = format!("ws://{}/ws?token={token}", h.lan);
+    let msg = |v: Value| Message::Text(v.to_string().into());
+    let (mut ws, _) = tokio_tungstenite::connect_async(url.as_str()).await.unwrap();
+    let s = recv(&mut ws, "snapshot").await;
+    assert_eq!(s["can_undo"].as_bool(), Some(false), "{s}");
+    assert!(s["pages"].as_array().unwrap().iter().all(|p| p["shared"] == true), "{s}");
+
+    // Make a device copy of home, plus a page only this tablet has.
+    let rev = s["rev"].as_u64().unwrap();
+    ws.send(msg(json!({"t":"edit","rev":rev,"op":{"op":"fork_page","profile":"home"}}))).await.unwrap();
+    let r = recv(&mut ws, "edit_result").await;
+    assert_eq!(r["ok"].as_bool(), Some(true), "{r}");
+    let rev = r["rev"].as_u64().unwrap();
+    ws.send(msg(json!({"t":"edit","rev":rev,"op":{"op":"add_page","name":"Solo","device_only":true}}))).await.unwrap();
+    assert_eq!(recv(&mut ws, "edit_result").await["ok"].as_bool(), Some(true));
+    drop(ws);
+
+    // A fresh connection (app restarted) learns at once that it can undo.
+    let (mut ws, _) = tokio_tungstenite::connect_async(url.as_str()).await.unwrap();
+    let s = recv(&mut ws, "snapshot").await;
+    assert_eq!(s["can_undo"].as_bool(), Some(true), "{s}");
+    let page = |k: &str| s["pages"].as_array().unwrap().iter().find(|p| p["key"] == k).cloned().unwrap();
+    // The device copy of a shared page can go back to shared; the device-only page cannot.
+    assert_eq!((page("home")["scope"].as_str(), page("home")["shared"].as_bool()), (Some("device"), Some(true)));
+    assert_eq!((page("solo")["scope"].as_str(), page("solo")["shared"].as_bool()), (Some("device"), Some(false)));
+    assert_eq!(page("media")["shared"].as_bool(), Some(true));
+}

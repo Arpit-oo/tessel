@@ -16,7 +16,8 @@ export type { EditOp, EditResult, EditTarget };
 /** Host reply when this device's last edit was changed since (by hand or by another device). */
 export const CANT_UNDO = "Changed elsewhere — can't undo";
 const NOTHING_TO_UNDO = 'Nothing to undo';
-const LOST = 'Lost the connection to your PC — try again';
+export const LOST = 'Not connected to your PC — try again';
+export const BUSY = 'Still saving your last change — try again';
 
 export function targetOf(snap: Pick<Snapshot, 'profile' | 'path'>, orientation: Orientation): EditTarget {
   return { profile: snap.profile, orientation, folder: [...snap.path] };
@@ -55,31 +56,38 @@ interface Waiting {
   quiet: boolean;
 }
 
+/**
+ * One request at a time: every edit path (drags, steppers, page sheets, undo) goes through
+ * `request`, which refuses at once while another is in flight or its snapshot is pending, and
+ * when the socket can't take the message — so an answer always belongs to the request it resolves.
+ */
 export class Editor {
+  /** Revisions are per connection: the host counts from 1 again after a restart. */
   private snapRev = 0;
   private resultRev = 0;
   private waiting: Waiting[] = [];
-  /** `null` = not told yet (the host may hold edits from an earlier session). */
-  private hostCanUndo: boolean | null = null;
-  /** Edits made this session that an undo would take back, newest last. */
+  /** From the snapshot and every result: this device has an edit it could undo. */
+  private hostCanUndo = false;
+  /** Edits made on this connection that an undo would take back, newest last. */
   private done: EditOp[] = [];
   private undone: EditOp[] = [];
   /** Called after every state change (for a reactive mirror). */
   onchange: (() => void) | null = null;
 
-  constructor(private opts: { send: (m: ClientMsg) => void; onError: (msg: string) => void }) {}
+  /** `send` returns false when the socket is not open (the message went nowhere). */
+  constructor(private opts: { send: (m: ClientMsg) => boolean; onError: (msg: string) => void }) {}
 
   get rev(): number {
     return Math.max(this.snapRev, this.resultRev);
   }
 
-  /** No edit in flight and the snapshot after the last one has arrived. */
+  /** A snapshot is in, nothing is in flight, and the snapshot after the last edit has arrived. */
   get ready(): boolean {
-    return this.waiting.length === 0 && this.snapRev >= this.resultRev;
+    return this.snapRev > 0 && this.waiting.length === 0 && this.snapRev >= this.resultRev;
   }
 
   get canUndo(): boolean {
-    return this.ready && this.hostCanUndo !== false;
+    return this.ready && this.hostCanUndo;
   }
 
   get canRedo(): boolean {
@@ -91,8 +99,9 @@ export class Editor {
     return rev == null || this.snapRev >= rev;
   }
 
-  onSnapshot(rev: number): void {
+  onSnapshot(rev: number, canUndo: boolean): void {
     if (rev > this.snapRev) this.snapRev = rev;
+    this.hostCanUndo = canUndo;
     this.onchange?.();
   }
 
@@ -116,20 +125,40 @@ export class Editor {
     w?.resolve(r);
   }
 
-  /** The socket closed: what was waiting will never be answered. */
+  /**
+   * The connection changed (closed, or a new one opened): nothing sent before will be answered,
+   * and the next snapshot starts the revision again (a restarted host counts from 1). Redo goes
+   * too — it re-sends ops against a config that may have moved on.
+   */
   disconnected(): void {
     const w = this.waiting;
     this.waiting = [];
-    // A reconnect brings a fresh snapshot; don't wait for one from before.
-    this.resultRev = Math.min(this.resultRev, this.snapRev);
-    for (const x of w) x.resolve({ ok: false, msg: LOST, can_undo: this.hostCanUndo ?? true });
+    this.snapRev = 0;
+    this.resultRev = 0;
+    this.hostCanUndo = false;
+    this.done = [];
+    this.undone = [];
+    for (const x of w) x.resolve({ ok: false, msg: LOST, can_undo: false });
     this.onchange?.();
   }
 
+  /** Leaving edit mode or the page: redo would re-send an op for somewhere else. */
+  clearRedo(): void {
+    if (this.undone.length === 0) return;
+    this.undone = [];
+    this.onchange?.();
+  }
+
+  private fail(msg: string, quiet: boolean): Promise<EditResult> {
+    if (!quiet) this.opts.onError(msg);
+    return Promise.resolve({ ok: false, msg, can_undo: this.hostCanUndo });
+  }
+
   private request(m: ClientMsg, kind: Waiting['kind'], op: EditOp | null, quiet = false): Promise<EditResult> {
+    if (!this.ready) return this.fail(this.snapRev === 0 ? LOST : BUSY, quiet);
+    if (!this.opts.send(m)) return this.fail(LOST, quiet);
     return new Promise((resolve) => {
       this.waiting.push({ resolve, kind, op, quiet });
-      this.opts.send(m);
       this.onchange?.();
     });
   }
@@ -144,8 +173,11 @@ export class Editor {
   }
 
   redo(): Promise<EditResult> {
-    const op = this.undone.pop();
-    if (!op) return Promise.resolve({ ok: false, msg: 'Nothing to redo', can_undo: this.hostCanUndo ?? true });
-    return this.request({ t: 'edit', rev: this.rev, op }, 'redo', op);
+    const op = this.undone.at(-1);
+    if (!op) return this.fail('Nothing to redo', false);
+    const p = this.request({ t: 'edit', rev: this.rev, op }, 'redo', op);
+    // Only a redo that went out leaves the stack (a refused-before-sending one can be retried).
+    if (this.waiting.at(-1)?.op === op) this.undone.pop();
+    return p;
   }
 }

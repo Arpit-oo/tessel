@@ -45,7 +45,7 @@
   let toastSeq = 0;
 
   let sock: DeckSocket | null = null;
-  const send = (m: ClientMsg) => sock?.send(m);
+  const send = (m: ClientMsg) => sock?.send(m) ?? false;
   const nav = (cmd: NavCmd) => send({ t: 'nav', cmd });
 
   function toast(level: string, text: string) {
@@ -61,6 +61,13 @@
   let edit = $state(editState());
   editor.onchange = () => (edit = editState());
 
+  function stopEditing() {
+    editing = false;
+    editor.clearRedo();
+  }
+  // The host can take the deck away (agents screen): edit mode ends rather than coming back.
+  $effect(() => { if (editing && snap && snap.screen !== 'deck') stopEditing(); });
+
   function onMessage(m: ServerMsg) {
     switch (m.t) {
       case 'snapshot': {
@@ -69,7 +76,7 @@
         hostClock.offset = offset;
         live.retain([...levelTiles(s).filter((t) => t.widget).map((t) => t.id), NOW_PLAYING_FEED]);
         snap = s;
-        editor.onSnapshot(s.rev);
+        editor.onSnapshot(s.rev, s.can_undo);
         break;
       }
       case 'edit_result': {
@@ -105,14 +112,16 @@
       onMessage,
       onBinary: ingestBinary,
       onStatus: (st) => {
+        // A new or lost connection: nothing sent before will be answered, and a restarted host
+        // (or another PC) counts revisions from 1 again.
+        editor.disconnected();
         status = st;
-        // Whatever was sent on the old socket will never be answered.
-        if (st !== 'open') editor.disconnected();
       },
       // Drop the token only: in the app the host stays, so pairing again needs just a new code.
       onUnauthorized: () => {
         localStorage.removeItem(TOKEN_KEY);
         snap = null;
+        editing = false;
         pairNotice = 'This device is no longer paired. Enter a new code.';
         token = null;
       },
@@ -310,7 +319,7 @@
       <p>{status === 'reconnecting' ? 'Waiting for your PC…' : 'Connecting…'}</p>
     </div>
   {:else if editing && snap.screen === 'deck'}
-    <EditDeck {snap} {viewport} {editor} {edit} {send} ondone={() => (editing = false)} />
+    <EditDeck {snap} {viewport} {editor} {edit} {send} ondone={stopEditing} />
   {:else}
     <TopBar
       profileName={snap.profile_name}

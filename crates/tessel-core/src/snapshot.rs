@@ -60,6 +60,8 @@ pub struct PageInfo {
     pub key: String,
     pub name: String,
     pub scope: Scope,
+    /// A shared page with this key exists (for a device copy: it can go back to shared).
+    pub shared: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,6 +92,8 @@ pub struct Snapshot {
     pub screen: Screen,
     pub banners: Vec<Banner>,
     pub agents_badge: u32,
+    /// This device has an edit it could undo. Set by the host (it keeps the history); `false` here.
+    pub can_undo: bool,
     /// Wall clock at build time; ignored by `==` so it never forces a re-broadcast.
     pub server_time_ms: u64,
 }
@@ -103,6 +107,7 @@ impl PartialEq for Snapshot {
             && self.profile == o.profile && self.profile_name == o.profile_name
             && self.path == o.path && self.locked == o.locked && self.screen == o.screen
             && self.banners == o.banners && self.agents_badge == o.agents_badge
+            && self.can_undo == o.can_undo
     }
 }
 
@@ -183,7 +188,8 @@ fn pages(cfg: &Config, device: &str) -> Vec<PageInfo> {
     let shared = cfg.profiles.iter().map(|(k, p)| (k, p, Scope::Shared));
     let own = cfg.device_profiles.get(device).into_iter().flatten().map(|(k, p)| (k, p, Scope::Device));
     for (k, p, scope) in shared.chain(own) {
-        all.insert(k, PageInfo { key: k.clone(), name: p.name.clone(), scope });
+        let shared = cfg.profiles.contains_key(k);
+        all.insert(k, PageInfo { key: k.clone(), name: p.name.clone(), scope, shared });
     }
     all.into_values().collect()
 }
@@ -246,6 +252,7 @@ pub fn build_snapshot(
         screen: nav.screen,
         banners: banners.to_vec(),
         agents_badge,
+        can_undo: false,
         server_time_ms: now_ms(),
     }
 }

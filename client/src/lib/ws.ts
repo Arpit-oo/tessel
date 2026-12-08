@@ -25,7 +25,8 @@ export interface DeckHandlers {
 }
 
 export interface DeckSocket {
-  send(msg: ClientMsg): void;
+  /** `false` when the socket is not open and the message was dropped. */
+  send(msg: ClientMsg): boolean;
   close(): void;
 }
 
@@ -113,7 +114,9 @@ export function connectDeck(token: string, h: DeckHandlers): DeckSocket {
 
   return {
     send(msg) {
-      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+      if (ws?.readyState !== WebSocket.OPEN) return false;
+      ws.send(JSON.stringify(msg));
+      return true;
     },
     close() {
       closed = true;

@@ -9,12 +9,14 @@
 
   const MAX_CELLS = 12;
 
-  let { pageName, path, orientation, scope, grid, canUndo, canRedo, busy, onscope, ongrid, onundo, onredo, ondone, oncrumb }: {
+  let { pageName, path, orientation, scope, canShare = true, grid, canUndo, canRedo, busy, onscope, ongrid, onundo, onredo, ondone, oncrumb }: {
     pageName: string;
     /** Folder ids below the page. */
     path: string[];
     orientation: Orientation;
     scope: Scope;
+    /** A device-only page that was never shared has no shared version to go back to. */
+    canShare?: boolean;
     /** Grid of the layout being edited (this orientation). */
     grid: Grid;
     canUndo: boolean;
@@ -49,7 +51,13 @@
 
   <div class="tools">
     <div class="seg" role="radiogroup" aria-label="Who sees this page">
-      <button role="radio" aria-checked={scope === 'shared'} onclick={() => scope !== 'shared' && onscope('shared')}>
+      <button
+        role="radio"
+        aria-checked={scope === 'shared'}
+        disabled={!canShare}
+        title={canShare ? undefined : 'This page only exists on this tablet'}
+        onclick={() => scope !== 'shared' && onscope('shared')}
+      >
         <Icon node={ui.Globe} size={17} />All devices
       </button>
       <button role="radio" aria-checked={scope === 'device'} onclick={() => scope !== 'device' && onscope('device')}>
@@ -150,6 +158,7 @@
     color: var(--muted);
     transition: background-color 220ms var(--ease-out), color 220ms var(--ease-out);
   }
+  .seg button:disabled { opacity: 0.4; }
   .seg button[aria-checked='true'] { color: var(--text); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-2); }
   .seg button[aria-checked='true'] :global(svg) { color: var(--accent-ink); }
 

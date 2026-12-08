@@ -295,6 +295,8 @@
   let calm = $state(false);
   $effect(() => {
     void levelKey;
+    // Redo re-sends an op for a page and layout: only offer it where it was made.
+    editor.clearRedo();
     unlisten();
     drag = null;
     pending = null;
@@ -322,24 +324,37 @@
     for (let i = depth; i < snap.path.length; i++) nav('back');
   }
 
-  let confirmBox = $state<{ title: string; body: string; yes: string; danger: boolean; run: () => Promise<EditResult> } | null>(null);
-  let confirmBusy = $state(false);
+  /** A confirm sheet: a question and one or more ways to answer it (plus Cancel). */
+  type Choice = { label: string; danger: boolean; run: () => Promise<EditResult> };
+  let confirmBox = $state<{ title: string; body: string; choices: Choice[] } | null>(null);
+  let confirmBusy = $state<string | null>(null);
   let confirmError = $state<string | null>(null);
 
   function ask(c: NonNullable<typeof confirmBox>) {
     confirmBox = c;
+    confirmBusy = null;
     confirmError = null;
   }
-  async function confirmYes() {
-    if (!confirmBox || confirmBusy) return;
-    confirmBusy = true;
-    const r = await confirmBox.run();
-    confirmBusy = false;
+  /** Always closable: an answer that arrives after the sheet is gone is simply dropped here. */
+  function closeConfirm() {
+    confirmBox = null;
+    confirmBusy = null;
+  }
+  async function choose(c: Choice) {
+    const box = confirmBox;
+    if (!box || confirmBusy) return;
+    confirmBusy = c.label;
+    confirmError = null;
+    const r = await c.run();
+    if (confirmBox !== box) return;
+    confirmBusy = null;
     if (r.ok) confirmBox = null;
     else confirmError = r.msg ?? 'That didn’t work';
   }
 
   const pageName = $derived(snap.profile_name || snap.profile);
+  /** This page's entry: whether a shared page by its key exists. */
+  const page = $derived(snap.pages.find((p) => p.key === snap.profile));
 
   function askScope(to: Scope) {
     const key = snap.profile;
@@ -347,32 +362,45 @@
       ask({
         title: 'Only this tablet',
         body: `Make “${pageName}” this tablet’s own copy? From now on, changes you make here stay on this tablet, and changes made on other devices won’t show up here.`,
-        yes: 'Make a copy for this tablet',
-        danger: false,
-        run: () => editor.sendEdit(ops.forkPage(key), { quiet: true }),
+        choices: [{ label: 'Make a copy for this tablet', danger: false, run: () => editor.sendEdit(ops.forkPage(key), { quiet: true }) }],
       });
     else
       ask({
         title: 'Back to all devices',
         body: `Use the shared “${pageName}” again? This tablet’s own copy, and every change made in it, will be deleted.`,
-        yes: 'Use the shared page',
-        danger: true,
-        run: () => editor.sendEdit(ops.unforkPage(key), { quiet: true }),
+        choices: [{ label: 'Use the shared page', danger: true, run: () => editor.sendEdit(ops.unforkPage(key), { quiet: true }) }],
       });
   }
 
   function askDelete(p: PageInfo) {
     const name = p.name || p.key;
-    const shared = p.scope === 'shared';
-    ask({
-      title: shared ? 'Delete for all devices?' : 'Delete this page?',
-      body: shared
-        ? `“${name}” and all its cards will be deleted on every device that shows it.`
-        : `“${name}” and all its cards will be deleted. If other devices share a page by this name, it is deleted for them too.`,
-      yes: shared ? 'Delete for all devices' : 'Delete page',
+    const deleteAll: Choice = {
+      label: 'Delete for all devices',
       danger: true,
       run: () => editor.sendEdit(ops.deletePage(p.key), { quiet: true }),
-    });
+    };
+    if (p.scope === 'shared')
+      ask({
+        title: 'Delete for all devices?',
+        body: `“${name}” and all its cards will be deleted on every device that shows it.`,
+        choices: [deleteAll],
+      });
+    else if (p.shared)
+      // This tablet's copy of a shared page: drop just the copy, or the page everywhere.
+      ask({
+        title: `Delete “${name}”?`,
+        body: `This tablet has its own copy of “${name}”, and the page is also shared with your other devices. Go back to the shared version to drop only this tablet’s copy, or delete the page everywhere.`,
+        choices: [
+          { label: 'Back to shared version', danger: false, run: () => editor.sendEdit(ops.unforkPage(p.key), { quiet: true }) },
+          deleteAll,
+        ],
+      });
+    else
+      ask({
+        title: 'Delete this page?',
+        body: `“${name}” is only on this tablet. It and all its cards will be deleted.`,
+        choices: [{ label: 'Delete page', danger: true, run: () => editor.sendEdit(ops.deletePage(p.key), { quiet: true }) }],
+      });
   }
 
   /** After adding a page: the page keys before it, so the new one can be opened when it shows up. */
@@ -409,9 +437,10 @@
     path={snap.path}
     orientation={layout.orientation}
     scope={snap.scope}
+    canShare={snap.scope === 'shared' || (page?.shared ?? true)}
     grid={layout.grid}
-    canUndo={edit.canUndo}
-    canRedo={edit.canRedo}
+    canUndo={edit.canUndo && drag == null}
+    canRedo={edit.canRedo && drag == null}
     busy={!edit.ready}
     onscope={askScope}
     ongrid={setGrid}
@@ -520,14 +549,16 @@
   </div>
 {/if}
 
-<Sheet open={confirmBox != null} title={confirmBox?.title ?? ''} onclose={() => { if (!confirmBusy) confirmBox = null; }}>
+<Sheet open={confirmBox != null} title={confirmBox?.title ?? ''} onclose={closeConfirm}>
   <p class="msg">{confirmBox?.body}</p>
   {#if confirmError}<p class="err" role="alert">{confirmError}</p>{/if}
   <div class="actions">
-    <button class="btn" onclick={() => (confirmBox = null)} disabled={confirmBusy}>Cancel</button>
-    <button class="btn" class:danger={confirmBox?.danger} class:primary={!confirmBox?.danger} onclick={confirmYes} disabled={confirmBusy}>
-      {confirmBusy ? 'Working…' : confirmBox?.yes}
-    </button>
+    <button class="btn" onclick={closeConfirm}>Cancel</button>
+    {#each confirmBox?.choices ?? [] as c (c.label)}
+      <button class="btn" class:danger={c.danger} class:primary={!c.danger} onclick={() => choose(c)} disabled={confirmBusy != null}>
+        {confirmBusy === c.label ? 'Working…' : c.label}
+      </button>
+    {/each}
   </div>
 </Sheet>
 

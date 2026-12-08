@@ -40,15 +40,25 @@
   }
   $effect(() => { if (sheet) queueMicrotask(() => input?.focus()); });
 
+  /** Always closable: an answer for a sheet that's gone is dropped. */
+  function close() {
+    sheet = null;
+    busy = false;
+  }
+
   async function submit(e: Event) {
     e.preventDefault();
-    if (!sheet || busy) return;
+    const mine = sheet;
+    if (!mine || busy) return;
     const n = name.trim();
     if (!n) { error = 'A page needs a name'; return; }
     busy = true;
-    error = sheet.mode === 'add' ? await onadd(n, deviceOnly) : await onrename(sheet.page.key, n);
+    error = null;
+    const err = mine.mode === 'add' ? await onadd(n, deviceOnly) : await onrename(mine.page.key, n);
+    if (sheet !== mine) return;
     busy = false;
-    if (!error) sheet = null;
+    error = err;
+    if (!err) sheet = null;
   }
 </script>
 
@@ -69,7 +79,7 @@
   <button class="add" aria-label="Add page" onclick={openAdd}><Icon node={ui.Plus} size={18} stroke={2.4} />Page</button>
 </nav>
 
-<Sheet open={sheet != null} title={sheet?.mode === 'rename' ? 'Rename page' : 'New page'} onclose={() => (sheet = null)}>
+<Sheet open={sheet != null} title={sheet?.mode === 'rename' ? 'Rename page' : 'New page'} onclose={close}>
   <form class="form" onsubmit={submit}>
     <label class="field">
       <span class="k">Name</span>
@@ -88,7 +98,7 @@
     {/if}
     {#if error}<p class="err" role="alert">{error}</p>{/if}
     <div class="actions">
-      <button type="button" class="btn" onclick={() => (sheet = null)} disabled={busy}>Cancel</button>
+      <button type="button" class="btn" onclick={close}>Cancel</button>
       <button type="submit" class="btn primary" disabled={busy}>
         {sheet?.mode === 'rename' ? (busy ? 'Renaming…' : 'Rename') : busy ? 'Adding…' : 'Add page'}
       </button>
