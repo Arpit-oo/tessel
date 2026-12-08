@@ -1,0 +1,106 @@
+<!--
+  Big modal sheet shared by Settings and the editor. `form` ≈ 85vw / 56rem, `wide` ≈ 95vw / 72rem;
+  full-screen on a portrait phone. Esc, the scrim and the close button call `onclose`.
+-->
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import Icon from './Icon.svelte';
+  import { ui } from '../lib/icons';
+
+  let { open, title, size = 'form', onclose, children }: {
+    open: boolean;
+    title: string;
+    size?: 'form' | 'wide';
+    onclose: () => void;
+    children: Snippet;
+  } = $props();
+
+  let panel: HTMLElement | undefined = $state();
+
+  $effect(() => {
+    if (!open) return;
+    const before = document.activeElement as HTMLElement | null;
+    panel?.focus();
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onclose(); };
+    window.addEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('keydown', key);
+      before?.focus?.();
+    };
+  });
+</script>
+
+{#if open}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="scrim" onclick={(e) => { if (e.target === e.currentTarget) onclose(); }}>
+    <div class="sheet {size}" role="dialog" aria-modal="true" aria-label={title} tabindex="-1" bind:this={panel}>
+      <header>
+        <h2>{title}</h2>
+        <button class="close" aria-label="Close" onclick={onclose}><Icon node={ui.X} size={22} /></button>
+      </header>
+      <div class="body">{@render children()}</div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: grid;
+    place-items: center;
+    padding: calc(var(--safe-t) + 16px) calc(var(--safe-r) + 16px) calc(var(--safe-b) + 16px) calc(var(--safe-l) + 16px);
+    background: rgb(0 0 0 / 0.6);
+    animation: fade 220ms var(--ease-out) backwards;
+  }
+  .sheet {
+    width: 85vw;
+    max-width: 56rem;
+    max-height: 100%;
+    display: flex;
+    flex-direction: column;
+    border-radius: 28px;
+    background: var(--bg-2);
+    border: 1px solid var(--line-2);
+    box-shadow: 0 40px 90px -30px rgb(0 0 0 / 0.8);
+    outline: none;
+    animation: rise 320ms var(--ease-out) backwards;
+  }
+  .sheet.wide { width: 95vw; max-width: 72rem; }
+  header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 24px 24px 0;
+  }
+  h2 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.03em; }
+  .close {
+    width: 48px;
+    height: 48px;
+    display: grid;
+    place-items: center;
+    border-radius: 14px;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--line);
+  }
+  .body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  @media (max-width: 600px) and (orientation: portrait) {
+    .scrim { padding: 0; }
+    .sheet, .sheet.wide { width: 100vw; max-width: none; height: 100%; border-radius: 0; border: 0; }
+    header { padding-top: calc(var(--safe-t) + 16px); }
+  }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes rise { from { opacity: 0; transform: translateY(18px); } }
+</style>

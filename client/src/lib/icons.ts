@@ -32,6 +32,9 @@ import ArrowDownUp from 'lucide/dist/esm/icons/arrow-down-up.mjs';
 import ScanQrCode from 'lucide/dist/esm/icons/scan-qr-code.mjs';
 import Usb from 'lucide/dist/esm/icons/usb.mjs';
 import Monitor from 'lucide/dist/esm/icons/monitor.mjs';
+import Settings from 'lucide/dist/esm/icons/settings.mjs';
+import ArrowLeftRight from 'lucide/dist/esm/icons/arrow-left-right.mjs';
+import LogOut from 'lucide/dist/esm/icons/log-out.mjs';
 
 export type IconNode = [string, Record<string, string | number>][];
 
@@ -39,6 +42,7 @@ export const ui = {
   Bot, House, Lock, X, ChevronRight, ChevronLeft, Terminal, ShieldAlert, Check, CircleAlert,
   TriangleAlert, Info, WifiOff, Clock, Music, AudioLines, Volume2, Gauge, Timer, Square,
   Volume1, VolumeX, Cpu, MemoryStick, Microchip, Thermometer, ArrowDownUp, ScanQrCode, Usb, Monitor,
+  Settings, ArrowLeftRight, LogOut,
 } satisfies Record<string, IconNode>;
 
 /** "arrow-left" / "arrow_left" / "ArrowLeft" → "ArrowLeft". */

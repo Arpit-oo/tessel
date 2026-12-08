@@ -27,6 +27,11 @@ pub async fn run_session(st: Arc<AppState>, device: DeviceId, mut sock: WebSocke
             break;
         }
         tokio::select! {
+            _ = sess.closed() => {
+                tracing::info!("device {} unpaired, closing (session {})", sess.device.0, sess.id);
+                let _ = sock.send(Message::Close(None)).await;
+                break;
+            }
             msg = sock.recv() => match msg {
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 Some(Ok(m)) => {

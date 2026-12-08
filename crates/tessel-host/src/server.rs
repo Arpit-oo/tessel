@@ -85,6 +85,24 @@ async fn whoami(State(st): State<Shared>, Query(q): Query<WsQuery>) -> StatusCod
     }
 }
 
+/// Unpair this device: revoke its token and close its live sessions. 204, or 401 for an unknown
+/// token. The device's config sections are left alone.
+async fn unpair(State(st): State<Shared>, Query(q): Query<WsQuery>) -> StatusCode {
+    let Some(id) = q.token.as_deref().and_then(|t| st.devices.verify(t)) else {
+        return StatusCode::UNAUTHORIZED;
+    };
+    match st.unpair(&id) {
+        Ok(_) => {
+            tracing::info!("device {} unpaired", id.0);
+            StatusCode::NO_CONTENT
+        }
+        Err(e) => {
+            tracing::error!("could not unpair: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct PairCodeResp {
     code: String,
@@ -151,6 +169,7 @@ pub fn lan_router(st: Shared) -> Router {
     let r = Router::new()
         .route("/api/pair", post(pair))
         .route("/api/whoami", get(whoami))
+        .route("/api/unpair", post(unpair))
         .route("/ws", get(ws_handler))
         // Unknown API paths are 404, not the client's SPA fallback.
         .route("/api/{*rest}", any(|| async { StatusCode::NOT_FOUND }))

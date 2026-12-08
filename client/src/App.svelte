@@ -4,9 +4,10 @@
   import Agents from './screens/Agents.svelte';
   import Deck from './screens/Deck.svelte';
   import Pair from './screens/Pair.svelte';
+  import Settings from './screens/Settings.svelte';
   import Screensaver from './screens/Screensaver.svelte';
   import { buzz } from './lib/haptics';
-  import { getHost, isApp } from './lib/host';
+  import { clearHost, getHost, isApp } from './lib/host';
   import { createIdleTimer } from './lib/idle';
   import { hostClock, ingestBinary, live } from './lib/live.svelte';
   import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, Theme } from './lib/protocol';
@@ -24,6 +25,7 @@
 
   let token = $state<string | null>(savedToken());
   let pairNotice = $state<string | null>(null);
+  let settingsOpen = $state(false);
   let snap = $state<Snapshot | null>(null);
   let sessions = $state<AgentSession[]>([]);
   let pending = $state<Pending[]>([]);
@@ -163,6 +165,16 @@
     nav({ open_screen: snap?.screen === 'agents' ? 'deck' : 'agents' });
   }
 
+  /** Forget the token here (after Unpair, or Switch PC); the Pair screen takes over. */
+  function leave(notice: string | null, forgetHost: boolean) {
+    localStorage.removeItem(TOKEN_KEY);
+    if (forgetHost) clearHost();
+    settingsOpen = false;
+    snap = null;
+    pairNotice = notice;
+    token = null;
+  }
+
   function onPaired(tk: string) {
     localStorage.setItem(TOKEN_KEY, tk);
     pairNotice = null;
@@ -196,6 +208,7 @@
       onhome={goHome}
       onlock={() => nav('toggle_lock')}
       onagents={toggleAgents}
+      onsettings={() => (settingsOpen = true)}
       oncrumb={toCrumb}
     />
     {#if snap.screen === 'agents'}
@@ -204,6 +217,15 @@
       <!-- Unmounted while the screensaver covers it: nothing animates behind the opaque layer. -->
       <Deck {snap} {send} />
     {/if}
+  {/if}
+
+  {#if token && snap}
+    <Settings
+      open={settingsOpen}
+      onclose={() => (settingsOpen = false)}
+      onswitch={() => leave(null, true)}
+      onunpaired={() => leave('Unpaired. Enter a new code to pair again.', false)}
+    />
   {/if}
 
   {#if asleep && token && snap}

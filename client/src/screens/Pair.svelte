@@ -6,9 +6,11 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import Icon from '../components/Icon.svelte';
+  import ScanOverlay from '../components/ScanOverlay.svelte';
   import { displayHost, getHost, isApp, normalizeHost, parsePairUrl, setHost, USB_HOST } from '../lib/host';
   import { ui } from '../lib/icons';
-  import { pair } from '../lib/ws';
+  import type { ScanHandle } from '../lib/scan';
+  import { NAME_KEY, pair } from '../lib/ws';
 
   let { onpaired, notice = null }: { onpaired: (token: string) => void; notice?: string | null } = $props();
 
@@ -23,6 +25,7 @@
   let address = $state(displayHost(getHost()));
   let addressInput: HTMLInputElement | undefined = $state();
   let scanning = $state(false);
+  let scan: ScanHandle | null = $state(null);
   const usb = $derived(normalizeHost(address) === USB_HOST);
 
   function defaultName(): string {
@@ -42,6 +45,7 @@
     const r = await pair(code, name.trim() || 'Device');
     busy = false;
     if ('token' in r) {
+      localStorage.setItem(NAME_KEY, name.trim() || 'Device');
       onpaired(r.token);
     } else {
       error = r.error;
@@ -76,6 +80,7 @@
     if (scanning || busy) return;
     scanning = true;
     error = null;
+    let found: { host: string; code: string } | null = null;
     try {
       const bs = await import('@tauri-apps/plugin-barcode-scanner');
       let perm = await bs.checkPermissions();
@@ -84,20 +89,20 @@
         error = 'Camera access is off. Allow it in Settings, or type the address and code.';
         return;
       }
-      const r = await bs.scan({ formats: [bs.Format.QRCode] });
-      const p = parsePairUrl(r.content);
-      if (!p) {
-        error = "That isn't a Tessel QR code. Scan the one in Tessel's tray window.";
-        return;
-      }
-      address = displayHost(p.host);
-      code = p.code;
-    } catch (e) {
-      if (!/cancel/i.test(String(e))) error = "Couldn't open the camera. Type the address and code instead.";
-      return;
+      const { scanFlow } = await import('../lib/scan');
+      scan = scanFlow({ scan: bs.scan, cancel: bs.cancel, qrFormat: bs.Format.QRCode });
+      const r = await scan.result;
+      if ('host' in r) found = r;
+      else if ('invalid' in r) error = "That isn't a Tessel QR code. Scan the one in Tessel's tray window.";
+    } catch {
+      error = "Couldn't open the camera. Type the address and code instead.";
     } finally {
+      scan = null;
       scanning = false;
     }
+    if (!found) return;
+    address = displayHost(found.host);
+    code = found.code;
     void submit();
   }
 
@@ -171,7 +176,7 @@
   </label>
 {/snippet}
 
-<main class="pair">
+<main class="pair" class:scanning={!!scan}>
   <div class="tess" aria-hidden="true"></div>
 
   <div class="panel" class:app>
@@ -245,6 +250,8 @@
     {/if}
   </div>
 </main>
+
+{#if scan}<ScanOverlay oncancel={() => scan?.cancel()} />{/if}
 
 <style>
   .pair {
@@ -412,8 +419,9 @@
   .or { display: flex; align-items: center; gap: 12px; color: var(--faint); font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
   .or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line-2); }
 
-  .manual { display: flex; flex-direction: column; gap: 20px; justify-content: center; text-align: left; }
-  .field { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+  /* The whole form column is centred: address row and pairing code share one centred axis. */
+  .manual { display: flex; flex-direction: column; gap: 24px; justify-content: center; width: 100%; max-width: 34rem; margin-inline: auto; }
+  .field { display: flex; flex-direction: column; gap: 10px; align-items: center; text-align: center; }
   .lbl { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
   .addr-row { display: flex; gap: 10px; width: 100%; }
   .addr {
@@ -467,7 +475,7 @@
     background: var(--accent-soft);
     border-color: color-mix(in oklab, var(--accent) 50%, transparent);
   }
-  .hint { margin: 2px 0 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .hint { margin: 2px 0 0; text-align: center; font-size: 13px; color: var(--muted); line-height: 1.5; }
   .hint code {
     font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
     font-size: 12.5px;
@@ -480,6 +488,9 @@
   }
   .app .lede { max-width: 56ch; }
   .app .status { justify-content: center; text-align: center; }
+
+  .pair.scanning .panel,
+  .pair.scanning .tess { visibility: hidden; }
 
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 

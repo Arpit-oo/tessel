@@ -131,3 +131,9 @@ input:focus-visible {
     transition-duration: 1ms !important;
   }
 }
+
+/* QR scan: the camera renders behind the WebView, so the page itself must be see-through. */
+html.scanning,
+html.scanning body,
+html.scanning #app { background: transparent; }
+html.scanning .backdrop { display: none; }

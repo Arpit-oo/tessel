@@ -85,6 +85,18 @@ impl Devices {
         Some(id)
     }
 
+    /// Forget a device (its token stops verifying). `false` if it was not registered.
+    pub fn remove(&self, id: &DeviceId) -> anyhow::Result<bool> {
+        let mut recs = self.records.lock().unwrap();
+        let Some(i) = recs.iter().position(|r| r.id == id.0) else { return Ok(false) };
+        let removed = recs.remove(i);
+        if let Err(e) = self.save(&recs) {
+            recs.insert(i, removed); // keep memory and disk in step
+            return Err(e);
+        }
+        Ok(true)
+    }
+
     pub fn name_of(&self, id: &DeviceId) -> Option<String> {
         self.records.lock().unwrap().iter().find(|r| r.id == id.0).map(|r| r.name.clone())
     }

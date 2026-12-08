@@ -3,6 +3,8 @@ import { apiUrl, displayHost, getHost, USB_HOST, wsUrl } from './host';
 import type { ClientMsg, ServerMsg } from './protocol';
 
 export const TOKEN_KEY = 'tessel.token';
+/** Name this device was paired under (shown in Settings). */
+export const NAME_KEY = 'tessel.deviceName';
 export const BACKOFF_MIN_MS = 500;
 export const BACKOFF_MAX_MS = 5000;
 
@@ -151,4 +153,15 @@ export async function pair(code: string, name: string): Promise<{ token: string 
   if (r.status === 429) return { error: 'Too many tries. Wait a minute.' };
   if (r.status === 403) return { error: 'Wrong or expired code.' };
   return { error: `Pairing failed (${r.status}).` };
+}
+
+/** Tell the host to forget this device (revokes the token, closes its sockets). A 401 means it already has. */
+export async function unpair(): Promise<void> {
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (!token) return;
+  const r = await fetch(apiUrl(`/api/unpair?token=${encodeURIComponent(token)}`), {
+    method: 'POST',
+    ...(getHost() ? { signal: AbortSignal.timeout(PAIR_TIMEOUT_MS) } : {}),
+  });
+  if (!r.ok && r.status !== 401) throw new Error(`Unpair failed (${r.status})`);
 }

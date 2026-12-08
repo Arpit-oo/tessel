@@ -26,6 +26,8 @@ pub struct Session {
     /// client never has more than one pending.
     frame: Mutex<Option<Vec<u8>>>,
     frame_ready: Notify,
+    /// Set when the device was unpaired: the session loop ends and closes the socket.
+    kick: Notify,
 }
 
 impl Session {
@@ -56,6 +58,15 @@ impl Session {
     /// Whether the client sent anything within `stale_after`.
     pub fn is_live(&self, stale_after: Duration) -> bool {
         self.last_seen.lock().unwrap().elapsed() <= stale_after
+    }
+
+    /// End this session's WebSocket (the device was unpaired).
+    pub fn close(&self) {
+        self.kick.notify_one(); // keeps a permit if the loop is not waiting right now
+    }
+
+    pub(crate) async fn closed(&self) {
+        self.kick.notified().await;
     }
 
     /// Ask the session loop to rebuild and (if changed) push a snapshot.
@@ -203,6 +214,7 @@ impl AppState {
             dirty: Notify::new(),
             frame: Mutex::new(None),
             frame_ready: Notify::new(),
+            kick: Notify::new(),
         });
         self.sessions.lock().unwrap().insert(s.id, s.clone());
         (s, rx)
@@ -213,6 +225,15 @@ impl AppState {
         if self.live_session_count() == 0 {
             self.agents.abandon_all();
         }
+    }
+
+    /// Revoke a device and close all its live sessions. `false` if it was not registered.
+    pub fn unpair(&self, device: &DeviceId) -> anyhow::Result<bool> {
+        let removed = self.devices.remove(device)?;
+        for s in self.all_sessions().iter().filter(|s| &s.device == device) {
+            s.close();
+        }
+        Ok(removed)
     }
 
     fn all_sessions(&self) -> Vec<Arc<Session>> {

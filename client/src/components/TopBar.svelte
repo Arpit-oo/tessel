@@ -6,7 +6,7 @@
   import type { ConnStatus } from '../lib/ws';
   import Icon from './Icon.svelte';
 
-  let { profileName, path, locked, screen, badge, status, onhome, onlock, onagents, oncrumb }: {
+  let { profileName, path, locked, screen, badge, status, onhome, onlock, onagents, onsettings, oncrumb }: {
     profileName: string;
     path: string[];
     locked: boolean;
@@ -16,6 +16,7 @@
     onhome: () => void;
     onlock: () => void;
     onagents: () => void;
+    onsettings: () => void;
     /** Go back to crumb `depth` (0 = profile root). */
     oncrumb: (depth: number) => void;
   } = $props();
@@ -71,6 +72,10 @@
     <Icon node={ui.Bot} size={20} />
     {#if badge > 0}<span class="badge">{badge > 9 ? '9+' : badge}</span>{/if}
   </button>
+
+  <button class="gear" aria-label="Settings" onclick={() => { buzz('press'); onsettings(); }}>
+    <Icon node={ui.Settings} size={20} />
+  </button>
 </header>
 
 <style>
@@ -82,7 +87,8 @@
     flex: none;
   }
   .home,
-  .agents {
+  .agents,
+  .gear {
     position: relative;
     width: 44px;
     height: 44px;
@@ -94,6 +100,7 @@
     border: 1px solid var(--line);
     transition: transform 280ms var(--ease-out);
   }
+  .gear:active { transform: scale(0.92); transition-duration: 100ms; color: var(--text); }
   .home.active,
   .agents.active { transform: scale(0.92); transition-duration: 100ms; color: var(--text); }
   .home.locked {
