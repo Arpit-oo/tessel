@@ -3,6 +3,7 @@ import {
   actionError,
   actionFromToml,
   actionToToml,
+  blankAction,
   hotkeyChips,
   hotkeyString,
   kindsFor,
@@ -57,6 +58,13 @@ describe('actions', () => {
     expect(actionError('tap', { kind: 'power', cmd: 'lock' })).toBeNull();
     // Every trigger offers power (lock/sleep at least).
     for (const t of ['tap', 'long', 'double', 'hold'] as const) expect(kindsFor(t)).toContain('power');
+  });
+
+  it('power_defaults_to_lock_on_every_trigger', () => {
+    // Picking "Power" (even on Hold) must not bind Shut down by default.
+    for (const t of ['tap', 'long', 'double', 'hold'] as const) {
+      expect(blankAction('power', t)).toEqual({ kind: 'power', cmd: 'lock' });
+    }
   });
 
   it('hotkey_string_order', () => {

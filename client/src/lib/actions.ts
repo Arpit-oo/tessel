@@ -53,14 +53,15 @@ export function powerChoices(t: Trigger): PowerCmd[] {
 }
 
 /** A fresh action of `kind`, with sensible starting values. */
-export function blankAction(kind: EditableKind | 'none', t: Trigger): ActionDraft {
+export function blankAction(kind: EditableKind | 'none', _t: Trigger): ActionDraft {
   switch (kind) {
     case 'hotkey': return { kind, keys: '' };
     case 'text': return { kind, text: '' };
     case 'launch': return { kind, path: '', args: [] };
     case 'url': return { kind, url: 'https://' };
     case 'media': return { kind, cmd: 'play_pause' };
-    case 'power': return { kind, cmd: t === 'hold' ? 'shutdown' : 'lock' };
+    // Always Lock: a mis-tap on "Power" must never bind a forced shutdown.
+    case 'power': return { kind, cmd: 'lock' };
     case 'folder': return { kind, id: '' };
     case 'back': return { kind };
     case 'profile': return { kind, key: '' };

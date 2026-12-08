@@ -75,7 +75,8 @@
     {#if chips.length === 0}
       <span class="empty">{recording ? 'Press the keys…' : 'No keys yet'}</span>
     {:else}
-      {#each chips as c, i (c)}
+      <!-- Keyed by index: a hand-written combo can repeat a key (ctrl+ctrl+b). -->
+      {#each chips as c, i (i)}
         {#if i > 0}<span class="plus">+</span>{/if}
         <kbd class:mod={isModifier(c)}>{label(c)}</kbd>
       {/each}
