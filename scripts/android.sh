@@ -27,7 +27,7 @@ if [ ! -f "$APK" ]; then
   UNSIGNED="$OUT/app-universal-$MODE-unsigned.apk"
   if [ -f "$UNSIGNED" ]; then
     echo "ERROR: only an UNSIGNED APK was produced: $UNSIGNED" >&2
-    echo "Create ~/.tessel-signing/keystore.properties (or set TESSEL_KEYSTORE_PROPS); see docs/android-release.md." >&2
+    echo "Create ~/.tessel-signing/keystore.properties (or set TESSEL_KEYSTORE_PROPS); see docs/dev/android-release.md." >&2
   else
     echo "ERROR: APK not found: $APK" >&2
   fi

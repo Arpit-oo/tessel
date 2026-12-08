@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">Grout looking sad (empty or error state)</title>
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#9b93c4"/>
+      <stop offset="0.55" stop-color="#7d72b4"/>
+      <stop offset="1" stop-color="#655a9e"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="128" cy="244" rx="88" ry="8" fill="#000000" fill-opacity="0.18"/>
+  <g transform="rotate(5 128 140)">
+    <!-- slightly squashed tile: it has slumped a little -->
+    <rect x="20" y="34" width="216" height="202" rx="60" fill="url(#body)"/>
+    <rect x="21.5" y="35.5" width="213" height="199" rx="58.5" fill="none" stroke="#ffffff" stroke-opacity="0.2" stroke-width="3"/>
+    <rect x="50" y="52" width="96" height="16" rx="8" fill="#ffffff" fill-opacity="0.16"/>
+    <!-- brows, raised at the middle -->
+    <path d="M78 108 L108 98" fill="none" stroke="#1b1535" stroke-width="8" stroke-linecap="round"/>
+    <path d="M148 98 L178 108" fill="none" stroke="#1b1535" stroke-width="8" stroke-linecap="round"/>
+    <!-- eyes, looking down -->
+    <ellipse cx="96" cy="134" rx="13" ry="16" fill="#1b1535"/>
+    <ellipse cx="160" cy="134" rx="13" ry="16" fill="#1b1535"/>
+    <circle cx="99" cy="140" r="4" fill="#ffffff"/>
+    <circle cx="163" cy="140" r="4" fill="#ffffff"/>
+    <!-- frown -->
+    <path d="M106 184 Q128 166 150 184" fill="none" stroke="#1b1535" stroke-width="10" stroke-linecap="round"/>
+    <!-- tear -->
+    <path d="M182 152 Q172 168 182 176 Q192 168 182 152 Z" fill="#9cc8ff"/>
+  </g>
+</svg>

@@ -1,6 +1,8 @@
 # Android release build
 
-Signed, minified, arm64-only APK (~tens of MB instead of the 270 MB debug build).
+[Back to the README](../../README.md) · [Building](building.md)
+
+Signed, minified, arm64-only APK (about 9 MB instead of the 270 MB debug build).
 
 ## Keystore (one time, never in the repo)
 `%USERPROFILE%\.tessel-signing\tessel-release.jks` plus `keystore.properties`
