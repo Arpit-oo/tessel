@@ -1,0 +1,28 @@
+[package]
+name = "tessel-app"
+version = "0.1.0"
+edition = "2021"
+description = "Tessel deck — Android app"
+
+# Standalone project: kept out of the host workspace so host builds stay fast.
+[workspace]
+
+[lib]
+name = "tessel_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-haptics = "2"
+tauri-plugin-barcode-scanner = "2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
