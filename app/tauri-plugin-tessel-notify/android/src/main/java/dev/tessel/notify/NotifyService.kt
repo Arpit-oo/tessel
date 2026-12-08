@@ -11,6 +11,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -22,12 +25,16 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.io.IOException
+import java.net.Inet4Address
 import java.util.concurrent.TimeUnit
 
 /** One waiting permission request, as the host's `permissions` message lists it. */
@@ -86,6 +93,12 @@ class NotifyService : Service() {
     private var token: String? = null
     /** base64url SHA-256 of the PC's key; set ⇔ the host is `https://`. */
     private var pin: String? = null
+    /** The PC's instance id (mDNS TXT `id`), for [Refind]. */
+    private var hostId: String? = null
+    /** Connection attempts that failed in a row; reset when a socket opens. */
+    private var failures = 0
+    private var refinding: Refind? = null
+    private var lastRefindAt = 0L
     private var socket: WebSocket? = null
     private var open = false
     private var backoffMs = MIN_BACKOFF_MS
@@ -131,6 +144,7 @@ class NotifyService : Service() {
         val h = prefs.getString(KEY_HOST, null)
         val t = prefs.getString(KEY_TOKEN, null)
         val p = prefs.getString(KEY_PIN, null)?.takeIf { it.isNotEmpty() }
+        hostId = prefs.getString(KEY_ID, null)?.takeIf { it.isNotEmpty() }
         if (h == null || t == null || !transportOk(h, p)) {
             stopEverything()
             return START_NOT_STICKY
@@ -139,6 +153,8 @@ class NotifyService : Service() {
             host = h
             token = t
             pin = p
+            failures = 0
+            refinding?.finish(null)
             reconnectNow()
         } else if (socket == null) {
             reconnectNow()
@@ -156,6 +172,7 @@ class NotifyService : Service() {
 
     override fun onDestroy() {
         instance = null
+        refinding?.finish(null)
         main.removeCallbacksAndMessages(null)
         cancelAlarm(ACTION_WATCHDOG)
         cancelAlarm(ACTION_RECONNECT)
@@ -304,6 +321,7 @@ class NotifyService : Service() {
             if (socket !== webSocket) return@post
             try {
                 open = true
+                failures = 0
                 backoffMs = MIN_BACKOFF_MS
                 cancelAlarm(ACTION_RECONNECT)
                 updateOngoing(true)
@@ -344,6 +362,8 @@ class NotifyService : Service() {
             }
             Log.i(TAG, "socket failed: ${t.message}")
             dropped(webSocket)
+            failures++
+            maybeRefind()
         }.let {}
     }
 
@@ -556,7 +576,148 @@ class NotifyService : Service() {
         } catch (_: SecurityException) {}
     }
 
+    // ── mDNS re-find (M2c) ──────────────────────────────────────────────────────────────────
+
+    /**
+     * After [REFIND_AFTER_FAILURES] failed connects in a row, look for the PC on the LAN: it may
+     * have a new address (DHCP) while the app, whose relay would normally find it and tell us, is
+     * not running. Pinned pairings with a known id only; at most once per [REFIND_INTERVAL_MS],
+     * for at most [REFIND_MS], so a PC that is simply off costs little battery.
+     */
+    private fun maybeRefind() {
+        if (failures < REFIND_AFTER_FAILURES || refinding != null) return
+        val id = hostId ?: return
+        val t = token ?: return
+        if (pin == null) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastRefindAt != 0L && now - lastRefindAt < REFIND_INTERVAL_MS) return
+        lastRefindAt = now
+        refinding = Refind(id, t).also { it.start() }
+    }
+
+    /** The PC answered at `url` with the pinned key: use it from now on. */
+    private fun moveTo(url: String) {
+        Log.i(TAG, "PC found again by mDNS")
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_HOST, url).apply()
+        host = url
+        failures = 0
+        backoffMs = MIN_BACKOFF_MS
+        reconnectNow()
+    }
+
+    /**
+     * One NsdManager browse for `_tessel._tcp`. A service counts only if its TXT `id` is the paired
+     * id; it is then probed over TLS with the pinned client (any HTTP answer proves the key, a
+     * different key fails the handshake and the candidate is skipped). Holds a MulticastLock and a
+     * wake lock only while running; [finish] releases both on every path. Main thread only.
+     */
+    private inner class Refind(private val id: String, private val tok: String) {
+        private val nsd = getSystemService(NSD_SERVICE) as NsdManager
+        private val lock: WifiManager.MulticastLock? = try {
+            (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager)
+                .createMulticastLock("tessel-notify-mdns").apply { setReferenceCounted(false) }
+        } catch (_: Exception) {
+            null
+        }
+        private val queue = ArrayDeque<NsdServiceInfo>()
+        private val tried = HashSet<String>()
+        private var busy = false
+        private var done = false
+        private val timeout = Runnable { finish(null) }
+
+        private val discovery = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(serviceType: String) {}
+            override fun onDiscoveryStopped(serviceType: String) {}
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                main.post { finish(null) }
+            }
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+            override fun onServiceFound(info: NsdServiceInfo) {
+                main.post {
+                    if (done) return@post
+                    queue.addLast(info)
+                    next()
+                }
+            }
+            override fun onServiceLost(info: NsdServiceInfo) {}
+        }
+
+        fun start() {
+            holdWake()
+            try { lock?.acquire() } catch (_: Exception) {}
+            main.postDelayed(timeout, REFIND_MS)
+            try {
+                nsd.discoverServices(NSD_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery)
+            } catch (e: Exception) {
+                Log.w(TAG, "mDNS browse failed: ${e.message}")
+                finish(null)
+            }
+        }
+
+        /** Resolve (and probe) one service at a time: older Android refuses parallel resolves. */
+        private fun next() {
+            if (done || busy) return
+            val info = queue.removeFirstOrNull() ?: return
+            busy = true
+            try {
+                @Suppress("DEPRECATION")
+                nsd.resolveService(info, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(i: NsdServiceInfo, errorCode: Int) {
+                        main.post { busy = false; next() }
+                    }
+                    override fun onServiceResolved(i: NsdServiceInfo) {
+                        main.post { busy = false; check(i) }
+                    }
+                })
+            } catch (_: Exception) {
+                busy = false
+                main.post { next() }
+            }
+        }
+
+        private fun check(info: NsdServiceInfo) {
+            if (done) return
+            val attrs = info.attributes
+            val gotId = attrs["id"]?.let { String(it, Charsets.UTF_8) }
+            val port = attrs["tls"]?.let { String(it, Charsets.UTF_8).toIntOrNull() }
+            @Suppress("DEPRECATION")
+            val addr = info.host as? Inet4Address
+            if (gotId != id || port == null || port !in 1..65535 || addr == null) {
+                next() // another Tessel host, or not a TLS one
+                return
+            }
+            val url = "https://${addr.hostAddress}:$port"
+            if (!tried.add(url)) { next(); return }
+            val c = client() ?: run { finish(null); return }
+            val req = Request.Builder()
+                .url("$url/api/whoami?token=${java.net.URLEncoder.encode(tok, "UTF-8")}")
+                .build()
+            busy = true
+            c.newCall(req).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    // Includes a different key: the pinned trust manager fails the handshake.
+                    main.post { busy = false; next() }
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    response.close() // any answer over the pinned TLS proves the key
+                    main.post { busy = false; finish(url) }
+                }
+            })
+        }
+
+        fun finish(found: String?) {
+            if (done) return
+            done = true
+            main.removeCallbacks(timeout)
+            try { nsd.stopServiceDiscovery(discovery) } catch (_: Exception) {}
+            try { if (lock?.isHeld == true) lock.release() } catch (_: Exception) {}
+            if (refinding === this) refinding = null
+            if (found != null && instance === this@NotifyService) moveTo(found) else releaseWake()
+        }
+    }
+
     private fun stopEverything() {
+        refinding?.finish(null)
         cancelAlarm(ACTION_WATCHDOG)
         cancelAlarm(ACTION_RECONNECT)
         releaseWake()
@@ -575,6 +736,11 @@ class NotifyService : Service() {
         private const val KEY_HOST = "host"
         private const val KEY_TOKEN = "token"
         private const val KEY_PIN = "pin"
+        private const val KEY_ID = "id"
+        private const val NSD_TYPE = "_tessel._tcp"
+        private const val REFIND_AFTER_FAILURES = 3
+        private const val REFIND_INTERVAL_MS = 5 * 60_000L
+        private const val REFIND_MS = 15_000L
         const val CHANNEL_SERVICE = "tessel.service"
         const val CHANNEL_REQUESTS = "tessel.requests"
         const val ACTION_DECIDE = "dev.tessel.notify.DECIDE"
@@ -627,10 +793,11 @@ class NotifyService : Service() {
             if (pin.isNullOrEmpty()) host.startsWith("http://")
             else host.startsWith("https://") && PinnedTrustManager.decodePin(pin) != null
 
-        fun start(ctx: Context, host: String, token: String, pin: String?) {
+        fun start(ctx: Context, host: String, token: String, pin: String?, id: String?) {
             ctx.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putString(KEY_HOST, host).putString(KEY_TOKEN, token)
-                .putString(KEY_PIN, pin?.takeIf { it.isNotEmpty() }).apply()
+                .putString(KEY_PIN, pin?.takeIf { it.isNotEmpty() })
+                .putString(KEY_ID, id?.takeIf { it.isNotEmpty() }).apply()
             ContextCompat.startForegroundService(ctx, Intent(ctx, NotifyService::class.java))
         }
 

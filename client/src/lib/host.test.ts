@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  apiUrl, clearHost, displayHost, FP_KEY, getHost, getSecure, HOST_KEY, isApp, mediaUrl, NO_ROUTE, normalizeHost,
+  apiUrl, clearHost, displayHost, FP_KEY, getHost, getPinSource, getSecure, HOST_KEY, isApp, mediaUrl, NO_ROUTE, normalizeHost,
   parsePairUrl, selectBase, setHost, setRelayBase, setSecure, USB_HOST, usesTls, wsUrl,
 } from './host';
 
@@ -219,10 +219,21 @@ describe('app mode with a pin', () => {
     expect(apiUrl('/x')).toBe(`${NO_ROUTE}/x`);
   });
 
+  it('remembers how the pin was learned; unknown reads as the weaker claim', () => {
+    setHost('192.168.1.5');
+    setSecure({ fp: FP, id: null, tlsPort: 7443 });
+    expect(getPinSource()).toBe('pairing');
+    setSecure({ fp: FP, id: null, tlsPort: 7443 }, 'qr');
+    expect(getPinSource()).toBe('qr');
+    setSecure({ fp: FP, id: 'host-id_123', tlsPort: 7443 }); // re-pair with the stored pin keeps it
+    expect(getPinSource()).toBe('qr');
+  });
+
   it('forgets the pin with the host', () => {
     setHost('192.168.1.5');
-    setSecure({ fp: FP, id: 'host-id_123', tlsPort: 7443 });
+    setSecure({ fp: FP, id: 'host-id_123', tlsPort: 7443 }, 'qr');
     clearHost();
+    expect(getPinSource()).toBe('pairing');
     expect(getSecure()).toBeNull();
     expect(localStorage.getItem(FP_KEY)).toBeNull();
   });

@@ -54,8 +54,10 @@ and a public GitHub repo good enough to market (mascot, screenshots, clean struc
     on TLS port 7443. Plain 7420 stays for browsers. QR / pair payload gains `fp` = SHA-256 of the
     cert's SubjectPublicKeyInfo and the host's instance id.
   - App: JS talks to a local relay inside the app (Rust, 127.0.0.1) that connects to the host over TLS
-    with the pinned key; JS code stays transport-agnostic. The Kotlin service pins the same key with
-    OkHttp `CertificatePinner`.
+    with the pinned key; JS code stays transport-agnostic. The Kotlin service pins the same key
+    (SPKI SHA-256) in a custom `X509TrustManager` rather than OkHttp `CertificatePinner`:
+    `CertificatePinner` checks a chain "cleaned" against the trust manager's accepted issuers,
+    which fails for a self-signed certificate, so it would reject the real PC. (Built in Task 5.)
   - When the stored address fails, the relay browses `_tessel._tcp` via mDNS (Android MulticastLock)
     for the paired instance id and updates the address.
 - **APK size**: Rust `[profile.release]` opt-level "s", lto, codegen-units 1, strip, panic abort for the

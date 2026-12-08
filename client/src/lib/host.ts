@@ -19,6 +19,10 @@ export const FP_KEY = 'tessel.fp';
 export const HOST_ID_KEY = 'tessel.hostId';
 export const TLS_PORT_KEY = 'tessel.tlsPort';
 export const DEFAULT_TLS_PORT = 7443;
+/** How the pin was learned: `qr` (shown on the PC's screen, verified) or `pairing` (from the PC's
+ * answer to a typed-address pairing over plain HTTP: trusted on first connect). */
+export const PIN_SOURCE_KEY = 'tessel.pinSource';
+export type PinSource = 'qr' | 'pairing';
 
 export interface Secure {
   /** base64url SHA-256 of the PC certificate's public key (43 chars). */
@@ -67,17 +71,24 @@ export function getSecure(): Secure | null {
   }
 }
 
-export function setSecure(s: Secure | null): void {
+export function setSecure(s: Secure | null, source?: PinSource): void {
   if (!s) {
     localStorage.removeItem(FP_KEY);
     localStorage.removeItem(HOST_ID_KEY);
     localStorage.removeItem(TLS_PORT_KEY);
+    localStorage.removeItem(PIN_SOURCE_KEY);
     return;
   }
+  if (source) localStorage.setItem(PIN_SOURCE_KEY, source);
   localStorage.setItem(FP_KEY, s.fp);
   if (s.id) localStorage.setItem(HOST_ID_KEY, s.id);
   else localStorage.removeItem(HOST_ID_KEY);
   localStorage.setItem(TLS_PORT_KEY, String(s.tlsPort));
+}
+
+/** How the stored pin was learned; unknown (older builds) reads as `pairing`, the weaker claim. */
+export function getPinSource(): PinSource {
+  return localStorage.getItem(PIN_SOURCE_KEY) === 'qr' ? 'qr' : 'pairing';
 }
 
 /** This app pairing talks TLS (a pin is stored and the host is not USB). */

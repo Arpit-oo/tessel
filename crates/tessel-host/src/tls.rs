@@ -21,6 +21,9 @@ pub const ID_FILE: &str = "host-id";
 
 /// A handshake that has not finished in this long is dropped.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// At most this many handshakes in flight; further connections are closed at once (a LAN peer
+/// opening thousands of idle connections can't pile up tasks).
+const MAX_HANDSHAKES: usize = 64;
 
 /// The certificate, its key and the instance id.
 pub struct Identity {
@@ -106,17 +109,22 @@ fn valid_id(s: &str) -> bool {
     (8..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Write via a temp file + rename, readable by the current user only.
+/// Write via a temp file + rename, readable by the current user only. The temp file is created
+/// empty and restricted *before* the secret is written into it, so the bytes never sit in a
+/// file with the folder's inherited ACL.
 fn write_private(path: &Path, data: &[u8]) -> anyhow::Result<()> {
     let tmp: PathBuf = path.with_extension("tmp");
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()?;
-    }
+    let _ = std::fs::remove_file(&tmp); // a stale temp file may carry a looser ACL
+    drop(std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?);
     if let Err(e) = restrict_to_current_user(&tmp) {
         // %APPDATA% is already private to the user by default; this only tightens it further.
+        // (Some file systems, e.g. exFAT, have no ACLs at all.)
         tracing::warn!("could not restrict {}: {e}", tmp.display());
+    }
+    {
+        let mut f = std::fs::OpenOptions::new().write(true).truncate(true).open(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
     }
     std::fs::rename(&tmp, path)?;
     Ok(())
@@ -214,6 +222,7 @@ impl TlsListener {
         let local = tcp.local_addr()?;
         let (tx, rx) = mpsc::channel(32);
         let acceptor = tokio_rustls::TlsAcceptor::from(cfg);
+        let slots = Arc::new(tokio::sync::Semaphore::new(MAX_HANDSHAKES));
         tokio::spawn(async move {
             loop {
                 let accepted = tokio::select! {
@@ -228,8 +237,13 @@ impl TlsListener {
                         continue;
                     }
                 };
+                let Ok(slot) = slots.clone().try_acquire_owned() else {
+                    tracing::debug!("TLS: too many handshakes in flight; dropping {peer}");
+                    continue;
+                };
                 let (acceptor, tx) = (acceptor.clone(), tx.clone());
                 tokio::spawn(async move {
+                    let _slot = slot;
                     match tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
                         Ok(Ok(tls)) => {
                             let _ = tx.send((tls, peer)).await;

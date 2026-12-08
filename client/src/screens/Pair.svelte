@@ -76,10 +76,17 @@
       setSecure(null);
       return pair(code, deviceName);
     }
-    const stored = host === prevHost ? getSecure() : null;
-    const known = scanned?.host === host ? scanned.secure : stored?.fp ? stored : null;
+    // A stored pin is kept even if the typed address changed (most likely the same PC on a new
+    // address): re-pairing never downgrades to plain HTTP. A different PC: scan its QR (or
+    // Switch PC, which forgets the pin).
+    const stored = getSecure();
+    const fromQr = scanned?.host === host;
+    if (!fromQr && stored && !stored.fp) {
+      return { error: 'The saved security key is damaged. Scan the QR code on your PC to pair again.' };
+    }
+    const known = fromQr ? scanned!.secure : stored;
     if (known) {
-      setSecure(known); // requests now go only through the relay, never plain
+      setSecure(known, fromQr ? 'qr' : undefined); // requests now go only through the relay, never plain
       try {
         await startRelay(host, known);
       } catch {
@@ -90,16 +97,25 @@
       setSecure(null);
     }
     const r = await pair(code, deviceName);
-    if (!('token' in r)) return r;
+    if (!('token' in r)) {
+      if (known && !fromQr && host !== prevHost && /^Can't reach/.test(r.error)) {
+        return { error: `${r.error} To pair a different PC, scan its QR code.` };
+      }
+      return r;
+    }
     if (known) {
       // Answered over TLS with the pinned key, so a different fp here means a confused host.
       if (r.secure && r.secure.fp !== known.fp) return { error: 'Security check failed: the PC key changed. Scan the QR again.' };
       setSecure({ ...known, id: known.id ?? r.secure?.id ?? null });
     } else if (r.secure) {
-      setSecure(r.secure);
+      setSecure(r.secure, 'pairing');
       try {
         await startRelay(host, r.secure);
       } catch {
+        // Don't leave a device on the PC that this app no longer has a token for. Plain HTTP is
+        // no new exposure here: this pairing already ran over it.
+        setSecure(null);
+        await fetch(`${host}/api/unpair?token=${encodeURIComponent(r.token)}`, { method: 'POST' }).catch(() => {});
         return secureFail;
       }
     }

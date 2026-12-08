@@ -3,7 +3,7 @@
 <script lang="ts">
   import Icon from '../components/Icon.svelte';
   import Sheet from '../components/Sheet.svelte';
-  import { displayHost, getHost, isApp, USB_HOST, usesTls } from '../lib/host';
+  import { displayHost, getHost, getPinSource, isApp, USB_HOST, usesTls } from '../lib/host';
   import { ui } from '../lib/icons';
   import { NAME_KEY, unpair } from '../lib/ws';
 
@@ -22,6 +22,8 @@
   const pc = $derived(open && getHost() ? displayHost(getHost()) : location.host);
   /** App: `tls` pinned and encrypted; `plain` paired before encryption existed; `usb` cable. */
   const link = $derived(!app || !open ? null : usesTls() ? 'tls' : getHost() === USB_HOST ? 'usb' : 'plain');
+  /** The pin came from the QR (verified on the PC screen), not from a typed-address pairing. */
+  const pinFromQr = $derived(link === 'tls' && getPinSource() === 'qr');
 
   let haptics = $state(localStorage.getItem('tessel.haptics') !== 'off');
   let confirming = $state(false);
@@ -61,7 +63,14 @@
     </div>
     {#if link === 'tls'}
       <div class="row">
-        <div><span class="k">Connection</span><span class="v">Encrypted</span><span class="s">Only your PC's key is trusted</span></div>
+        {#if pinFromQr}
+          <div><span class="k">Connection</span><span class="v">Encrypted</span><span class="s">Only your PC's key is trusted</span></div>
+        {:else}
+          <div>
+            <span class="k">Connection</span><span class="v">Encrypted (key learned on first connect)</span>
+            <span class="s">To verify it, tap Switch PC and scan the QR code on your PC.</span>
+          </div>
+        {/if}
         <span class="lock" aria-hidden="true"><Icon node={ui.Lock} size={22} /></span>
       </div>
     {:else if link === 'plain'}

@@ -20,14 +20,19 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
  * Where the service connects: with a pin (M2c) `https://<ip>:<tls port>` plus the pin, which it
  * enforces itself (OkHttp, the same SPKI hash); else the stored plain host. `null` if unusable.
  */
-export function notifyTarget(): { host: string; pin?: string } | null {
+export function notifyTarget(): { host: string; pin?: string; id?: string } | null {
   const host = getHost();
   if (!host) return null;
   if (!usesTls()) return { host };
   const s = getSecure();
   if (!s?.fp) return null; // damaged pin: never fall back to plain
   const name = hostName(host);
-  return { host: `https://${name.includes(':') ? `[${name}]` : name}:${s.tlsPort}`, pin: s.fp };
+  return {
+    host: `https://${name.includes(':') ? `[${name}]` : name}:${s.tlsPort}`,
+    pin: s.fp,
+    // The service's own mDNS re-find (when the app isn't running) looks for this id.
+    ...(s.id ? { id: s.id } : {}),
+  };
 }
 
 /** Start (or re-point) the service for `token` on the stored host; asks for the notification

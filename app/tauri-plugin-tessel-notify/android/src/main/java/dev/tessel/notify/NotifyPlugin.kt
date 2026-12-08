@@ -26,6 +26,8 @@ class StartArgs {
     var token: String = ""
     /** M2c: base64url SHA-256 of the PC's key; then `host` is `https://<ip>:<tls port>`. */
     var pin: String = ""
+    /** M2c: the PC's instance id, for the service's own mDNS re-find. */
+    var id: String = ""
 }
 
 @InvokeArg
@@ -80,7 +82,7 @@ class NotifyPlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         try {
-            NotifyService.start(activity.applicationContext, host, args.token, pin)
+            NotifyService.start(activity.applicationContext, host, args.token, pin, args.id.trim())
             invoke.resolve()
         } catch (e: Exception) {
             invoke.reject("could not start the notify service: ${e.message}")

@@ -46,6 +46,10 @@ describe('notify glue', () => {
     vi.stubGlobal('localStorage', storage('http://192.168.1.5:7420', { 'tessel.fp': fp, 'tessel.tlsPort': '7443' }));
     await startNotify('tok');
     expect(invoke.mock.calls[0]).toEqual(['plugin:tessel-notify|start', { host: 'https://192.168.1.5:7443', pin: fp, token: 'tok' }]);
+    invoke.mockClear();
+    vi.stubGlobal('localStorage', storage('http://192.168.1.5:7420', { 'tessel.fp': fp, 'tessel.hostId': 'host-id_123' }));
+    await startNotify('tok');
+    expect(invoke.mock.calls[0][1]).toEqual({ host: 'https://192.168.1.5:7443', pin: fp, id: 'host-id_123', token: 'tok' });
   });
 
   it('never starts it on plain HTTP when the stored pin is damaged', async () => {

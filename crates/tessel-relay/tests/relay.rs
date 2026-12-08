@@ -23,6 +23,7 @@ enum Mode {
 struct Server {
     port: u16,
     fp: Fingerprint,
+    cert: rustls::pki_types::CertificateDer<'static>,
     /// Completed TLS handshakes.
     handshakes: Arc<AtomicUsize>,
 }
@@ -42,6 +43,11 @@ async fn server(mode: Mode) -> Server {
             rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into()),
         )
         .unwrap();
+    let (port, handshakes) = serve_tls(cfg, mode).await;
+    Server { port, fp, cert: cert.der().clone(), handshakes }
+}
+
+async fn serve_tls(cfg: rustls::ServerConfig, mode: Mode) -> (u16, Arc<AtomicUsize>) {
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -81,7 +87,35 @@ async fn server(mode: Mode) -> Server {
             });
         }
     });
-    Server { port, fp, handshakes }
+    (port, handshakes)
+}
+
+/// Presents `cert` (someone else's, e.g. copied off the network) but signs the handshake with an
+/// unrelated key of its own: it does not hold the certificate's private key.
+#[derive(Debug)]
+struct Replay(Arc<rustls::sign::CertifiedKey>);
+
+impl rustls::server::ResolvesServerCert for Replay {
+    fn resolve(&self, _hello: rustls::server::ClientHello<'_>) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        Some(self.0.clone())
+    }
+}
+
+async fn replay_server(cert: rustls::pki_types::CertificateDer<'static>) -> (u16, Arc<AtomicUsize>) {
+    let own_key = rcgen::KeyPair::generate().unwrap();
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let signer = provider
+        .key_provider
+        .load_private_key(rustls::pki_types::PrivateKeyDer::Pkcs8(own_key.serialize_der().into()))
+        .unwrap();
+    let certified = Arc::new(rustls::sign::CertifiedKey::new(vec![cert], signer));
+    let cfg = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_cert_resolver(Arc::new(Replay(certified)));
+    serve_tls(cfg, Mode::Http).await
 }
 
 /// A port nothing listens on.
@@ -155,6 +189,18 @@ async fn wrong_key_is_rejected() {
     let relay = Relay::start(cfg(s.port, other.fp, Some("pc")), None, None).await.unwrap();
     assert_eq!(get(relay.local_addr()).await, None);
     assert_eq!(s.handshakes.load(Ordering::SeqCst), 0, "server saw a completed handshake");
+}
+
+#[tokio::test]
+async fn pinned_cert_without_its_private_key_is_rejected() {
+    let real = server(Mode::Http).await;
+    let (port, handshakes) = replay_server(real.cert.clone()).await;
+    // The certificate's key hash matches the pin, but the handshake signature can't verify.
+    let r = connect_pinned(&connector(real.fp), "127.0.0.1", port, Duration::from_secs(2)).await;
+    assert!(r.is_err(), "a server without the private key was trusted");
+    let relay = Relay::start(cfg(port, real.fp, Some("pc")), None, None).await.unwrap();
+    assert_eq!(get(relay.local_addr()).await, None);
+    assert_eq!(handshakes.load(Ordering::SeqCst), 0, "replaying server completed a handshake");
 }
 
 #[tokio::test]

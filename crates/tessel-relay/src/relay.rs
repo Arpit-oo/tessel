@@ -29,7 +29,10 @@ pub struct RelayConfig {
     /// Host TLS port.
     pub port: u16,
     pub pin: Fingerprint,
-    /// Host instance id; mDNS candidates must announce it. `None`: any candidate with the key.
+    /// Host instance id; mDNS candidates must announce it. `None` (a pairing whose id was
+    /// missing or malformed): the re-find relies on the key alone. That is still safe, because
+    /// only a host holding the pinned private key completes the handshake, but it may try more
+    /// candidates.
     pub id: Option<String>,
     pub connect_timeout: Duration,
     pub browse_timeout: Duration,
@@ -235,7 +238,13 @@ impl Shared {
         };
         let budget = self.browse_timeout + self.connect_timeout * 2;
         let found = tokio::time::timeout(budget, search).await.ok().flatten();
-        task.abort();
+        // Closing the channel ends the browse through its normal exit (mDNS daemon stopped,
+        // MulticastLock released). Abort only as a last resort; its guard still cleans up.
+        drop(rx);
+        let mut task = task;
+        if tokio::time::timeout(Duration::from_secs(1), &mut task).await.is_err() {
+            task.abort();
+        }
         found
     }
 }
