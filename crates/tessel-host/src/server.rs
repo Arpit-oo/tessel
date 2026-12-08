@@ -63,15 +63,30 @@ struct WsQuery {
     token: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct WsConnectQuery {
+    token: Option<String>,
+    /// `notify`: the Android app's background service (permission requests only). Absent = deck.
+    role: Option<String>,
+}
+
+/// `/ws?token=<device token>[&role=notify]`. The deck role (default) is the full deck; the
+/// notify role only receives permission requests and may only answer them.
 async fn ws_handler(
     State(st): State<Shared>,
-    Query(q): Query<WsQuery>,
+    Query(q): Query<WsConnectQuery>,
     ws: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Response {
     let Some(id) = q.token.as_deref().and_then(|t| st.devices.verify(t)) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
+    let notify = match q.role.as_deref() {
+        None | Some("deck") => false,
+        Some("notify") => true,
+        Some(_) => return (StatusCode::BAD_REQUEST, "unknown role").into_response(),
+    };
     match ws {
+        Ok(ws) if notify => ws.on_upgrade(move |sock| crate::ws::run_notify_session(st, id, sock)),
         Ok(ws) => ws.on_upgrade(move |sock| crate::ws::run_session(st, id, sock)),
         Err(rej) => rej.into_response(),
     }

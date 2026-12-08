@@ -8,7 +8,8 @@ pub fn run() {
     {
         builder = builder
             .plugin(tauri_plugin_haptics::init())
-            .plugin(tauri_plugin_barcode_scanner::init());
+            .plugin(tauri_plugin_barcode_scanner::init())
+            .plugin(tauri_plugin_tessel_notify::init());
     }
     builder
         .run(tauri::generate_context!())

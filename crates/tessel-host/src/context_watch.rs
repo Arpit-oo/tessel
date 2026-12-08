@@ -24,8 +24,9 @@ pub fn apply_foreground(state: &AppState, exe: &str) -> usize {
     let cfg = state.config.load();
     let sessions: Vec<_> = state.sessions.lock().unwrap().values().cloned().collect();
     let mut changed = 0;
-    // The PC editor runs in the browser that is in the foreground: it never follows.
-    for s in sessions.into_iter().filter(|s| !s.pc_editor) {
+    // The PC editor runs in the browser that is in the foreground: it never follows. Notify-role
+    // sessions show no deck.
+    for s in sessions.into_iter().filter(|s| !s.pc_editor && !s.notify) {
         let device = state.device_name(&s.device);
         if s.nav.lock().unwrap().follow_context(exe, &cfg, &device) {
             s.mark_dirty();

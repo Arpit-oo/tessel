@@ -18,6 +18,68 @@ pub async fn run_session(st: Arc<AppState>, device: DeviceId, sock: WebSocket) {
     run(st, sess, rx, sock).await
 }
 
+/// A paired device's notify-role session (`/ws?role=notify`, token checked): the Android app's
+/// background service. It gets only `permissions` messages (the cards still waiting) and may only
+/// send `agent_decision`. Allow is refused for a card that needs the deck's confirm (a hold or a
+/// cut summary): the notification opens the app for those instead.
+pub async fn run_notify_session(st: Arc<AppState>, device: DeviceId, mut sock: WebSocket) {
+    let (sess, mut rx) = st.add_notify_session(device);
+    tracing::info!("device {} notify connected (session {})", sess.device.0, sess.id);
+    let liveness = st.liveness.read().unwrap().for_notify();
+    let mut heartbeat = tokio::time::interval(liveness.ping_every);
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Registered before this read, so every later change is also queued on `rx` (each message is
+    // the full list, so the newest one always wins).
+    let greeting = Out::from(ServerMsg::Permissions { pending: st.agents.waiting() });
+    if send(&mut sock, greeting).await.is_ok() {
+        loop {
+            tokio::select! {
+                _ = sess.closed() => {
+                    let _ = sock.send(Message::Close(None)).await;
+                    break;
+                }
+                msg = sock.recv() => match msg {
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                    Some(Ok(m)) => {
+                        sess.seen();
+                        if let Message::Text(t) = m {
+                            handle_notify_text(&st, &sess, t.as_str());
+                        }
+                    }
+                },
+                _ = heartbeat.tick() => {
+                    if !sess.is_live(liveness.stale_after) {
+                        tracing::info!("device {} notify silent for {:?}, closing (session {})", sess.device.0, liveness.stale_after, sess.id);
+                        break;
+                    }
+                    if sock.send(Message::Ping(Vec::new().into())).await.is_err() { break; }
+                }
+                Some(out) = rx.recv() => {
+                    if send(&mut sock, out).await.is_err() { break; }
+                }
+            }
+        }
+    }
+    st.remove_session(sess.id);
+    tracing::info!("device {} notify disconnected (session {})", sess.device.0, sess.id);
+}
+
+fn handle_notify_text(st: &AppState, sess: &Session, text: &str) {
+    match serde_json::from_str::<ClientMsg>(text) {
+        Ok(ClientMsg::AgentDecision { req_id, allow }) => {
+            if allow && st.agents.needs_confirm(&req_id) == Some(true) {
+                tracing::warn!("device {} notify: allow on {req_id} refused (needs the deck's confirm)", sess.device.0);
+                return;
+            }
+            if st.agents.decide(&req_id, allow, &sess.device.0).is_err() {
+                tracing::debug!("device {} notify: {req_id} already answered", sess.device.0);
+            }
+        }
+        Ok(other) => tracing::warn!("device {} notify: {other:?} refused (permission answers only)", sess.device.0),
+        Err(e) => tracing::warn!("device {} notify: bad message: {e}", sess.device.0),
+    }
+}
+
 /// The PC settings window's session (loopback `/ws-local`).
 pub async fn run_pc_editor_session(st: Arc<AppState>, sock: WebSocket) {
     let (sess, rx) = st.add_pc_editor_session();

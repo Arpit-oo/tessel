@@ -66,6 +66,9 @@ pub enum ServerMsg {
     Widget { tile: String, data: serde_json::Value },
     /// Claude Code sessions and permission cards (pending and timed out).
     Agents { sessions: Vec<AgentSession>, pending: Vec<Pending> },
+    /// Notify-role connections only: the cards still waiting on an answer. Sent on connect and on
+    /// every change; a request missing from the list was answered or expired.
+    Permissions { pending: Vec<Pending> },
     Banner { level: String, text: String },
     Haptic { pattern: String },
     /// Reply to `edit` / `undo`. `rev` (on success): the config revision after it, usable for

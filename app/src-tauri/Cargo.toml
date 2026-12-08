@@ -20,6 +20,7 @@ tauri = { version = "2", features = [] }
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-haptics = "2"
 tauri-plugin-barcode-scanner = "2"
+tauri-plugin-tessel-notify = { path = "../tauri-plugin-tessel-notify" }
 
 [profile.release]
 opt-level = "s"

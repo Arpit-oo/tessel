@@ -30,6 +30,7 @@
   import { CLOCK_FACE, NOW_PLAYING_FEED, visibleWidgets, type GaugeMetric } from './lib/widgets';
   import { endingReply, sheetSort, type Ending, type ProcRow, type ProcSort } from './lib/procs';
   import { connectDeck, TOKEN_KEY, type ConnStatus, type DeckSocket } from './lib/ws';
+  import { startNotify, stopNotify, takeOpenRequest } from './lib/notify';
 
   const TOAST_MS = 6000;
   const VIEWPORT_SETTLE_MS = 800;
@@ -148,10 +149,14 @@
         // (or another PC) counts revisions from 1 again.
         editor.disconnected();
         status = st;
-        if (st === 'open') lyricsFeed.reconnected();
+        if (st === 'open') {
+          lyricsFeed.reconnected();
+          void showOpenRequest();
+        }
       },
       // Drop the token only: in the app the host stays, so pairing again needs just a new code.
       onUnauthorized: () => {
+        void stopNotify();
         localStorage.removeItem(TOKEN_KEY);
         snap = null;
         editing = false;
@@ -161,6 +166,8 @@
     });
     sock = s;
     lyricsFeed.attach(send);
+    // App: the background service answers permission requests while the deck is not on screen.
+    void startNotify(tk);
     return () => {
       s.close();
       if (sock === s) sock = null;
@@ -289,9 +296,18 @@
     return w?.kind === 'clock' ? { seconds: w.seconds, h24: w.h24 } : { seconds: false, h24: true };
   });
 
+  /** App: a notification's "Allow…" (hold-to-allow tools) opened the app; show the card. */
+  async function showOpenRequest() {
+    if (!(await takeOpenRequest())) return;
+    if (status === 'open' && snap?.screen !== 'agents') nav({ open_screen: 'agents' });
+  }
+
   let pageHidden = $state(document.hidden);
   $effect(() => {
-    const on = () => (pageHidden = document.hidden);
+    const on = () => {
+      pageHidden = document.hidden;
+      if (!pageHidden && status === 'open') void showOpenRequest();
+    };
     document.addEventListener('visibilitychange', on);
     return () => document.removeEventListener('visibilitychange', on);
   });
@@ -342,6 +358,7 @@
 
   /** Forget the token here (after Unpair, or Switch PC); the Pair screen takes over. */
   function leave(notice: string | null, forgetHost: boolean) {
+    void stopNotify();
     localStorage.removeItem(TOKEN_KEY);
     editing = false;
     if (forgetHost) clearHost();
