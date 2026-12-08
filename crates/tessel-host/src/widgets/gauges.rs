@@ -2,8 +2,13 @@
 //! (NVML, loaded at runtime; absent → the GPU fields are left out).
 //!
 //! Data: `{cpu, ram, gpu?, gpu_temp?, net_up, net_down, levels:{cpu, ram, gpu?, gpu_temp?},
-//! history:{cpu:[..60]}}`. Percentages and °C are 0..100; network is bytes/s.
+//! history:{cpu:[..60]}, top:{cpu, ram, gpu}, gpu_info?:{name, vram_used_mb, vram_total_mb,
+//! temp_c}}`. Percentages and °C are 0..100; network is bytes/s. `top.<metric>` lists the (up to)
+//! three processes using the most of it as `{name, pid, value}` (value: % for CPU/GPU, MB for RAM);
+//! a GPU-temperature card shows `top.gpu`. `gpu_info` needs NVML.
 use super::{BoxFut, WidgetSource};
+use crate::procs::{top3, ProcSource, Sort, SystemProcs};
+use std::sync::Arc;
 use serde_json::{json, Map, Value};
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -30,9 +35,19 @@ enum Gpu {
 }
 
 /// The gauge source. Sampling (sysinfo, NVML load and queries) runs on the blocking pool.
-pub struct Gauges(std::sync::Arc<std::sync::Mutex<Sampler>>);
+pub struct Gauges(Arc<std::sync::Mutex<Sampler>>);
+
+/// What NVML reports for the first GPU.
+struct GpuReading {
+    util: f32,
+    temp: f32,
+    name: Option<String>,
+    vram_used_mb: u64,
+    vram_total_mb: u64,
+}
 
 struct Sampler {
+    procs: Arc<dyn ProcSource>,
     sys: System,
     nets: Networks,
     last_net: Instant,
@@ -43,15 +58,21 @@ struct Sampler {
 
 impl Gauges {
     pub fn new() -> anyhow::Result<Self> {
-        Ok(Self(std::sync::Arc::new(std::sync::Mutex::new(Sampler::new()?))))
+        Self::with_procs(Arc::new(SystemProcs::new()))
+    }
+
+    /// Gauges reading top processes from `procs` (shared with the Processes sheets).
+    pub fn with_procs(procs: Arc<dyn ProcSource>) -> anyhow::Result<Self> {
+        Ok(Self(Arc::new(std::sync::Mutex::new(Sampler::new(procs)?))))
     }
 }
 
 impl Sampler {
-    fn new() -> anyhow::Result<Self> {
+    fn new(procs: Arc<dyn ProcSource>) -> anyhow::Result<Self> {
         let mut sys = System::new()?;
         sys.refresh_cpu_usage(); // baseline: the first reading after this one is meaningful
         Ok(Self {
+            procs,
             sys,
             nets: Networks::new_with_refreshed_list()?,
             last_net: Instant::now(),
@@ -61,8 +82,8 @@ impl Sampler {
         })
     }
 
-    /// GPU utilisation % and temperature °C, if an NVIDIA GPU answers.
-    fn gpu(&mut self) -> Option<(f32, f32)> {
+    /// GPU utilisation, temperature, name and memory, if an NVIDIA GPU answers.
+    fn gpu(&mut self) -> Option<GpuReading> {
         if let Gpu::Unknown = self.gpu {
             self.gpu = match nvml_wrapper::Nvml::init() {
                 Ok(n) => Gpu::Present(Box::new(n)),
@@ -73,11 +94,14 @@ impl Sampler {
             };
         }
         let Gpu::Present(nvml) = &self.gpu else { return None };
-        let read = || -> Result<(f32, f32), nvml_wrapper::error::NvmlError> {
+        let read = || -> Result<GpuReading, nvml_wrapper::error::NvmlError> {
             let d = nvml.device_by_index(0)?;
             let util = d.utilization_rates()?.gpu as f32;
             let temp = d.temperature(nvml_wrapper::enum_wrappers::device::TemperatureSensor::Gpu)? as f32;
-            Ok((util, temp))
+            // Name and memory are extras: their failure doesn't hide the gauge.
+            let name = d.name().ok();
+            let (vram_used_mb, vram_total_mb) = d.memory_info().map_or((0, 0), |m| (m.used >> 20, m.total >> 20));
+            Ok(GpuReading { util, temp, name, vram_used_mb, vram_total_mb })
         };
         match read() {
             Ok(v) => Some(v),
@@ -117,12 +141,24 @@ impl Sampler {
             "net_down": (rx as f64 / secs).round() as u64,
             "history": { "cpu": self.history },
         });
-        if let Some((gpu, temp)) = self.gpu() {
-            v["gpu"] = gpu.into();
-            v["gpu_temp"] = temp.into();
-            levels.insert("gpu".into(), threshold_colour(gpu).into());
-            levels.insert("gpu_temp".into(), threshold_colour(temp).into());
+        if let Some(g) = self.gpu() {
+            v["gpu"] = g.util.into();
+            v["gpu_temp"] = g.temp.into();
+            levels.insert("gpu".into(), threshold_colour(g.util).into());
+            levels.insert("gpu_temp".into(), threshold_colour(g.temp).into());
+            v["gpu_info"] = json!({
+                "name": g.name,
+                "vram_used_mb": g.vram_used_mb,
+                "vram_total_mb": g.vram_total_mb,
+                "temp_c": g.temp,
+            });
         }
+        let rows = self.procs.rows();
+        v["top"] = json!({
+            "cpu": top3(&rows, Sort::Cpu),
+            "ram": top3(&rows, Sort::Ram),
+            "gpu": top3(&rows, Sort::Gpu),
+        });
         v["levels"] = Value::Object(levels);
         v
     }

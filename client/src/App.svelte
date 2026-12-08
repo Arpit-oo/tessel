@@ -8,6 +8,7 @@
   import Pair from './screens/Pair.svelte';
   import Settings from './screens/Settings.svelte';
   import Customise from './sheets/Customise.svelte';
+  import Processes from './sheets/Processes.svelte';
   import Screensaver from './screens/Screensaver.svelte';
   import Wallpaper from './components/Wallpaper.svelte';
   import { emptyOverlay, type LookOverlay } from './lib/customise';
@@ -22,7 +23,8 @@
   import { keepEqual } from './lib/stable';
   import { applyTheme, pickAccent, resolveAccent } from './lib/theme';
   import { keepAwake } from './lib/wake';
-  import { NOW_PLAYING_FEED, visibleWidgets } from './lib/widgets';
+  import { NOW_PLAYING_FEED, visibleWidgets, type GaugeMetric } from './lib/widgets';
+  import { sheetSort, type ProcRow, type ProcSort } from './lib/procs';
   import { connectDeck, TOKEN_KEY, type ConnStatus, type DeckSocket } from './lib/ws';
 
   const TOAST_MS = 6000;
@@ -38,6 +40,10 @@
   let pairNotice = $state<string | null>(null);
   let settingsOpen = $state(false);
   let customiseOpen = $state(false);
+  /** Processes sheet: the gauge tile it was opened from, its order, and the latest rows. */
+  let procsTile = $state<string | null>(null);
+  let procsSort = $state<ProcSort>('cpu');
+  let procRows = $state<ProcRow[] | null>(null);
   /** Customise: the unsaved look laid over the snapshot's (instant preview while saving). */
   let lookOverlay = $state<LookOverlay>(emptyOverlay());
   let snap = $state<Snapshot | null>(null);
@@ -95,6 +101,9 @@
         break;
       case 'banner':
         toast(m.level, m.text);
+        break;
+      case 'processes':
+        if (procsTile) procRows = m.rows;
         break;
       case 'haptic':
         buzz(m.pattern);
@@ -274,6 +283,14 @@
     send({ t: 'visible', widgets });
   });
 
+  function openProcesses(tile: TileView, metric: GaugeMetric) {
+    procRows = null;
+    procsSort = sheetSort(metric);
+    procsTile = tile.id;
+  }
+  // The deck went away (agents screen, edit mode, lost pairing): the sheet goes with it.
+  $effect(() => { if (procsTile && (!snap || snap.screen !== 'deck' || editing)) procsTile = null; });
+
   function goHome() {
     if (!snap) return;
     if (snap.screen === 'agents') nav({ open_screen: 'deck' });
@@ -349,7 +366,7 @@
       <Agents {sessions} {pending} {offset} {send} onclose={() => nav({ open_screen: 'deck' })} />
     {:else if !asleep}
       <!-- Unmounted while the screensaver covers it: nothing animates behind the opaque layer. -->
-      <Deck {snap} {send} {viewport} />
+      <Deck {snap} {send} {viewport} onprocesses={openProcesses} />
     {/if}
   {/if}
 
@@ -376,6 +393,18 @@
       {tier}
       onperf={(m) => (perfMode = m)}
       onpreview={(o) => (lookOverlay = o)}
+    />
+  {/if}
+
+  {#if token && snap}
+    <Processes
+      open={procsTile !== null}
+      bind:sort={procsSort}
+      rows={procRows}
+      gauge={procsTile ? (live.tiles.get(procsTile) as Record<string, unknown> | undefined) : undefined}
+      live={status === 'open' && !pageHidden && !asleep}
+      {send}
+      onclose={() => (procsTile = null)}
     />
   {/if}
 

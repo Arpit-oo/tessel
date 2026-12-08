@@ -1,5 +1,6 @@
 /** Wire types mirrored from the host (crates/tessel-host/src/protocol.rs, tessel-core snapshot.rs). */
 import type { Has, PressKind } from './gesture';
+import type { ProcRow, ProcSort } from './procs';
 
 export type AccentFrom = 'manual' | 'wallpaper' | 'album_art';
 export type TileStyleKind = 'glass' | 'solid' | 'outline' | 'minimal';
@@ -147,7 +148,9 @@ export type ServerMsg =
   | { t: 'agents'; sessions: AgentSession[]; pending: Pending[] }
   | { t: 'banner'; level: string; text: string }
   | { t: 'haptic'; pattern: string }
-  | ({ t: 'edit_result' } & EditResult);
+  | ({ t: 'edit_result' } & EditResult)
+  /** Top processes, every second while this session's Processes sheet is open. */
+  | { t: 'processes'; rows: ProcRow[] };
 
 /** The level a tile op works on (crates/tessel-host/src/edit/mod.rs `Target`). */
 export interface EditTarget { profile: string; orientation: Orientation; folder: string[] }
@@ -189,4 +192,8 @@ export type ClientMsg =
   | { t: 'agent_decision'; req_id: string; allow: boolean }
   | { t: 'slider'; tile: string; value: number }
   | { t: 'edit'; rev: number; op: EditOp }
-  | { t: 'undo' };
+  | { t: 'undo' }
+  /** Processes sheet opened / re-sorted (`open: true`) or closed. */
+  | { t: 'processes'; open: boolean; sort?: ProcSort }
+  /** End task (refused for protected processes; answered with a banner). */
+  | { t: 'kill'; pid: number };

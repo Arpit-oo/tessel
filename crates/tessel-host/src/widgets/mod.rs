@@ -728,7 +728,7 @@ async fn run_timers(inner: Weak<Inner>) {
     }
 }
 
-/// Real sources: SMTC now playing, Core Audio volume, system gauges.
+/// Real sources: SMTC now playing, Core Audio volume, system gauges and the process list.
 #[cfg(windows)]
 pub fn install_real(st: &AppState) {
     match now_playing::Smtc::new() {
@@ -740,7 +740,10 @@ pub fn install_real(st: &AppState) {
         Err(e) => tracing::warn!("volume unavailable: {e}"),
     }
     st.widgets.set_visualizer_capture(Arc::new(visualizer::CpalCapture));
-    match gauges::Gauges::new() {
+    // One process sampler for the gauges' top lists and the Processes sheets.
+    let procs = Arc::new(crate::procs::SystemProcs::new());
+    st.procs.set_source(procs.clone());
+    match gauges::Gauges::with_procs(procs) {
         Ok(g) => st.widgets.add_source(Box::new(g)),
         Err(e) => tracing::warn!("system gauges unavailable: {e}"),
     }

@@ -526,6 +526,15 @@ async fn real_gauges_shape() {
     }
     assert_eq!(v["history"]["cpu"].as_array().unwrap().len(), 2);
     assert!(v["levels"]["cpu"].is_string());
+    for k in ["cpu", "ram", "gpu"] {
+        assert!(v["top"][k].is_array(), "top.{k} in {}", v["top"]);
+    }
+    let ram = v["top"]["ram"].as_array().unwrap();
+    assert_eq!(ram.len(), 3, "some process always uses memory");
+    assert!(ram[0]["name"].is_string() && ram[0]["pid"].is_u64() && ram[0]["value"].as_f64().unwrap() > 0.0);
+    if v["gpu"].is_number() {
+        assert!(v["gpu_info"]["vram_total_mb"].as_u64().unwrap() > 0, "{}", v["gpu_info"]);
+    }
 }
 
 /// Reads the real media session and master volume (no changes). Run by hand:

@@ -38,6 +38,14 @@ pub enum ClientMsg {
     Edit { rev: u64, op: crate::edit::EditOp },
     /// Undo this device's latest edit.
     Undo,
+    /// The Processes sheet opened (or re-sorted: `open` again with the new `sort`) or closed.
+    Processes {
+        open: bool,
+        #[serde(default)]
+        sort: crate::procs::Sort,
+    },
+    /// End task. Refused for protected processes; the answer is a banner.
+    Kill { pid: u32 },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -60,6 +68,8 @@ pub enum ServerMsg {
         rev: Option<u64>,
         can_undo: bool,
     },
+    /// Top processes for an open Processes sheet, every second while it is open.
+    Processes { rows: Vec<crate::procs::ProcRow> },
 }
 
 impl ServerMsg {
@@ -106,6 +116,12 @@ mod tests {
         assert_eq!(m, ClientMsg::Visible { widgets: vec!["a".into()] });
         let m: ClientMsg = serde_json::from_str(r#"{"t":"undo"}"#).unwrap();
         assert_eq!(m, ClientMsg::Undo);
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"processes","open":true,"sort":"gpu"}"#).unwrap();
+        assert_eq!(m, ClientMsg::Processes { open: true, sort: crate::procs::Sort::Gpu });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"processes","open":false}"#).unwrap();
+        assert_eq!(m, ClientMsg::Processes { open: false, sort: crate::procs::Sort::Cpu });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"kill","pid":1234}"#).unwrap();
+        assert_eq!(m, ClientMsg::Kill { pid: 1234 });
         let m: ClientMsg = serde_json::from_str(
             r#"{"t":"edit","rev":4,"op":{"op":"move","profile":"home","orientation":"portrait","folder":["apps"],"id":"home/apps/a","pos":[1,2]}}"#,
         )
@@ -130,5 +146,11 @@ mod tests {
         assert_eq!(v, serde_json::json!({"t":"edit_result","ok":false,"msg":"x","can_undo":true}));
         let v = serde_json::to_value(ServerMsg::EditResult { ok: true, msg: None, rev: Some(7), can_undo: true }).unwrap();
         assert_eq!(v, serde_json::json!({"t":"edit_result","ok":true,"rev":7,"can_undo":true}));
+        let row = crate::procs::ProcRow { pid: 9, name: "a.exe".into(), cpu: 1.5, ram_mb: 20.0, gpu: 0.0, protected: false };
+        let v = serde_json::to_value(ServerMsg::Processes { rows: vec![row] }).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"t":"processes","rows":[{"pid":9,"name":"a.exe","cpu":1.5,"ram_mb":20.0,"gpu":0.0,"protected":false}]})
+        );
     }
 }

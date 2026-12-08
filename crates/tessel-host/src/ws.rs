@@ -69,6 +69,7 @@ pub async fn run_session(st: Arc<AppState>, device: DeviceId, mut sock: WebSocke
     }
     st.handler().session_ended(&sess);
     st.widgets.session_ended(&sess);
+    st.procs.session_ended(sess.id);
     st.remove_session(sess.id);
     tracing::info!("device {} disconnected (session {})", sess.device.0, sess.id);
 }
@@ -95,7 +96,7 @@ fn snapshot_for(st: &AppState, sess: &Session) -> Snapshot {
     snap
 }
 
-fn handle_text(st: &AppState, sess: &Session, text: &str) {
+fn handle_text(st: &AppState, sess: &Arc<Session>, text: &str) {
     let msg: ClientMsg = match serde_json::from_str(text) {
         Ok(m) => m,
         Err(e) => {
@@ -127,6 +128,10 @@ fn handle_text(st: &AppState, sess: &Session, text: &str) {
             let res = crate::edit::undo(st, &sess.device);
             edit_reply(st, sess, res);
         }
+        ClientMsg::Processes { open: true, sort } => st.procs.open(sess, sort),
+        ClientMsg::Processes { open: false, .. } => st.procs.close(sess.id),
+        // Every WebSocket session belongs to a paired device (the token was checked on upgrade).
+        ClientMsg::Kill { pid } => crate::procs::request_kill(sess.clone(), st.device_name(&sess.device), pid),
     }
 }
 

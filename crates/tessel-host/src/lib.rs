@@ -12,6 +12,7 @@ pub mod media;
 pub mod pair_page;
 pub mod pairing;
 pub mod paths;
+pub mod procs;
 pub mod protocol;
 pub mod reload;
 pub mod server;

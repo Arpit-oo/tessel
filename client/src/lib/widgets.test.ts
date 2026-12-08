@@ -42,6 +42,11 @@ describe('widget press targets', () => {
     expect(widgetHas(tile({ kind: 'timer', minutes: 25 }), null)).toEqual({ tap: true, long: true, double: false, hold: false });
   });
 
+  it('gauge_tile_taps', () => {
+    expect(widgetHas(tile({ kind: 'gauge', metric: 'gpu' }), null)).toEqual({ tap: true, long: false, double: false, hold: false });
+    expect(widgetHas(tile({ kind: 'gauge', metric: 'cpu' }), 'next')).toBeUndefined();
+  });
+
   it('split_sub_only_known_suffixes', () => {
     expect(splitSub('home/2,0#next')).toEqual(['home/2,0', 'next']);
     expect(splitSub('home/2,0#weird')).toEqual(['home/2,0#weird', null]);

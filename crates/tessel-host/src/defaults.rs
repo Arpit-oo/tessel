@@ -85,16 +85,28 @@ icon = "music"
 on.tap = { profile = "media" }
 
 [[tile]]
+pos = [4, 1]
+label = "Sleep"
+icon = "moon"
+on.tap = { power = "sleep" }
+
+[[tile]]
 pos = [0, 2]
 label = "Lock"
 icon = "lock"
 on.tap = { power = "lock" }
 
-[[tile]]
+[[tile]]                  # tap a gauge to see which processes use it
 pos = [1, 2]
-label = "Sleep"
-icon = "moon"
-on.tap = { power = "sleep" }
+widget = { kind = "gauge", metric = "cpu" }
+
+[[tile]]
+pos = [2, 2]
+widget = { kind = "gauge", metric = "ram" }
+
+[[tile]]
+pos = [3, 2]
+widget = { kind = "gauge", metric = "gpu" }
 
 [[tile]]
 pos = [4, 2]
@@ -243,6 +255,17 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 6);
+        // Home shows CPU, RAM and GPU side by side.
+        let metrics: Vec<_> = cfg.profiles["home"]
+            .tiles
+            .iter()
+            .filter_map(|t| match &t.widget {
+                Some(WidgetKind::Gauge { metric }) => Some((t.pos, *metric)),
+                _ => None,
+            })
+            .collect();
+        use tessel_core::config::Metric;
+        assert_eq!(metrics, [(Some([1, 2]), Metric::Cpu), (Some([2, 2]), Metric::Ram), (Some([3, 2]), Metric::Gpu)]);
     }
 
     #[test]

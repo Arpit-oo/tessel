@@ -31,6 +31,8 @@ export function widgetHas(tile: TileView, sub: SubTarget | null): Has | undefine
   const w = tile.widget;
   if (sub) return w && SUBS_OF[w.kind]?.includes(sub) ? TAP : undefined;
   if (w?.kind === 'timer') return { ...tile.has, tap: true, long: true };
+  // Tapping a gauge opens the Processes sheet (unless the card has its own tap action).
+  if (w?.kind === 'gauge') return { ...tile.has, tap: true };
   return tile.has;
 }
 

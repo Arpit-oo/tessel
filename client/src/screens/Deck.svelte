@@ -5,14 +5,16 @@
   import { createPressTracker, type GestureEvent } from '../lib/gesture';
   import { buzz } from '../lib/haptics';
   import { cellSize, layoutFor, type Viewport } from '../lib/layout';
-  import type { ClientMsg, Snapshot } from '../lib/protocol';
-  import { splitSub, widgetHas } from '../lib/widgets';
+  import type { ClientMsg, Snapshot, TileView } from '../lib/protocol';
+  import { splitSub, widgetHas, type GaugeMetric } from '../lib/widgets';
 
   const HOLD_MS = 800;
 
-  let { snap, send, viewport }: {
+  let { snap, send, viewport, onprocesses }: {
     snap: Snapshot;
     send: (m: ClientMsg) => void;
+    /** A gauge card without a tap action of its own was tapped: open the Processes sheet. */
+    onprocesses: (tile: TileView, metric: GaugeMetric) => void;
     /** The window: decides the orientation (and so which layout), same as App's wallpaper. */
     viewport: Viewport;
   } = $props();
@@ -50,6 +52,13 @@
     if ('swipe' in e) {
       // No sibling folders yet: swipe right goes back a level, swipe left does nothing.
       if (e.swipe === 'right' && snap.path.length > 0) send({ t: 'nav', cmd: 'back' });
+      return;
+    }
+    const t = byId.get(e.tile);
+    if (e.kind === 'tap' && t?.widget?.kind === 'gauge' && !t.has.tap) {
+      buzz('press');
+      flashes[e.tile] = (flashes[e.tile] ?? 0) + 1;
+      onprocesses(t, t.widget.metric);
       return;
     }
     send({ t: 'press', tile: e.tile, kind: e.kind });

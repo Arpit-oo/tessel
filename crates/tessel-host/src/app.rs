@@ -143,6 +143,8 @@ pub struct AppState {
     pub liveness: RwLock<Liveness>,
     /// Live widget data (now playing, volume, gauges, timers).
     pub widgets: crate::widgets::Manager,
+    /// Processes sheets streaming to sessions.
+    pub procs: crate::procs::Streams,
     /// Exe of the most recent foreground window, so a device that connects later starts on its
     /// context profile.
     pub foreground: Mutex<Option<String>>,
@@ -166,6 +168,7 @@ impl AppState {
             agents: Agents::new(),
             liveness: RwLock::new(Liveness::default()),
             widgets: crate::widgets::Manager::new(),
+            procs: crate::procs::Streams::default(),
             foreground: Mutex::new(None),
         });
         st.widgets.bind(&st);
