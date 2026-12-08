@@ -9,7 +9,7 @@
 
   const MAX_CELLS = 12;
 
-  let { pageName, path, orientation, scope, canShare = true, grid, canUndo, canRedo, busy, onscope, ongrid, onundo, onredo, ondone, oncrumb }: {
+  let { pageName, path, orientation, scope, canShare = true, grid, canUndo, canRedo, busy, onscope, ongrid, onundo, onredo, oncustomise, ondone, oncrumb }: {
     pageName: string;
     /** Folder ids below the page. */
     path: string[];
@@ -28,6 +28,8 @@
     ongrid: (cols: number, rows: number) => void;
     onundo: () => void;
     onredo: () => void;
+    /** Open the Customise sheet (theme, wallpaper, performance). */
+    oncustomise: () => void;
     ondone: () => void;
     oncrumb: (depth: number) => void;
   } = $props();
@@ -82,6 +84,8 @@
       <button class="icon" aria-label="Undo" disabled={!canUndo} onclick={onundo}><Icon node={ui.Undo2} size={20} /></button>
       <button class="icon" aria-label="Redo" disabled={!canRedo} onclick={onredo}><Icon node={ui.Redo2} size={20} /></button>
     </div>
+
+    <button class="icon" aria-label="Customise" onclick={oncustomise}><Icon node={ui.Palette} size={20} /></button>
 
     <button class="done" onclick={ondone}><Icon node={ui.Check} size={19} stroke={2.6} />Done</button>
   </div>

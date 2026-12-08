@@ -328,7 +328,7 @@
       <p>{status === 'reconnecting' ? 'Waiting for your PC…' : 'Connecting…'}</p>
     </div>
   {:else if editing && snap.screen === 'deck'}
-    <EditDeck {snap} {viewport} {editor} {edit} {send} ondone={stopEditing} />
+    <EditDeck {snap} {viewport} {editor} {edit} {send} oncustomise={() => (customiseOpen = true)} ondone={stopEditing} />
   {:else}
     <TopBar
       profileName={snap.profile_name}

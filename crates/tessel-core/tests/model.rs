@@ -550,3 +550,36 @@ fn schema_documents_new_keys() {
         assert!(g.contains(k), "{k}");
     }
 }
+
+#[test]
+fn snapshot_lists_keys_this_device_and_page_override() {
+    let global = r##"
+[devices.Tab.theme]
+radius = 4
+accent = "#ff0000"
+
+[devices.Tab.wallpaper]
+dim = 0.5
+
+[devices.Tab.wallpaper.portrait]
+kind = "image"
+image = "a.jpg"
+
+[devices.Pre.theme]
+preset = "moss"
+"##;
+    let page_wall = "[wallpaper]\ncolor = \"#101010\"\n[wallpaper.landscape]\nblur = 3\n";
+    let c = load(&[("tessel.toml", global), ("profiles/p.toml", &page(page_wall))]).unwrap();
+    let o = snap(&c, "Tab", "p").overrides;
+    assert_eq!(o.theme, ["accent", "radius"]);
+    assert_eq!(o.device_wallpaper.landscape, ["dim"]);
+    assert_eq!(o.device_wallpaper.portrait, ["dim", "image", "kind"]);
+    assert_eq!(o.page_wallpaper.landscape, ["blur", "color"]);
+    assert_eq!(o.page_wallpaper.portrait, ["color"]);
+    // A device preset overrides every theme key, and brings its wallpaper keys.
+    let o = snap(&c, "Pre", "p").overrides;
+    assert!(o.theme.len() == 13 && o.theme.contains(&"font".to_string()));
+    assert!(o.device_wallpaper.landscape.contains(&"kind".to_string()));
+    // A device without its own tables overrides nothing.
+    assert!(snap(&c, "Other", "p").overrides.theme.is_empty());
+}

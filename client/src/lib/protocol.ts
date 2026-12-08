@@ -105,6 +105,18 @@ export interface Snapshot {
   /** This device has an edit it could undo (the host keeps the history across sessions). */
   can_undo: boolean;
   server_time_ms: number;
+  /** Keys more specific layers set for this device (Customise: "This device overrides this"). */
+  overrides: Overrides;
+}
+/** Wallpaper keys a layer sets per orientation (base keys plus that orientation's sub-table). */
+export interface OrientKeys { landscape: string[]; portrait: string[] }
+export interface Overrides {
+  /** Theme keys the device layer sets (all of them when it has a preset). */
+  theme: string[];
+  /** Wallpaper keys the device layer sets, its preset's default wallpaper included. */
+  device_wallpaper: OrientKeys;
+  /** Wallpaper keys this page sets. */
+  page_wallpaper: OrientKeys;
 }
 
 export type SessionState = 'thinking' | 'tool' | 'waiting' | 'idle' | 'done';

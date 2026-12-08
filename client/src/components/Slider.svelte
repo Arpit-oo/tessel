@@ -8,7 +8,7 @@
 <script lang="ts">
   import { buzz } from '../lib/haptics';
 
-  let { label, value, min, max, step = 1, reset, format = (v: number) => String(v), oninput, onchange, oncancel, ondrag }: {
+  let { label, value, min, max, step = 1, reset, format = (v: number) => String(v), note = null, oninput, onchange, oncancel, ondrag }: {
     label: string;
     value: number;
     min: number;
@@ -17,6 +17,8 @@
     /** Double-tapping the value readout restores this. */
     reset?: number;
     format?: (v: number) => string;
+    /** A line under the slider (e.g. "This device overrides this"). */
+    note?: string | null;
     oninput: (v: number) => void;
     onchange: (v: number) => void;
     oncancel?: () => void;
@@ -147,10 +149,12 @@
       <span class="bubble mono" aria-hidden="true">{format(shown)}</span>
     </div>
   </div>
+  {#if note}<p class="note" role="status">{note}</p>{/if}
 </div>
 
 <style>
   .slider { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .note { margin: 0; font-size: 12.5px; line-height: 1.4; font-weight: 600; color: var(--warn); }
   .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
   .k { font-size: 15px; font-weight: 700; color: var(--text); }
   .v {

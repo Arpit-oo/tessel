@@ -97,6 +97,17 @@ pub(super) fn run(files: &mut Files, cfg: &Config, device: &str, known: &[String
                 ThemeScope::Global => vec!["theme"],
                 ThemeScope::Device => vec!["devices", named(device)?, "theme"],
             };
+            if preset.is_some() {
+                // The preset applies fully, its default wallpaper included: drop this scope's
+                // wallpaper table (base and orientation sub-tables) in the same edit, so one Undo
+                // brings both back.
+                let parent = &path[..path.len() - 1];
+                if parent.is_empty() {
+                    doc.as_table_mut().remove("wallpaper");
+                } else if let Some(t) = doc.as_item_mut().get_mut(parent[0]).and_then(|i| i.get_mut(parent[1])).and_then(|i| i.as_table_like_mut()) {
+                    t.remove("wallpaper");
+                }
+            }
             let t = table_at(doc.as_item_mut(), &path, false)?;
             if let Some(p) = preset {
                 // The preset applies fully: drop this scope's explicit keys first.

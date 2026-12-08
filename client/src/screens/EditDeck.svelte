@@ -26,13 +26,14 @@
   import { cellSize, layoutFor, type Viewport } from '../lib/layout';
   import type { ClientMsg, EditOp, PageInfo, Scope, Snapshot, TileView } from '../lib/protocol';
 
-  let { snap, viewport, editor, edit, send, ondone }: {
+  let { snap, viewport, editor, edit, send, oncustomise, ondone }: {
     snap: Snapshot;
     viewport: Viewport;
     editor: Editor;
     /** Reactive mirror of the editor's state. */
     edit: { canUndo: boolean; canRedo: boolean; ready: boolean };
     send: (m: ClientMsg) => void;
+    oncustomise: () => void;
     ondone: () => void;
   } = $props();
 
@@ -450,6 +451,7 @@
     ongrid={setGrid}
     onundo={() => void editor.undo()}
     onredo={() => void editor.redo()}
+    {oncustomise}
     {ondone}
     oncrumb={toCrumb}
   />

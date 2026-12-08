@@ -15,12 +15,14 @@
   import Icon from './Icon.svelte';
   import Slider from './Slider.svelte';
 
-  let { wall, accent, albumArt, oninput, onchange, oncancel, ondrag }: {
+  let { wall, accent, albumArt, note = () => null, oninput, onchange, oncancel, ondrag }: {
     /** The resolved wallpaper being edited (with any unsaved preview applied). */
     wall: Wallpaper;
     accent: string;
     /** Current album art, if music is playing. */
     albumArt: string | null;
+    /** "This device overrides this" for a wallpaper key, if it won't show here. */
+    note?: (key: string) => string | null;
     oninput: (p: Patch) => void;
     onchange: (p: Patch) => void;
     oncancel: () => void;
@@ -103,6 +105,7 @@
     : wallPaint({ ...wall, kind: k, gradient: k === 'gradient' ? stops : wall.gradient }, accent);
 
   const pct = (v: number) => `${Math.round(v * 100)}%`;
+  const sourceNote = $derived(['kind', 'color', 'gradient', 'image', 'live'].map((k) => note(k)).find((n) => n) ?? null);
 </script>
 
 <div class="studio">
@@ -118,6 +121,8 @@
       </button>
     {/each}
   </div>
+
+  {#if sourceNote}<p class="shadow" role="status">{sourceNote}</p>{/if}
 
   <div class="panel">
     {#if wall.kind === 'none'}
@@ -157,7 +162,7 @@
               <button class="chip add" aria-label="Add a colour stop" onclick={addStop}><Icon node={ui.Plus} size={20} /></button>
             {/if}
           </div>
-          <Slider label="Angle" value={wall.angle} min={0} max={360} step={5} reset={155} format={(v) => `${v}°`}
+          <Slider label="Angle" value={wall.angle} min={0} max={360} step={5} reset={155} format={(v) => `${v}°`} note={note('angle')}
             oninput={(v) => oninput(wallpaperPatch('angle', v))} onchange={(v) => onchange(wallpaperPatch('angle', v))} {oncancel} {ondrag} />
         </div>
       </div>
@@ -205,12 +210,12 @@
 
   {#if wall.kind !== 'none'}
     <div class="adjust">
-      <Slider label="Dim" value={wall.dim} min={0} max={0.9} step={0.01} reset={0.35} format={pct}
+      <Slider label="Dim" value={wall.dim} min={0} max={0.9} step={0.01} reset={0.35} format={pct} note={note('dim')}
         oninput={(v) => oninput(wallpaperPatch('dim', v))} onchange={(v) => onchange(wallpaperPatch('dim', v))} {oncancel} {ondrag} />
-      <Slider label="Saturation" value={wall.saturation} min={0} max={2} step={0.05} reset={1} format={pct}
+      <Slider label="Saturation" value={wall.saturation} min={0} max={2} step={0.05} reset={1} format={pct} note={note('saturation')}
         oninput={(v) => oninput(wallpaperPatch('saturation', v))} onchange={(v) => onchange(wallpaperPatch('saturation', v))} {oncancel} {ondrag} />
       {#if wall.kind === 'image' || wall.kind === 'album_art'}
-        <Slider label="Blur" value={wall.blur} min={0} max={48} step={1} reset={0} format={(v) => `${v} px`}
+        <Slider label="Blur" value={wall.blur} min={0} max={48} step={1} reset={0} format={(v) => `${v} px`} note={note('blur')}
           oninput={(v) => oninput(wallpaperPatch('blur', v))} onchange={(v) => onchange(wallpaperPatch('blur', v))} {oncancel} {ondrag} />
       {/if}
     </div>
@@ -221,6 +226,7 @@
     <button class="switch" role="switch" aria-checked={wall.parallax} aria-label="Tilt parallax"
       onclick={() => onchange(wallpaperPatch('parallax', !wall.parallax))}><span class="knob"></span></button>
   </div>
+  {#if note('parallax')}<p class="shadow" role="status">{note('parallax')}</p>{/if}
 </div>
 
 <style>
@@ -261,6 +267,7 @@
   .btn { min-height: 52px; padding: 0 20px; display: inline-flex; align-items: center; gap: 10px; border-radius: 15px; font-size: 15px; font-weight: 700; background: var(--surface); border: 1px solid var(--line-2); }
   .btn:disabled { opacity: 0.55; }
   .hint { margin: 0; font-size: 14px; line-height: 1.5; color: var(--muted); max-width: 46ch; }
+  .shadow { margin: 0; font-size: 13px; line-height: 1.4; font-weight: 600; color: var(--warn); }
   .err { margin: 0; color: var(--danger); font-weight: 600; font-size: 14px; }
 
   .lives { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }

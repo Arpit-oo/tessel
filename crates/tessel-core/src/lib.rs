@@ -15,7 +15,7 @@ pub use context::match_context;
 pub use layout::{tile_key, tile_key_at};
 pub use nav::{NavCmd, NavState, Screen};
 pub use snapshot::{
-    build_snapshot, tile_by_id, Banner, LevelLayout, PageInfo, Snapshot, TileView, Unplaced, WallpaperSet,
+    build_snapshot, tile_by_id, Banner, LevelLayout, OrientKeys, Overrides, PageInfo, Snapshot, TileView, Unplaced, WallpaperSet,
 };
 pub use theme::{preset, preset_wallpaper, resolve_theme, Theme, ThemeLayer, PRESETS};
 pub use wallpaper::{resolve_wallpaper, Orientation, Wallpaper, WallpaperLayer};

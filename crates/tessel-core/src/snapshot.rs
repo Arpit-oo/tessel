@@ -59,6 +59,61 @@ pub struct WallpaperSet {
     pub portrait: Wallpaper,
 }
 
+/// Wallpaper keys a layer sets, per orientation (its base keys plus that orientation's sub-table).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct OrientKeys {
+    pub landscape: Vec<String>,
+    pub portrait: Vec<String>,
+}
+
+/// Keys more specific layers set for this device, so the Customise sheet can tell that an "All
+/// devices" change won't show here ("This device overrides this").
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Overrides {
+    /// Theme keys the device layer sets (all of them when it has a preset).
+    pub theme: Vec<String>,
+    /// Wallpaper keys the device layer sets, its preset's default wallpaper included.
+    pub device_wallpaper: OrientKeys,
+    /// Wallpaper keys this page sets.
+    pub page_wallpaper: OrientKeys,
+}
+
+const THEME_KEYS: [&str; 13] = [
+    "accent", "accent_from", "text", "muted", "radius", "gap", "font", "tile_style", "tile_opacity", "blur",
+    "labels", "icon_scale", "idle_minutes",
+];
+
+/// The non-null keys of a serialised layer, without `preset` and the orientation sub-tables.
+fn set_keys<T: Serialize>(layer: &T) -> Vec<String> {
+    match serde_json::to_value(layer) {
+        Ok(serde_json::Value::Object(m)) => m
+            .into_iter()
+            .filter(|(k, v)| !v.is_null() && !matches!(k.as_str(), "preset" | "landscape" | "portrait"))
+            .map(|(k, _)| k)
+            .collect(),
+        _ => vec![],
+    }
+}
+
+fn orient_keys(layers: &[&WallpaperLayer]) -> OrientKeys {
+    let mut out = OrientKeys::default();
+    for (o, keys) in [(Orientation::Landscape, &mut out.landscape), (Orientation::Portrait, &mut out.portrait)] {
+        for l in layers {
+            let sub = match o {
+                Orientation::Landscape => l.landscape.as_deref(),
+                Orientation::Portrait => l.portrait.as_deref(),
+            };
+            for k in set_keys(*l).into_iter().chain(sub.map(set_keys).unwrap_or_default()) {
+                if !keys.contains(&k) {
+                    keys.push(k);
+                }
+            }
+        }
+        keys.sort();
+    }
+    out
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PageInfo {
     pub key: String,
@@ -100,6 +155,7 @@ pub struct Snapshot {
     pub can_undo: bool,
     /// Wall clock at build time; ignored by `==` so it never forces a re-broadcast.
     pub server_time_ms: u64,
+    pub overrides: Overrides,
 }
 
 impl PartialEq for Snapshot {
@@ -111,7 +167,7 @@ impl PartialEq for Snapshot {
             && self.profile == o.profile && self.profile_name == o.profile_name
             && self.path == o.path && self.locked == o.locked && self.screen == o.screen
             && self.banners == o.banners && self.agents_badge == o.agents_badge
-            && self.can_undo == o.can_undo
+            && self.can_undo == o.can_undo && self.overrides == o.overrides
     }
 }
 
@@ -239,6 +295,20 @@ pub fn build_snapshot(
         landscape: resolve_wallpaper(&layers, Orientation::Landscape),
         portrait: resolve_wallpaper(&layers, Orientation::Portrait),
     };
+    let device_theme = device.and_then(|d| d.theme.as_ref());
+    let mut theme_keys = match device_theme {
+        Some(t) if t.preset.is_some() => THEME_KEYS.iter().map(|k| k.to_string()).collect(),
+        Some(t) => set_keys(t),
+        None => vec![],
+    };
+    theme_keys.sort();
+    let overrides = Overrides {
+        theme: theme_keys,
+        device_wallpaper: orient_keys(
+            &[device_preset_wall.as_ref(), device.and_then(|d| d.wallpaper.as_ref())].into_iter().flatten().collect::<Vec<_>>(),
+        ),
+        page_wallpaper: orient_keys(&profile.and_then(|(p, _)| p.wallpaper.as_ref()).into_iter().collect::<Vec<_>>()),
+    };
 
     Snapshot {
         theme,
@@ -260,5 +330,6 @@ pub fn build_snapshot(
         agents_badge,
         can_undo: false,
         server_time_ms: now_ms(),
+        overrides,
     }
 }

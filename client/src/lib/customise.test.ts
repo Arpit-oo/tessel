@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import themeRs from '../../../crates/tessel-core/src/theme.rs?raw';
-import { LookSaver, presetOp, themeOp, themePatch, wallpaperOp, wallpaperPatch, type LookChange } from './customise';
+import { LookSaver, presetOp, shadowOf, themeOp, themePatch, wallpaperOp, wallpaperPatch, type Hidden, type LookChange } from './customise';
 import { BUSY, LOST } from './edit';
 import { PRESETS } from './presets';
-import type { EditOp, EditResult } from './protocol';
+import type { EditOp, EditResult, Overrides } from './protocol';
 
 /** A saver over a fake editor: records ops; each answer is given by hand with `answer`. */
-function setup() {
+function setup(hidden?: Hidden) {
   const sent: EditOp[] = [];
   const errors: string[] = [];
   let resolve: ((r: EditResult) => void) | null = null;
@@ -19,6 +19,7 @@ function setup() {
     ready: () => state.ready,
     hasSnapshot: (rev) => rev == null || state.snapRev >= rev,
     onError: (m) => errors.push(m),
+    hidden,
   });
   /** Answer the op in flight; `ok` with `rev` delivers that snapshot too unless `snapshot` is false. */
   async function answer(r: Partial<EditResult> & { ok: boolean }, snapshot = true) {
@@ -217,5 +218,53 @@ describe('customise', () => {
       expect(p.wallpaper).toMatchObject({ kind: kind.toLowerCase(), color, gradient, dim: +dim, ...(live ? { live: live.toLowerCase() } : {}) });
     }
     expect(PRESETS.map((p) => p.name)).toEqual(['ember', 'midnight', 'synth', 'paper', 'moss', 'mono']);
+  });
+
+  it('preset_preview_brings_its_wallpaper', () => {
+    const { saver } = setup();
+    saver.push({ kind: 'theme', scope: 'global', preset: 'moss', patch: {} });
+    const w = saver.overlay().wallpaper;
+    expect(w.landscape).toMatchObject({ kind: 'gradient', gradient: ['#07130d', '#14301f', '#2a5a3c'], blur: 0, saturation: 1 });
+    expect(w.portrait).toEqual(w.landscape);
+  });
+
+  it('shadow_tells_which_layer_overrides_a_key', () => {
+    const ov: Overrides = {
+      theme: ['radius'],
+      device_wallpaper: { landscape: ['dim'], portrait: ['dim', 'kind'] },
+      page_wallpaper: { landscape: ['blur'], portrait: [] },
+    };
+    expect(shadowOf(ov, { kind: 'theme', scope: 'global' }, 'radius', 'landscape')).toBe('device');
+    expect(shadowOf(ov, { kind: 'theme', scope: 'device' }, 'radius', 'landscape')).toBeNull();
+    expect(shadowOf(ov, { kind: 'theme', scope: 'global' }, 'gap', 'landscape')).toBeNull();
+    expect(shadowOf(ov, { kind: 'wallpaper', scope: 'global' }, 'kind', 'portrait')).toBe('device');
+    expect(shadowOf(ov, { kind: 'wallpaper', scope: 'global' }, 'kind', 'landscape')).toBeNull();
+    expect(shadowOf(ov, { kind: 'wallpaper', scope: 'global' }, 'blur', 'landscape')).toBe('page');
+    expect(shadowOf(ov, { kind: 'wallpaper', scope: 'device' }, 'blur', 'landscape')).toBe('page');
+    expect(shadowOf(ov, { kind: 'wallpaper', scope: 'device' }, 'dim', 'landscape')).toBeNull();
+    expect(shadowOf(ov, { kind: 'wallpaper', scope: 'page' }, 'blur', 'landscape')).toBeNull();
+  });
+
+  it('overridden_keys_are_saved_but_not_previewed', () => {
+    const ov: Overrides = {
+      theme: ['radius', 'font'],
+      device_wallpaper: { landscape: [], portrait: ['dim'] },
+      page_wallpaper: { landscape: [], portrait: [] },
+    };
+    const { saver, sent } = setup((at, key, side) => shadowOf(ov, at, key, side) != null);
+    saver.preview(theme({ radius: 30 }));
+    expect(saver.overlay().theme).toEqual({});
+    saver.push(theme({ radius: 30, gap: 4 }));
+    expect(saver.overlay().theme).toEqual({ gap: 4 });
+    vi.advanceTimersByTime(300);
+    expect(sent[0]).toEqual({ op: 'set_theme', scope: 'global', patch: { radius: 30, gap: 4 } });
+    // Per orientation: the device's portrait dim hides only the portrait preview.
+    saver.preview({ kind: 'wallpaper', target: { scope: 'global', orientation: 'both', profile: 'home' }, patch: { dim: 0.8 } });
+    expect(saver.overlay().wallpaper).toEqual({ landscape: { dim: 0.8 }, portrait: {} });
+    // A preset at All devices previews only the keys this device doesn't set.
+    saver.push({ kind: 'theme', scope: 'global', preset: 'mono', patch: {} });
+    const o = saver.overlay().theme;
+    expect(o.font).toBeUndefined();
+    expect(o.tile_style).toBe('outline');
   });
 });

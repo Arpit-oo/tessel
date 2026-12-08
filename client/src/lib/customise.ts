@@ -12,7 +12,7 @@
  */
 import { BUSY, LOST } from './edit';
 import { presetByName } from './presets';
-import type { EditOp, EditResult, Orientation, Theme, Wallpaper } from './protocol';
+import type { EditOp, EditResult, Orientation, Overrides, Theme, Wallpaper } from './protocol';
 import { mixHex, parseHex, rotateHue } from './theme';
 
 export type ThemeScope = 'global' | 'device';
@@ -110,6 +110,39 @@ export function isEmptyOverlay(o: LookOverlay): boolean {
     && Object.keys(o.wallpaper.portrait).length === 0;
 }
 
+/** The look a preset tap brings: the host also drops that scope's wallpaper table, so the
+ * preset's default wallpaper shows (with the resolved defaults for keys it doesn't set). */
+function presetWallpaper(name: string): Partial<Wallpaper> {
+  const w = presetByName(name)?.wallpaper;
+  if (!w) return {};
+  return { ...w, angle: 155, blur: 0, saturation: 1, parallax: true };
+}
+
+/** Which more specific layer hides a change's key here, so it won't show on this device. */
+export type Shadow = 'device' | 'page' | null;
+
+/**
+ * `key` of a change at `scope` is hidden on this device (orientation `side`) by its own layer or
+ * this page's: an "All devices" theme key this device sets; an "All devices" wallpaper key the
+ * device (or its preset) or the page sets; a "This device" wallpaper key the page sets.
+ */
+export function shadowOf(
+  ov: Overrides,
+  at: { kind: 'theme'; scope: ThemeScope } | { kind: 'wallpaper'; scope: WallScope },
+  key: string,
+  side: Orientation,
+): Shadow {
+  if (at.kind === 'theme') return at.scope === 'global' && ov.theme.includes(key) ? 'device' : null;
+  if (at.scope === 'global' && ov.device_wallpaper[side].includes(key)) return 'device';
+  if (at.scope !== 'page' && ov.page_wallpaper[side].includes(key)) return 'page';
+  return null;
+}
+
+export const SHADOW_NOTE: Record<'device' | 'page', string> = {
+  device: 'This device overrides this — switch to This device to change it here',
+  page: 'This page overrides this — switch to This page to change it here',
+};
+
 function changeOp(c: LookChange): EditOp {
   return c.kind === 'theme' ? themeOp(c.scope, c.patch, c.preset) : wallpaperOp(c.target, c.patch);
 }
@@ -121,14 +154,30 @@ function changeKey(c: LookChange): string {
   return `wall:${t.scope}:${t.orientation}:${t.scope === 'page' ? t.profile : ''}`;
 }
 
-function layOver(o: LookOverlay, c: LookChange) {
+/** A key of `c` that won't show on this device (a more specific layer sets it): not previewed. */
+export type Hidden = (at: { kind: 'theme'; scope: ThemeScope } | { kind: 'wallpaper'; scope: WallScope }, key: string, side: Orientation) => boolean;
+
+const SIDES: Orientation[] = ['landscape', 'portrait'];
+
+function assignVisible(into: Record<string, unknown>, from: Record<string, unknown>, keep: (k: string) => boolean) {
+  for (const [k, v] of Object.entries(from)) if (keep(k)) into[k] = v;
+}
+
+function layOver(o: LookOverlay, c: LookChange, hidden: Hidden) {
   if (c.kind === 'theme') {
-    if (c.preset) Object.assign(o.theme, presetByName(c.preset)?.theme ?? {});
-    Object.assign(o.theme, c.patch);
+    const at = { kind: 'theme' as const, scope: c.scope };
+    const keep = (k: string) => !hidden(at, k, 'landscape');
+    if (c.preset) {
+      assignVisible(o.theme, { ...(presetByName(c.preset)?.theme ?? {}) }, keep);
+      const wat = { kind: 'wallpaper' as const, scope: c.scope };
+      for (const s of SIDES) assignVisible(o.wallpaper[s], presetWallpaper(c.preset), (k) => !hidden(wat, k, s));
+    }
+    assignVisible(o.theme, c.patch, keep);
     return;
   }
-  const sides: Orientation[] = c.target.orientation === 'both' ? ['landscape', 'portrait'] : [c.target.orientation];
-  for (const s of sides) Object.assign(o.wallpaper[s], c.patch);
+  const at = { kind: 'wallpaper' as const, scope: c.target.scope };
+  const sides = c.target.orientation === 'both' ? SIDES : [c.target.orientation];
+  for (const s of sides) assignVisible(o.wallpaper[s], c.patch, (k) => !hidden(at, k, s));
 }
 
 interface Entry {
@@ -158,6 +207,8 @@ export class LookSaver {
     hasSnapshot: (rev: number | undefined) => boolean;
     onError: (msg: string) => void;
     delayMs?: number;
+    /** Keys a more specific layer sets: saved, but not previewed (they'd snap back). */
+    hidden?: Hidden;
   }) {}
 
   /** Changes not yet confirmed by a snapshot (queued, in flight, or saved). */
@@ -217,8 +268,9 @@ export class LookSaver {
 
   overlay(): LookOverlay {
     const o = emptyOverlay();
-    for (const e of this.#entries) layOver(o, e.change);
-    if (this.#transient) layOver(o, this.#transient);
+    const hidden = this.o.hidden ?? (() => false);
+    for (const e of this.#entries) layOver(o, e.change, hidden);
+    if (this.#transient) layOver(o, this.#transient, hidden);
     return o;
   }
 

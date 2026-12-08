@@ -16,7 +16,7 @@
   import Slider from '../components/Slider.svelte';
   import WallpaperPicker from '../components/WallpaperPicker.svelte';
   import {
-    emptyOverlay, LookSaver, themePatch,
+    emptyOverlay, LookSaver, SHADOW_NOTE, shadowOf, themePatch,
     type LookOverlay, type Patch, type ThemeField, type ThemeScope, type WallOrientation, type WallScope,
   } from '../lib/customise';
   import type { Editor } from '../lib/edit';
@@ -74,12 +74,20 @@
   let pending = $state(0);
   let dragging = $state(false);
   let peeking = $state(false);
+  /** The last preset tapped, while its "Undo" offer stands (until another change). */
+  let presetToast = $state<string | null>(null);
+  let undoing = $state(false);
+  let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Keys changed in this session ("theme:radius", "wall:dim"): notes show only for those. */
+  let touched = $state<string[]>([]);
 
   const saver = new LookSaver({
     send: (op) => editor.sendEdit(op, { quiet: true }),
     ready: () => editor.ready,
     hasSnapshot: (rev) => editor.hasSnapshot(rev),
     onError: (msg) => (error = msg),
+    // A key a more specific layer sets is saved but not previewed: it would snap back.
+    hidden: (at, key, side) => shadowOf(snap.overrides, at, key, side) != null,
   });
   saver.onchange = () => {
     overlay = saver.overlay();
@@ -94,6 +102,7 @@
   });
   $effect(() => () => {
     saver.dispose();
+    if (toastTimer) clearTimeout(toastTimer);
     onpreview(emptyOverlay());
   });
 
@@ -114,16 +123,71 @@
   const themeChange = (patch: Patch, preset?: string) => ({ kind: 'theme' as const, scope: themeScope, patch, ...(preset ? { preset } : {}) });
   const wallChange = (patch: Patch) => ({ kind: 'wallpaper' as const, target: { scope: wallScope, orientation: wallOrient, profile: snap.profile }, patch });
 
-  function tPreview<K extends ThemeField>(field: K, v: Theme[K]) { saver.preview(themeChange(themePatch(field, v))); }
+  function touch(keys: string[]) {
+    const add = keys.filter((k) => !touched.includes(k));
+    if (add.length) touched = [...touched, ...add];
+  }
+  function dropToast() {
+    presetToast = null;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+
+  function tPreview<K extends ThemeField>(field: K, v: Theme[K]) {
+    touch([`theme:${field}`]);
+    saver.preview(themeChange(themePatch(field, v)));
+  }
   function tSave<K extends ThemeField>(field: K, v: Theme[K]) {
     error = null;
+    dropToast();
+    touch([`theme:${field}`]);
     saver.push(themeChange(themePatch(field, v)));
   }
   function pickPreset(name: string) {
     buzz('press');
     error = null;
+    touch(['theme:preset']);
     saver.push(themeChange({}, name));
+    // No confirm: the tap replaces the look (and that scope's wallpaper), and Undo brings it back.
+    presetToast = PRESETS.find((p) => p.name === name)?.label ?? name;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(dropToast, 10_000);
   }
+  async function undoPreset() {
+    if (undoing) return;
+    undoing = true;
+    // The preset may still be on its way: send it now and let it land before undoing it.
+    saver.flush();
+    while (saver.pending > 0 || !editor.ready) {
+      await new Promise((r) => setTimeout(r, 80));
+      if (!open) break;
+    }
+    const r = await editor.undo();
+    undoing = false;
+    if (r.ok) dropToast();
+    else error = r.msg ?? 'Couldn’t undo.';
+  }
+
+  /** "This device overrides this" for a control the user changed where it won't show. */
+  function themeNote(...keys: string[]): string | null {
+    for (const k of keys) {
+      if (!touched.includes(`theme:${k}`)) continue;
+      const sh = shadowOf(snap.overrides, { kind: 'theme', scope: themeScope }, k, orientation);
+      if (sh) return SHADOW_NOTE[sh];
+    }
+    return null;
+  }
+  function wallNote(key: string): string | null {
+    if (!touched.includes(`wall:${key}`)) return null;
+    const sh = shadowOf(snap.overrides, { kind: 'wallpaper', scope: wallScope }, key, shownOrient);
+    return sh ? SHADOW_NOTE[sh] : null;
+  }
+  /** A preset at All devices while this device has theme keys of its own. */
+  const presetNote = $derived(
+    touched.includes('theme:preset') && themeScope === 'global' && snap.overrides.theme.length > 0
+      ? 'This device overrides some of this look — switch to This device to change it here'
+      : null,
+  );
   // A photo re-bakes for every blur / saturation value: preview those at most every 150 ms.
   const BAKE_MS = 150;
   let lastBake = 0;
@@ -138,12 +202,15 @@
       return;
     }
     if (bakes) lastBake = Date.now();
+    touch(Object.keys(p).map((k) => `wall:${k}`));
     saver.preview(wallChange(p));
   }
   function wSave(p: Patch) {
     if (bakeTimer) clearTimeout(bakeTimer);
     bakeTimer = null;
     error = null;
+    dropToast();
+    touch(Object.keys(p).map((k) => `wall:${k}`));
     saver.push(wallChange(p));
   }
   function cancelDrag() {
@@ -213,7 +280,8 @@
           <PresetCard preset={p} active={activePreset === p.name} onpick={() => pickPreset(p.name)} />
         {/each}
       </div>
-      <p class="note">A preset replaces the look for {themeScope === 'device' ? 'this device' : 'all devices'}; tweak anything after.</p>
+      <p class="note">A preset replaces the look and wallpaper for {themeScope === 'device' ? 'this device' : 'all devices'}; tweak anything after.</p>
+      {#if presetNote}<p class="shadow" role="status">{presetNote}</p>{/if}
     </section>
 
     <div class="cols">
@@ -244,6 +312,7 @@
                 onblur={commitHex} onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitHex(); } }} />
             </label>
           </div>
+          {#if themeNote('accent', 'accent_from')}<p class="shadow" role="status">{themeNote('accent', 'accent_from')}</p>{/if}
           {#if theme.accent_from !== 'manual'}
             <p class="note">Following the {theme.accent_from === 'album_art' ? 'album art' : 'wallpaper'}; the picked colour stands in when there is none.</p>
           {/if}
@@ -259,22 +328,24 @@
               </button>
             {/each}
           </div>
+          {#if themeNote('tile_style')}<p class="shadow" role="status">{themeNote('tile_style')}</p>{/if}
           <div class="sliders">
             <Slider label="Opacity" value={theme.tile_opacity} min={0} max={1} step={0.01} reset={0.55} format={pct}
-              oninput={(v) => tPreview('tile_opacity', v)} onchange={(v) => tSave('tile_opacity', v)} oncancel={cancelDrag} ondrag={onDrag} />
+              note={themeNote('tile_opacity')} oninput={(v) => tPreview('tile_opacity', v)} onchange={(v) => tSave('tile_opacity', v)} oncancel={cancelDrag} ondrag={onDrag} />
             <Slider label="Glass blur" value={theme.blur} min={0} max={48} reset={24} format={px}
-              oninput={(v) => tPreview('blur', v)} onchange={(v) => tSave('blur', v)} oncancel={cancelDrag} ondrag={onDrag} />
+              note={themeNote('blur')} oninput={(v) => tPreview('blur', v)} onchange={(v) => tSave('blur', v)} oncancel={cancelDrag} ondrag={onDrag} />
             <Slider label="Corner radius" value={theme.radius} min={0} max={36} reset={18} format={px}
-              oninput={(v) => tPreview('radius', v)} onchange={(v) => tSave('radius', v)} oncancel={cancelDrag} ondrag={onDrag} />
+              note={themeNote('radius')} oninput={(v) => tPreview('radius', v)} onchange={(v) => tSave('radius', v)} oncancel={cancelDrag} ondrag={onDrag} />
             <Slider label="Gap" value={theme.gap} min={0} max={28} reset={10} format={px}
-              oninput={(v) => tPreview('gap', v)} onchange={(v) => tSave('gap', v)} oncancel={cancelDrag} ondrag={onDrag} />
+              note={themeNote('gap')} oninput={(v) => tPreview('gap', v)} onchange={(v) => tSave('gap', v)} oncancel={cancelDrag} ondrag={onDrag} />
             <Slider label="Icon size" value={theme.icon_scale} min={0.6} max={1.6} step={0.05} reset={1} format={(v) => `${v.toFixed(2)}×`}
-              oninput={(v) => tPreview('icon_scale', v)} onchange={(v) => tSave('icon_scale', v)} oncancel={cancelDrag} ondrag={onDrag} />
+              note={themeNote('icon_scale')} oninput={(v) => tPreview('icon_scale', v)} onchange={(v) => tSave('icon_scale', v)} oncancel={cancelDrag} ondrag={onDrag} />
           </div>
           <div class="toggle">
             <div><span class="tk">Labels</span><span class="ts">Names under the icons</span></div>
             <button class="switch" role="switch" aria-checked={theme.labels} aria-label="Labels" onclick={() => tSave('labels', !theme.labels)}><span class="knob"></span></button>
           </div>
+          {#if themeNote('labels')}<p class="shadow" role="status">{themeNote('labels')}</p>{/if}
         </section>
 
         <section class="sec">
@@ -288,6 +359,7 @@
               </button>
             {/each}
           </div>
+          {#if themeNote('font')}<p class="shadow" role="status">{themeNote('font')}</p>{/if}
         </section>
       </div>
 
@@ -312,7 +384,7 @@
           </div>
           {#if wallScope === 'page'}<p class="note">Only behind “{snap.profile_name || snap.profile}”.</p>{/if}
           {#if shownOrient !== orientation}<p class="note">Editing the {shownOrient} wallpaper — turn the tablet to see it.</p>{/if}
-          <WallpaperPicker {wall} {accent} {albumArt} oninput={wPreview} onchange={wSave} oncancel={cancelDrag} ondrag={onDrag} />
+          <WallpaperPicker {wall} {accent} {albumArt} note={wallNote} oninput={wPreview} onchange={wSave} oncancel={cancelDrag} ondrag={onDrag} />
         </section>
 
         <section class="sec">
@@ -329,6 +401,15 @@
         </section>
       </div>
     </div>
+
+    {#if presetToast}
+      <div class="toast" role="status">
+        <Icon node={ui.Check} size={18} stroke={2.6} />
+        <span>{presetToast} applied</span>
+        <button class="undo" onclick={undoPreset} disabled={undoing}><Icon node={ui.Undo2} size={16} />{undoing ? 'Undoing…' : 'Undo'}</button>
+        <button class="tx" aria-label="Dismiss" onclick={dropToast}><Icon node={ui.X} size={16} /></button>
+      </div>
+    {/if}
   </div>
 </Sheet>
 
@@ -358,6 +439,32 @@
   }
   .peek:active { background: var(--accent); color: var(--on-accent); border-color: transparent; }
   .err { margin: 0; color: var(--danger); font-weight: 600; font-size: 15px; }
+  .shadow { margin: 0; font-size: 13px; line-height: 1.4; font-weight: 600; color: var(--warn); }
+  .toast {
+    position: sticky;
+    bottom: 0;
+    align-self: center;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 8px 8px 16px;
+    border-radius: 16px;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--line-2);
+    box-shadow: 0 18px 40px -16px var(--shadow-deep);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    animation: toast-in 260ms var(--ease-out) backwards;
+    z-index: 3;
+  }
+  .toast > :global(svg) { color: var(--ok); }
+  .undo { min-height: 40px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; border-radius: 12px; font-weight: 800; color: var(--on-accent); background: var(--accent); }
+  .undo:disabled { opacity: 0.6; }
+  .tx { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; color: var(--muted); }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(10px); } }
 
   .sec { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   h3 { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.02em; }

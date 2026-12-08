@@ -354,6 +354,34 @@ fn set_theme_preset_clears_explicit_keys() {
 }
 
 #[test]
+fn set_theme_preset_clears_scope_wallpaper_in_one_undo_step() {
+    let e = Env::new("basic");
+    e.edit(json!({"op":"set_wallpaper","scope":"global","profile":null,"orientation":null,"patch":{"kind":"color","color":"#101010"}})).unwrap();
+    e.edit(json!({"op":"set_wallpaper","scope":"global","profile":null,"orientation":"portrait","patch":{"kind":"image","image":"a.jpg"}})).unwrap();
+    e.edit(json!({"op":"set_wallpaper","scope":"device","profile":null,"orientation":null,"patch":{"dim":0.6}})).unwrap();
+    let before = e.read("tessel.toml");
+
+    // Global preset: the global [wallpaper] (and its sub-tables) go; the device's stays.
+    e.edit(json!({"op":"set_theme","scope":"global","preset":"moss","patch":{}})).unwrap();
+    let cfg = e.cfg();
+    assert!(cfg.global.wallpaper.is_none());
+    assert_eq!(cfg.global.devices["Tab"].wallpaper.as_ref().unwrap().dim, Some(0.6));
+
+    // One undo restores theme and wallpaper together.
+    edit::undo(&e.st, &e.tab).unwrap();
+    assert_eq!(e.read("tessel.toml"), before);
+
+    // Device preset: only the device's wallpaper goes.
+    e.edit(json!({"op":"set_theme","scope":"device","preset":"synth","patch":{}})).unwrap();
+    let cfg = e.cfg();
+    assert!(cfg.global.devices["Tab"].wallpaper.is_none());
+    assert!(cfg.global.wallpaper.is_some());
+    // A plain patch never touches wallpaper.
+    e.edit(json!({"op":"set_theme","scope":"global","preset":null,"patch":{"gap":3}})).unwrap();
+    assert!(e.cfg().global.wallpaper.is_some());
+}
+
+#[test]
 fn set_wallpaper_device_portrait() {
     let e = Env::new("basic");
     e.edit(json!({"op":"set_wallpaper","scope":"device","profile":null,"orientation":"portrait",
