@@ -296,17 +296,25 @@
     return w?.kind === 'clock' ? { seconds: w.seconds, h24: w.h24 } : { seconds: false, h24: true };
   });
 
-  /** App: a notification's "Allow…" (hold-to-allow tools) opened the app; show the card. */
+  /** App: a notification's "Allow…" (hold-to-allow tools) opened the app; show the card. Kept
+   * (with its time) until the deck shows the agents screen: right after a resume the socket may
+   * be stale, so the nav is sent again with every new snapshot for a short while. */
+  let openAgentsAt = $state(0);
+  const OPEN_AGENTS_MS = 30_000;
   async function showOpenRequest() {
-    if (!(await takeOpenRequest())) return;
-    if (status === 'open' && snap?.screen !== 'agents') nav({ open_screen: 'agents' });
+    if (await takeOpenRequest()) openAgentsAt = Date.now();
   }
+  $effect(() => {
+    if (!openAgentsAt || status !== 'open' || !snap) return;
+    if (snap.screen === 'agents' || Date.now() - openAgentsAt > OPEN_AGENTS_MS) openAgentsAt = 0;
+    else nav({ open_screen: 'agents' });
+  });
 
   let pageHidden = $state(document.hidden);
   $effect(() => {
     const on = () => {
       pageHidden = document.hidden;
-      if (!pageHidden && status === 'open') void showOpenRequest();
+      if (!pageHidden) void showOpenRequest();
     };
     document.addEventListener('visibilitychange', on);
     return () => document.removeEventListener('visibilitychange', on);
