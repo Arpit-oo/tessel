@@ -186,7 +186,7 @@
   .meta :global(.artist) {
     font-size: clamp(11px, 9.5cqh, 16px);
     font-weight: 500;
-    color: rgb(243 243 246 / 0.7);
+    color: color-mix(in oklab, var(--text) 72%, transparent);
   }
   .title.idle { color: var(--muted); }
   .empty .artist { color: var(--faint); }
@@ -195,7 +195,7 @@
   .track {
     height: 4px;
     border-radius: 2px;
-    background: rgb(255 255 255 / 0.14);
+    background: var(--track);
     overflow: hidden;
   }
   .fill {
@@ -212,7 +212,7 @@
     font-size: clamp(9px, 7cqh, 11.5px);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    color: rgb(243 243 246 / 0.55);
+    color: var(--muted);
   }
 
   .controls {

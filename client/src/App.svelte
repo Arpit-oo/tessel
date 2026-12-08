@@ -6,11 +6,15 @@
   import Pair from './screens/Pair.svelte';
   import Settings from './screens/Settings.svelte';
   import Screensaver from './screens/Screensaver.svelte';
+  import Wallpaper from './components/Wallpaper.svelte';
   import { buzz } from './lib/haptics';
-  import { clearHost, getHost, isApp } from './lib/host';
+  import { clearHost, getHost, isApp, mediaUrl } from './lib/host';
   import { createIdleTimer } from './lib/idle';
   import { hostClock, ingestBinary, live } from './lib/live.svelte';
-  import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, Theme } from './lib/protocol';
+  import { layoutFor, orientationOf } from './lib/layout';
+  import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, TileView, Wallpaper as WallpaperT } from './lib/protocol';
+  import { loadPerfMode, QualityGovernor, type Tier } from './lib/quality';
+  import { applyTheme, pickAccent, resolveAccent } from './lib/theme';
   import { keepAwake } from './lib/wake';
   import { connectDeck, TOKEN_KEY, type ConnStatus, type DeckSocket } from './lib/ws';
 
@@ -45,7 +49,7 @@
         const { t: _, ...s } = m;
         offset = s.server_time_ms - Date.now();
         hostClock.offset = offset;
-        live.retain(s.tiles.filter((t) => t.widget).map((t) => t.id));
+        live.retain(levelTiles(s).filter((t) => t.widget).map((t) => t.id));
         snap = s;
         break;
       }
@@ -64,7 +68,7 @@
         if (m.pattern === 'finish') wake(); // a timer finished: show it
         break;
       case 'widget':
-        live.ingest(m.tile, snap?.tiles.find((t) => t.id === m.tile)?.widget?.kind, m.data);
+        live.ingest(m.tile, snap ? levelTiles(snap).find((t) => t.id === m.tile)?.widget?.kind : undefined, m.data);
         break;
     }
   }
@@ -93,16 +97,57 @@
 
   $effect(() => keepAwake());
 
-  // Theme → CSS variables.
-  const DEFAULT_ACCENT = '#7c5cff';
-  function applyTheme(th: Theme) {
-    const root = document.documentElement.style;
-    root.setProperty('--accent', CSS.supports('color', th.accent) ? th.accent : DEFAULT_ACCENT);
-    root.setProperty('--radius', `${Math.max(0, th.radius)}px`);
-    root.setProperty('--gap', `${Math.max(0, th.gap)}px`);
-    root.setProperty('--font', th.font ? `"${th.font.replace(/["\\]/g, '')}"` : "'Plus Jakarta Sans'");
+  // ── Look: viewport orientation, wallpaper, accent, quality tier → theme on :root. ──
+
+  let viewport = $state({ width: window.innerWidth, height: window.innerHeight });
+  $effect(() => {
+    const on = () => (viewport = { width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  });
+  const orientation = $derived(orientationOf(viewport));
+
+  /** Before the first snapshot (pairing, connecting): today's look. */
+  const NO_WALLPAPER: WallpaperT = {
+    kind: 'none', live: 'aurora', color: '#0b0b10', gradient: [], image: null,
+    dim: 0, blur: 0, saturation: 1, parallax: false,
+  };
+  const wallpaper = $derived(snap?.wallpaper[orientation] ?? NO_WALLPAPER);
+
+  let tier = $state<Tier>(1);
+  const governor = new QualityGovernor((t) => (tier = t), loadPerfMode());
+  tier = governor.tier;
+
+  // Accent from the wallpaper image: sampled once per picture.
+  let imageAccent = $state<string | null>(null);
+  $effect(() => {
+    const file = snap?.theme.accent_from === 'wallpaper' && wallpaper.kind === 'image' ? wallpaper.image : null;
+    imageAccent = null;
+    if (!file) return;
+    let current = true;
+    pickAccent(mediaUrl(file)).then((c) => current && (imageAccent = c));
+    return () => (current = false);
+  });
+  const accent = $derived(
+    snap ? resolveAccent(snap.theme, { wallpaper, albumPalette: live.nowPlaying?.palette, imageAccent }) : '#7c5cff',
+  );
+
+  $effect(() => {
+    const root = document.documentElement;
+    if (snap) applyTheme({ ...snap.theme, accent }, root);
+    root.setAttribute('data-tier', String(tier));
+    root.setAttribute('data-wall', wallpaper.kind);
+  });
+
+  /** Every tile of the current level: placed in either orientation, or not placed at all. */
+  function levelTiles(s: Snapshot): TileView[] {
+    const seen = new Map<string, TileView>();
+    for (const t of [...s.tiles, ...(s.portrait?.tiles ?? []), ...s.unplaced.landscape, ...s.unplaced.portrait])
+      if (!seen.has(t.id)) seen.set(t.id, t);
+    return [...seen.values()];
   }
-  $effect(() => { if (snap) applyTheme(snap.theme); });
+  /** Album art drives the look (wallpaper or accent): keep now-playing data coming. */
+  const needsArt = $derived(!!snap && (wallpaper.kind === 'album_art' || snap.theme.accent_from === 'album_art'));
 
   // ── Screensaver: after theme.idle_minutes without a touch; never while a permission card waits.
   let asleep = $state(false);
@@ -144,11 +189,19 @@
    * Tell the host which widgets are on screen (it only streams data for those). Sent after every
    * snapshot, because the host resolves the ids against the session's level when this arrives.
    * Hidden page or agents screen: none. Screensaver: only now playing (its strip shows it).
+   * Ids are those of the layout on screen (portrait has its own).
    */
   $effect(() => {
     if (status !== 'open' || !snap) return;
-    let tiles = snap.screen === 'deck' && !pageHidden ? snap.tiles.filter((t) => t.widget) : [];
+    const shown = layoutFor(snap, viewport).tiles;
+    let tiles = snap.screen === 'deck' && !pageHidden ? shown.filter((t) => t.widget) : [];
     if (asleep) tiles = tiles.filter((t) => t.widget?.kind === 'now_playing');
+    // The wallpaper/accent needs album art even with no now-playing card on screen: any
+    // now-playing card of this level will do (the host only streams widgets of the level).
+    if (needsArt && !pageHidden && !tiles.some((t) => t.widget?.kind === 'now_playing')) {
+      const np = levelTiles(snap).find((t) => t.widget?.kind === 'now_playing');
+      if (np) tiles = [...tiles, np];
+    }
     send({ t: 'visible', widgets: tiles.map((t) => t.id) });
   });
 
@@ -182,7 +235,14 @@
   }
 </script>
 
-<div class="backdrop" aria-hidden="true"></div>
+<Wallpaper
+  {wallpaper}
+  albumArt={live.nowPlaying?.artUrl ?? null}
+  {tier}
+  {accent}
+  paused={asleep || pageHidden}
+  onframe={(dt) => governor.frame(dt)}
+/>
 
 <div class="shell">
   {#if !token}
@@ -215,7 +275,7 @@
       <Agents {sessions} {pending} {offset} {send} onclose={() => nav({ open_screen: 'deck' })} />
     {:else if !asleep}
       <!-- Unmounted while the screensaver covers it: nothing animates behind the opaque layer. -->
-      <Deck {snap} {send} />
+      <Deck {snap} {send} {viewport} />
     {/if}
   {/if}
 

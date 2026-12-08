@@ -20,7 +20,10 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@fontsource/dm-sans": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
     "@fontsource/plus-jakarta-sans": "^5.3.1",
+    "@fontsource/space-grotesk": "^5.3.1",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-barcode-scanner": "^2.5.3",
     "@tauri-apps/plugin-haptics": "^2.4.2",

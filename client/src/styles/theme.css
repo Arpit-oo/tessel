@@ -1,15 +1,37 @@
-/* Tessel base theme. Snapshot theme sets --accent, --radius, --gap, --font on :root. */
+/*
+ * Tessel base theme. lib/theme.ts applyTheme() sets, on :root, --accent --radius --gap --font
+ * --tile-opacity --blur --icon-scale --text --muted and the attributes data-tile-style,
+ * data-scheme (dark|light) and data-labels; App sets data-tier (quality) and data-wall (kind).
+ * Everything else here is derived from those.
+ */
 @import '@fontsource/plus-jakarta-sans/400.css';
 @import '@fontsource/plus-jakarta-sans/500.css';
 @import '@fontsource/plus-jakarta-sans/600.css';
 @import '@fontsource/plus-jakarta-sans/700.css';
 @import '@fontsource/plus-jakarta-sans/800.css';
+@import '@fontsource/dm-sans/400.css';
+@import '@fontsource/dm-sans/500.css';
+@import '@fontsource/dm-sans/600.css';
+@import '@fontsource/dm-sans/700.css';
+@import '@fontsource/dm-sans/800.css';
+@import '@fontsource/space-grotesk/400.css';
+@import '@fontsource/space-grotesk/500.css';
+@import '@fontsource/space-grotesk/600.css';
+@import '@fontsource/space-grotesk/700.css';
+@import '@fontsource/jetbrains-mono/400.css';
+@import '@fontsource/jetbrains-mono/500.css';
+@import '@fontsource/jetbrains-mono/600.css';
+@import '@fontsource/jetbrains-mono/700.css';
+@import '@fontsource/jetbrains-mono/800.css';
 
 :root {
   --accent: #7c5cff;
   --radius: 18px;
   --gap: 10px;
-  --font: 'Plus Jakarta Sans';
+  --font: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --tile-opacity: 0.55;
+  --blur: 24px;
+  --icon-scale: 1;
 
   --bg: #060608;
   --bg-2: #0b0b10;
@@ -19,7 +41,8 @@
   --line-2: rgb(255 255 255 / 0.13);
   --text: #f3f3f6;
   --muted: rgb(243 243 246 / 0.58);
-  --faint: rgb(243 243 246 / 0.34);
+  --faint: color-mix(in oklab, var(--muted) 60%, transparent);
+  --track: rgb(255 255 255 / 0.1);
   --danger: #ff5b6e;
   --warn: #ffb547;
   --ok: #38d996;
@@ -30,6 +53,22 @@
   --accent-ink: color-mix(in oklab, var(--accent) 70%, white);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
+  /* Tile surfaces. Glass/solid fills are rgb(var(--*-rgb) / alpha). */
+  --glass-rgb: 16 16 24;
+  --solid-rgb: 22 22 30;
+  --sheen: rgb(255 255 255 / 0.07);
+  --edge-hi: rgb(255 255 255 / 0.2);
+  --edge-lo: rgb(255 255 255 / 0.035);
+  --tile-shadow: 0 16px 32px -18px rgb(0 0 0 / 0.85), 0 2px 6px -3px rgb(0 0 0 / 0.45);
+  --outline: color-mix(in oklab, var(--text) 24%, transparent);
+  /* Top-bar chrome floats over the wallpaper like the tiles do. */
+  --chrome-bg: rgb(var(--glass-rgb) / calc(0.35 + var(--tile-opacity) * 0.4));
+
+  /* Glass blur after the quality tier (data-tier) and the live-wallpaper cap (data-wall). */
+  --blur-k: 1;
+  --blur-cap: 64px;
+  --blur-eff: min(calc(var(--blur) * var(--blur-k)), var(--blur-cap));
+
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-r: env(safe-area-inset-right, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
@@ -37,6 +76,31 @@
 
   color-scheme: dark;
 }
+
+/* Light themes (Paper): ink text on light surfaces. Text contrast stays >= 4.5:1. */
+:root[data-scheme='light'] {
+  --bg: #f2ede3;
+  --bg-2: #ebe5d9;
+  --surface: rgb(28 35 51 / 0.05);
+  --surface-2: rgb(28 35 51 / 0.085);
+  --line: rgb(28 35 51 / 0.1);
+  --line-2: rgb(28 35 51 / 0.18);
+  --faint: color-mix(in oklab, var(--muted) 85%, transparent);
+  --track: rgb(28 35 51 / 0.12);
+  --accent-ink: color-mix(in oklab, var(--accent) 85%, black);
+  --glass-rgb: 255 255 255;
+  --solid-rgb: 255 255 255;
+  --sheen: rgb(255 255 255 / 0.5);
+  --edge-hi: rgb(255 255 255 / 0.95);
+  --edge-lo: rgb(28 35 51 / 0.07);
+  --tile-shadow: 0 12px 26px -16px rgb(60 45 20 / 0.4), 0 1px 2px rgb(60 45 20 / 0.12);
+  --outline: color-mix(in oklab, var(--text) 30%, transparent);
+  color-scheme: light;
+}
+
+/* Tier 2: glass blur halved. Live wallpapers are soft already: a big blur over them is wasted GPU. */
+:root[data-tier='2'] { --blur-k: 0.5; }
+:root[data-wall='live'] { --blur-cap: 20px; }
 
 *,
 *::before,
@@ -48,7 +112,7 @@ body {
   height: 100%;
   background: var(--bg);
   color: var(--text);
-  font-family: var(--font), 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-family: var(--font);
   font-feature-settings: 'ss01', 'cv11';
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
@@ -65,41 +129,6 @@ body {
   height: 100dvh;
   overflow: hidden;
   isolation: isolate;
-}
-
-/* Backdrop: accent aurora + cool counter-light, a slow drift (transform only), and film grain. */
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  overflow: hidden;
-  pointer-events: none;
-  background:
-    radial-gradient(120% 80% at 50% 120%, rgb(0 0 0 / 0.6), transparent 60%),
-    linear-gradient(180deg, var(--bg-2), var(--bg));
-}
-.backdrop::before {
-  content: '';
-  position: absolute;
-  inset: -30%;
-  background:
-    radial-gradient(38% 32% at 18% 12%, color-mix(in oklab, var(--accent) 26%, transparent), transparent 70%),
-    radial-gradient(30% 28% at 88% 92%, color-mix(in oklab, var(--accent) 10%, #1d6bff 8%), transparent 70%);
-  filter: blur(20px);
-  animation: drift 38s ease-in-out infinite alternate;
-  will-change: transform;
-}
-.backdrop::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  opacity: 0.07;
-  mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .9 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-}
-@keyframes drift {
-  from { transform: translate3d(-3%, -2%, 0) scale(1); }
-  to { transform: translate3d(4%, 3%, 0) scale(1.08); }
 }
 
 button {

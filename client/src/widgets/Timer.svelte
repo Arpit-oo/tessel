@@ -68,7 +68,7 @@
     overflow: visible;
   }
   circle { fill: none; stroke-width: 6; }
-  .track { stroke: rgb(255 255 255 / 0.08); }
+  .track { stroke: var(--track); }
   .arc {
     stroke: var(--accent-ink);
     stroke-linecap: round;

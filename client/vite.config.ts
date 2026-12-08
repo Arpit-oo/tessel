@@ -12,6 +12,7 @@ export default defineConfig({
     host: true,
     proxy: {
       '/api': host,
+      '/media': host,
       '/ws': { target: host, ws: true },
     },
   },

@@ -121,7 +121,7 @@
     overflow: visible;
   }
   circle { fill: none; stroke-width: 7; stroke-linecap: round; }
-  .track { stroke: rgb(255 255 255 / 0.08); stroke-dasharray: 75 100; }
+  .track { stroke: var(--track); stroke-dasharray: 75 100; }
   .arc {
     stroke: var(--c);
     filter: drop-shadow(0 0 4px var(--glow));

@@ -96,8 +96,12 @@
     place-items: center;
     border-radius: 14px;
     color: var(--muted);
-    background: var(--surface);
+    /* Chrome floats over the wallpaper: a small glass chip (cheap: three 44 px squares). */
+    background: var(--chrome-bg);
+    -webkit-backdrop-filter: blur(12px) saturate(1.3);
+    backdrop-filter: blur(12px) saturate(1.3);
     border: 1px solid var(--line);
+    box-shadow: inset 0 1px 0 var(--sheen);
     transition: transform 280ms var(--ease-out);
   }
   .gear:active { transform: scale(0.92); transition-duration: 100ms; color: var(--text); }

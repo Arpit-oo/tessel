@@ -4,21 +4,26 @@
   import Tile from '../components/Tile.svelte';
   import { createPressTracker, type GestureEvent } from '../lib/gesture';
   import { buzz } from '../lib/haptics';
-  import { layoutFor } from '../lib/layout';
+  import { layoutFor, type Viewport } from '../lib/layout';
   import type { ClientMsg, Snapshot } from '../lib/protocol';
   import { splitSub, widgetHas } from '../lib/widgets';
 
   const HOLD_MS = 800;
 
-  let { snap, send }: { snap: Snapshot; send: (m: ClientMsg) => void } = $props();
+  let { snap, send, viewport }: {
+    snap: Snapshot;
+    send: (m: ClientMsg) => void;
+    /** The window: decides the orientation (and so which layout), same as App's wallpaper. */
+    viewport: Viewport;
+  } = $props();
 
   let stageW = $state(0);
   let stageH = $state(0);
   let activeTile = $state<string | null>(null);
   let flashes = $state<Record<string, number>>({});
 
-  /** Display layout: a wide grid on a portrait stage is drawn transposed (ids unchanged). */
-  const layout = $derived(layoutFor(snap.grid, snap.tiles, { width: stageW, height: stageH }));
+  /** Display layout: the host's portrait layout, or a wide grid transposed (ids unchanged). */
+  const layout = $derived(layoutFor(snap, viewport));
   const cols = $derived(Math.max(1, layout.grid.cols));
   const rows = $derived(Math.max(1, layout.grid.rows));
   const gap = $derived(snap.theme.gap);
@@ -52,7 +57,7 @@
 
   const levelKey = $derived(`${snap.profile}/${snap.path.join('/')}`);
 
-  const byId = $derived(new Map(snap.tiles.map((t) => [t.id, t])));
+  const byId = $derived(new Map(layout.tiles.map((t) => [t.id, t])));
 
   function onGesture(e: GestureEvent) {
     if ('swipe' in e) {
@@ -153,7 +158,7 @@
       {/each}
     </div>
   {/key}
-  {#if snap.tiles.length === 0}
+  {#if layout.tiles.length === 0}
     <div class="empty">
       <p class="empty-title">Nothing here yet</p>
       <p class="empty-sub">Add tiles to <span class="mono">profiles/{snap.profile || '…'}.toml</span> on your PC.</p>
@@ -173,12 +178,13 @@
   .grid {
     display: grid;
     gap: var(--gap);
+    /* Transform only: fading an ancestor would cut the glass tiles off from the wallpaper. */
     animation: level-in 360ms var(--ease-out) backwards;
   }
   .socket {
     border-radius: var(--radius);
-    border: 1px dashed rgb(255 255 255 / 0.05);
-    background: rgb(255 255 255 / 0.012);
+    border: 1px dashed color-mix(in oklab, var(--line) 70%, transparent);
+    background: color-mix(in oklab, var(--surface) 30%, transparent);
   }
   .empty {
     position: absolute;
@@ -188,6 +194,6 @@
   .empty-title { margin: 0 0 6px; font-weight: 700; font-size: 17px; }
   .empty-sub { margin: 0; color: var(--muted); font-size: 13.5px; }
   @keyframes level-in {
-    from { opacity: 0; transform: scale(0.985); }
+    from { transform: scale(0.985); }
   }
 </style>
