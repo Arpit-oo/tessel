@@ -206,11 +206,17 @@ pub fn build_snapshot(
     let device = cfg.global.devices.get(device_name);
     let theme = resolve_theme(&cfg.global.theme, device.and_then(|d| d.theme.as_ref()));
 
-    // Wallpaper layers, least specific first: global preset's default, global, device, page.
-    let preset_wall = cfg.global.theme.preset.as_deref().and_then(preset_wallpaper);
+    // Wallpaper layers, least specific first: global preset's default, global, device preset's
+    // default, device, page.
+    let global_preset_wall = cfg.global.theme.preset.as_deref().and_then(preset_wallpaper);
+    let device_preset_wall = device
+        .and_then(|d| d.theme.as_ref())
+        .and_then(|t| t.preset.as_deref())
+        .and_then(preset_wallpaper);
     let layers: Vec<&WallpaperLayer> = [
-        preset_wall.as_ref(),
+        global_preset_wall.as_ref(),
         cfg.global.wallpaper.as_ref(),
+        device_preset_wall.as_ref(),
         device.and_then(|d| d.wallpaper.as_ref()),
         profile.and_then(|(p, _)| p.wallpaper.as_ref()),
     ]

@@ -25,6 +25,10 @@ pub struct ThemeLayer {
     pub preset: Option<String>,
     pub accent: Option<String>,
     pub accent_from: Option<AccentFrom>,
+    /// Main text colour (CSS colour, e.g. `#f3f3f6`).
+    pub text: Option<String>,
+    /// Secondary text colour (captions, hints).
+    pub muted: Option<String>,
     pub radius: Option<u32>,
     pub gap: Option<u32>,
     /// One of the bundled fonts: Plus Jakarta Sans, DM Sans, Space Grotesk, JetBrains Mono.
@@ -44,6 +48,8 @@ pub struct ThemeLayer {
 pub struct Theme {
     pub accent: String,
     pub accent_from: AccentFrom,
+    pub text: String,
+    pub muted: String,
     pub radius: u32,
     pub gap: u32,
     pub font: String,
@@ -61,6 +67,9 @@ impl Default for Theme {
         Theme {
             accent: "#7c5cff".into(),
             accent_from: AccentFrom::Manual,
+            // client/src/styles/theme.css: --text #f3f3f6, --muted = --text at 58% alpha.
+            text: "#f3f3f6".into(),
+            muted: "#f3f3f694".into(),
             radius: 18,
             gap: 10,
             font: "Plus Jakarta Sans".into(),
@@ -74,14 +83,19 @@ impl Default for Theme {
     }
 }
 
+/// `[accent, text, muted]` colours of a preset.
+type Colors<'a> = [&'a str; 3];
+
 fn layer(
-    accent: &str, radius: u32, gap: u32, font: &str, tile_style: TileStyleKind,
+    [accent, text, muted]: Colors, radius: u32, gap: u32, font: &str, tile_style: TileStyleKind,
     tile_opacity: f32, blur: u32,
 ) -> ThemeLayer {
     ThemeLayer {
         preset: None,
         accent: Some(accent.into()),
         accent_from: Some(AccentFrom::Manual),
+        text: Some(text.into()),
+        muted: Some(muted.into()),
         radius: Some(radius),
         gap: Some(gap),
         font: Some(font.into()),
@@ -98,12 +112,13 @@ fn layer(
 pub fn preset(name: &str) -> Option<ThemeLayer> {
     use TileStyleKind::*;
     Some(match name {
-        "ember" => layer("#7c5cff", 18, 10, "Plus Jakarta Sans", Glass, 0.55, 24),
-        "midnight" => layer("#4f8dff", 16, 10, "DM Sans", Glass, 0.45, 28),
-        "synth" => layer("#ff3dcd", 12, 12, "Space Grotesk", Glass, 0.4, 20),
-        "paper" => layer("#1f3a5f", 10, 12, "DM Sans", Solid, 0.92, 0),
-        "moss" => layer("#6fcf8a", 20, 12, "Plus Jakarta Sans", Glass, 0.5, 24),
-        "mono" => layer("#e8e8e8", 6, 8, "JetBrains Mono", Outline, 0.0, 0),
+        "ember" => layer(["#7c5cff", "#f3f3f6", "#f3f3f694"], 18, 10, "Plus Jakarta Sans", Glass, 0.55, 24),
+        "midnight" => layer(["#4f8dff", "#e8eefc", "#e8eefc99"], 16, 10, "DM Sans", Glass, 0.45, 28),
+        "synth" => layer(["#ff3dcd", "#fdf0ff", "#fdf0ff99"], 12, 12, "Space Grotesk", Glass, 0.4, 20),
+        // Ink on paper: text ~13:1, muted ~7:1 on the #f2ede3 wallpaper.
+        "paper" => layer(["#1f3a5f", "#1c2333", "#4a5263"], 10, 12, "DM Sans", Solid, 0.92, 0),
+        "moss" => layer(["#6fcf8a", "#eef5ec", "#eef5ec94"], 20, 12, "Plus Jakarta Sans", Glass, 0.5, 24),
+        "mono" => layer(["#e8e8e8", "#f0f0f0", "#f0f0f08a"], 6, 8, "JetBrains Mono", Outline, 0.0, 0),
         _ => return None,
     })
 }
@@ -139,6 +154,8 @@ pub fn preset_wallpaper(name: &str) -> Option<WallpaperLayer> {
 fn apply(t: &mut Theme, l: &ThemeLayer) {
     if let Some(a) = &l.accent { t.accent = a.clone(); }
     if let Some(v) = l.accent_from { t.accent_from = v; }
+    if let Some(v) = &l.text { t.text = v.clone(); }
+    if let Some(v) = &l.muted { t.muted = v.clone(); }
     if let Some(v) = l.radius { t.radius = v; }
     if let Some(v) = l.gap { t.gap = v; }
     if let Some(v) = &l.font { t.font = v.clone(); }

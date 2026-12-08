@@ -7,6 +7,10 @@ export type TileStyleKind = 'glass' | 'solid' | 'outline' | 'minimal';
 export interface Theme {
   accent: string;
   accent_from: AccentFrom;
+  /** Main text colour. */
+  text: string;
+  /** Secondary text colour. */
+  muted: string;
   radius: number;
   gap: number;
   font: string;

@@ -319,6 +319,8 @@ fn defaults_match_today() {
     assert_eq!(t.tile_style, TileStyleKind::Glass);
     assert_eq!(t.accent_from, AccentFrom::Manual);
     assert!(t.labels);
+    // client/src/styles/theme.css: --text #f3f3f6, --muted = --text at 58% alpha
+    assert_eq!((t.text.as_str(), t.muted.as_str()), ("#f3f3f6", "#f3f3f694"));
     // and an empty config produces the same
     let c = load(&[("profiles/p.toml", &page(""))]).unwrap();
     assert_eq!(snap(&c, "", "p").theme, t);
@@ -347,7 +349,8 @@ fn every_preset_is_complete() {
     for name in PRESETS {
         let p = preset(name).unwrap_or_else(|| panic!("{name}"));
         assert!(
-            p.accent.is_some() && p.accent_from.is_some() && p.radius.is_some() && p.gap.is_some()
+            p.accent.is_some() && p.accent_from.is_some() && p.text.is_some() && p.muted.is_some()
+                && p.radius.is_some() && p.gap.is_some()
                 && p.font.is_some() && p.tile_style.is_some() && p.tile_opacity.is_some()
                 && p.blur.is_some() && p.labels.is_some() && p.icon_scale.is_some()
                 && p.idle_minutes.is_some() && p.preset.is_none(),
@@ -358,6 +361,31 @@ fn every_preset_is_complete() {
     assert_eq!(preset("ember").unwrap().accent.as_deref(), Some("#7c5cff"));
     assert_eq!(preset("mono").unwrap().tile_style, Some(TileStyleKind::Outline));
     assert!(preset("nope").is_none());
+}
+
+/// WCAG relative luminance of an opaque `#rrggbb` colour.
+fn luminance(hex: &str) -> f64 {
+    assert_eq!(hex.len(), 7, "opaque #rrggbb expected: {hex}");
+    let ch = |i: usize| {
+        let c = u8::from_str_radix(&hex[i..i + 2], 16).unwrap() as f64 / 255.0;
+        if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * ch(1) + 0.7152 * ch(3) + 0.0722 * ch(5)
+}
+
+fn contrast(a: &str, b: &str) -> f64 {
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+#[test]
+fn paper_has_dark_text() {
+    let t = resolve_theme(&ThemeLayer { preset: Some("paper".into()), ..Default::default() }, None);
+    let bg = preset_wallpaper("paper").unwrap().color.unwrap();
+    assert!(luminance(&t.text) < luminance(&bg), "paper text must be darker than its background");
+    for c in [&t.text, &t.muted] {
+        assert!(contrast(c, &bg) >= 4.5, "{c} on {bg}: {:.2}", contrast(c, &bg));
+    }
 }
 
 #[test]
@@ -420,6 +448,35 @@ fn global_preset_supplies_default_wallpaper() {
 }
 
 #[test]
+fn device_preset_brings_its_wallpaper() {
+    let global = "[wallpaper]
+kind = \"live\"
+live = \"aurora\"
+[devices.Tab.theme]
+preset = \"paper\"
+";
+    let c = load(&[("tessel.toml", global), ("profiles/p.toml", &page(""))]).unwrap();
+    let paper = resolve_wallpaper(&[&preset_wallpaper("paper").unwrap()], Orientation::Landscape);
+    let s = snap(&c, "Tab", "p");
+    assert_eq!(s.wallpaper.landscape.kind, WallKind::Color);
+    assert_eq!(s.wallpaper.landscape.color, paper.color);
+    assert_eq!(s.wallpaper.portrait.color, paper.color);
+    assert_eq!(s.theme.text, preset("paper").unwrap().text.unwrap());
+    // other devices keep the global aurora
+    let o = snap(&c, "Other", "p");
+    assert_eq!((o.wallpaper.landscape.kind, o.wallpaper.landscape.live), (WallKind::Live, LiveKind::Aurora));
+    // an explicit device wallpaper still beats the device preset's
+    let c = load(&[
+        ("tessel.toml", &format!("{global}[devices.Tab.wallpaper]
+kind = \"none\"
+")),
+        ("profiles/p.toml", &page("")),
+    ])
+    .unwrap();
+    assert_eq!(snap(&c, "Tab", "p").wallpaper.landscape.kind, WallKind::None);
+}
+
+#[test]
 fn tile_style_new_keys_parse() {
     let body = "[[tile]]\npos = [0, 0]\nstyle = { image = \"ab.png\", glass = false, accent = \"#123456\" }\n";
     let c = load(&[("profiles/p.toml", &page(body))]).unwrap();
@@ -435,6 +492,7 @@ fn snapshot_serialises_new_fields() {
         assert!(v.get(k).is_some(), "{k}");
     }
     assert_eq!(v["theme"]["tile_style"], "glass");
+    assert_eq!(v["theme"]["text"], "#f3f3f6");
     assert_eq!(v["wallpaper"]["portrait"]["kind"], "none");
     assert_eq!(v["unplaced"]["landscape"][0]["key"], "a");
 }
