@@ -69,6 +69,24 @@ device's entry there to unpair it.
 
 Tip: in Chrome on the phone, use **Add to Home screen** to get a full-screen deck.
 
+## Security
+
+**Pairing a device gives it full control of your PC.** Treat it like handing over your keyboard.
+
+- A paired device can edit cards and set what they do: launch any program, type any text, press any
+  hotkey. Then it can press them. That is the same as running any command as you.
+- Every paired device sees every card's actions, including any text a card types.
+- The connection is plain HTTP on your Wi-Fi. The device's key travels in the open, so anyone who
+  can watch your Wi-Fi traffic could copy it and get the same control.
+- So: only pair your own devices, and only on a Wi-Fi network you trust (not public or office
+  Wi-Fi).
+- USB mode (`adb reverse`) keeps the tablet's traffic off the Wi-Fi entirely.
+- To remove a device's access, tap **Unpair** in its Settings, or delete its entry in
+  `devices.toml`. Do this for a lost or sold device.
+- The PC editor (tray → **Settings…**) only listens on `127.0.0.1`, so other machines can't reach
+  it. Any program on this PC can, though.
+- Encrypted connections with a pinned certificate (TLS pinning) are planned (M2c).
+
 ## Claude Code integration
 
 ```sh

@@ -71,6 +71,28 @@ WebView 158) and fixed what broke (commit `d6f879b`).
 - **Processes** (bottom left): the same table as the tablet, with hold-to-End.
 - The page only listens on loopback (127.0.0.1), so nobody else on the LAN can open it.
 
+## Security (read this before pairing anything)
+
+**Pairing a device now gives it full control of your PC.** Treat it like handing over your
+keyboard.
+
+- With the editor, a paired device can set any card to launch a program, type text or press a
+  hotkey, and then press that card. That is the same as running any command as you. (In M1 a device
+  could only press cards you had written.)
+- Every paired device gets every card's actions in its snapshot, including text a card types. Don't
+  put passwords in "Type text" cards.
+- The connection is plain HTTP on the Wi-Fi. The device's key is sent in the open (in the web
+  address), so anyone who can watch your Wi-Fi traffic could copy it and get the same control.
+- So:
+  - Only pair your own devices. Don't pair a tablet that other people use unsupervised.
+  - Only use Wi-Fi mode on a network you trust (your home Wi-Fi, not public or office Wi-Fi).
+  - **USB mode** (`adb reverse`) keeps the tablet's traffic off the Wi-Fi entirely.
+  - **Unpair** in the tablet's Settings removes its access at once. For a lost device, delete its
+    entry in `devices.toml`.
+- The PC editor (`127.0.0.1:7421`) can't be reached from other machines, but any program running
+  on this PC can use it.
+- Encrypted connections with a pinned certificate (TLS pinning) are planned for **M2c**.
+
 ## Where config lives (`%APPDATA%\Tessel`)
 
 | Path | What |
@@ -188,8 +210,6 @@ when it unfreezes it carries on from the same spot rather than jumping back to t
   - Page ops don't wait for an in-flight drag.
   - The resize handle can overlap a neighbour when the theme gap is under 10 px.
 - Actions editor:
-  - "Power" on Hold defaults to Shut down.
-  - A duplicate hotkey chip (`ctrl+ctrl+b`) crashes that tab.
   - Shifted punctuation records as the shifted key.
   - Editing the same card's triggers from two devices at once can revert one side.
 
@@ -199,7 +219,6 @@ when it unfreezes it carries on from the same spot rather than jumping back to t
     and memory over hours have not been measured.
   - The GPU total is NVML only, so it shows `–` on AMD/Intel.
   - GPU counters are probed once (restart the host after a driver change).
-- The PC device picker doesn't refresh on pair/unpair until a device reports its screen size.
 - Uploads:
   - No `nosniff` header.
   - An aborted upload reports 413 instead of 400.
@@ -208,10 +227,12 @@ when it unfreezes it carries on from the same spot rather than jumping back to t
   - Theme values (font, blur, colours) are only partly validated.
   - Wallpaper/picture names aren't shape-checked at load.
   - Multi-file edits aren't atomic as a set.
-- Delete-page can leave another device with zero pages in a rare shared/device-only mix.
-- Timers on removed cards are not pruned from `timers.toml`.
 
 **Rendering**
+- Auto quality keeps re-trying the better look (by design). After 10 s of smooth frames it steps
+  up a tier; if that stutters for 2 s it steps back down, and doubles the wait before the next try
+  (20 s, 40 s … up to 160 s). So a tablet right at the edge shows a short stutter now and then.
+  Pick *Smooth* or *Best looks* to stop it.
 - No WebGL context-loss recovery for live wallpapers. The app falls back to the still image until
   reload.
 
