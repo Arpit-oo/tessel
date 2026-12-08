@@ -115,10 +115,10 @@ describe('actions', () => {
 
   it('widget_span_shrinks_to_fit', () => {
     const grid = { cols: 5, rows: 3 };
-    expect(widgetSpan('flip_clock', [0, 0], [], grid)).toEqual([2, 1]);
+    expect(widgetSpan('clock', [0, 0], [], grid)).toEqual([2, 1]);
     expect(widgetSpan('volume', [0, 0], [], grid)).toEqual([1, 1]);
     // Last column: the 2-wide clock falls back to one cell.
-    expect(widgetSpan('flip_clock', [4, 0], [], grid)).toEqual([1, 1]);
+    expect(widgetSpan('clock', [4, 0], [], grid)).toEqual([1, 1]);
     // Neighbour in the way.
     expect(widgetSpan('now_playing', [0, 0], [{ id: 'x', pos: [1, 0], span: [1, 1] }], grid)).toEqual([1, 1]);
   });

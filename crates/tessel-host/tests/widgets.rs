@@ -15,7 +15,8 @@ use tessel_host::protocol::{Out, PressKind};
 use tessel_host::server::spawn_test;
 use tessel_host::widgets::gauges::threshold_colour;
 use tessel_host::widgets::now_playing::{MediaInfo, MediaSource, NowPlaying};
-use tessel_host::widgets::timer::Timers;
+use tessel_core::config::TimerMode;
+use tessel_host::widgets::timer::{Preset, TimerCfg, TimerState, Timers};
 use tessel_host::widgets::volume::{VolumeControl, VolumeState};
 use tessel_host::widgets::{palette_from_image, BoxFut, WidgetPress, WidgetSource, NOW_PLAYING_FEED};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -49,6 +50,10 @@ widget = "visualizer"
 pos = [0, 1]
 label = "Plain"
 on.tap = { text = "hi" }
+
+[[tile]]
+pos = [2, 1]
+widget = "clock"
 "#;
 
 fn write_config(dir: &std::path::Path) {
@@ -157,10 +162,67 @@ fn timer_finishes_and_resets() {
     assert_eq!((s.remaining_s, s.running), (0, false));
     t.toggle("a", 1, 70_000); // tap on a finished timer starts it again from full
     assert_eq!(t.state("a", 1, 70_000).remaining_s, 60);
-    t.reset("a");
+    t.reset("a", 1);
     let s = t.state("a", 1, 80_000);
     assert_eq!((s.remaining_s, s.running), (60, false));
     assert!(!t.any_running());
+}
+
+fn stopwatch() -> TimerCfg {
+    TimerCfg { minutes: 0, mode: TimerMode::Stopwatch }
+}
+
+#[test]
+fn stopwatch_counts_up() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("timers.toml");
+    let mut t = Timers::load(&path);
+    let s = t.state("sw", stopwatch(), 0);
+    assert_eq!((s.mode, s.elapsed_s, s.running), (TimerMode::Stopwatch, 0, false), "idle at zero");
+    t.toggle("sw", stopwatch(), 1_000);
+    assert!(t.any_running());
+    assert_eq!(t.state("sw", stopwatch(), 62_500).elapsed_s, 61, "whole seconds since start");
+    t.toggle("sw", stopwatch(), 11_000); // pause after 10 s
+    assert!(!t.any_running());
+    let s = t.state("sw", stopwatch(), 500_000);
+    assert_eq!((s.elapsed_s, s.running), (10, false), "paused stays put");
+    assert!(t.tick(10_000_000).is_empty(), "a stopwatch never finishes");
+    t.toggle("sw", stopwatch(), 20_000); // resume: counts on from 10 s
+    drop(t);
+    let mut t = Timers::load(&path);
+    let s = t.state("sw", stopwatch(), 25_000);
+    assert_eq!((s.elapsed_s, s.running), (15, true), "survives a restart");
+    t.reset("sw", stopwatch());
+    let s = t.state("sw", stopwatch(), 30_000);
+    assert_eq!((s.elapsed_s, s.running), (0, false));
+}
+
+#[test]
+fn preset_sets_minutes() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("timers.toml");
+    let mut t = Timers::load(&path);
+    // Config says 25; the card's "5" chip makes it a 5-minute timer, kept across a restart.
+    assert!(t.preset("a", 25, Preset::Minutes(5)));
+    assert_eq!(t.state("a", 25, 0), TimerState { remaining_s: 300, total_s: 300, running: false, mode: TimerMode::Countdown, elapsed_s: 0 });
+    drop(t);
+    let mut t = Timers::load(&path);
+    t.toggle("a", 25, 0);
+    assert!(!t.preset("a", 25, Preset::Minutes(10)), "no switching while it runs");
+    assert_eq!(t.tick(300_000), vec!["a".to_string()], "finishes after the picked 5 minutes");
+    // Reset goes back to the picked length, not the config's.
+    t.reset("a", 25);
+    assert_eq!(t.state("a", 25, 400_000).remaining_s, 300);
+    // The stopwatch chip turns it into a stopwatch.
+    assert!(t.preset("a", 25, Preset::Stopwatch));
+    assert_eq!(t.state("a", 25, 400_000).mode, TimerMode::Stopwatch);
+    // Changing the length in config starts over with the config's timer.
+    let s = t.state("a", 10, 400_000);
+    assert_eq!((s.mode, s.total_s), (TimerMode::Countdown, 600));
+    // Presets are the card's chips; anything else is refused.
+    assert_eq!(Preset::from_sub("m25"), Some(Preset::Minutes(25)));
+    assert_eq!(Preset::from_sub("sw"), Some(Preset::Stopwatch));
+    assert_eq!(Preset::from_sub("m7"), None);
 }
 
 // ---------------------------------------------------------------- manager: visibility
@@ -422,6 +484,25 @@ async fn now_playing_subtarget_sends_media() {
     assert_eq!(b.calls().len(), 4);
 }
 
+#[tokio::test]
+async fn clock_face_preset_over_the_wire() {
+    use futures_util::StreamExt;
+    let d = tempfile::tempdir().unwrap();
+    let (_h, mut ws) = ws_host(d.path()).await;
+    ws.send(Message::Text(json!({"t":"visible","widgets":["home/2,1#timer"]}).to_string().into())).await.unwrap();
+    // `#timer#m1` is the face's "1 min" chip: the face becomes a one-minute timer.
+    press(&mut ws, "home/2,1#timer#m1", "tap").await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let msg = tokio::time::timeout_at(deadline, ws.next()).await.expect("face update").unwrap().unwrap();
+        let Message::Text(t) = msg else { continue };
+        let v: Value = serde_json::from_str(t.as_str()).unwrap();
+        if v["t"] == "widget" && v["tile"] == "home/2,1#timer" && v["data"]["total_s"] == 60 {
+            break;
+        }
+    }
+}
+
 // ---------------------------------------------------------------- volume
 
 #[derive(Default)]
@@ -491,10 +572,10 @@ async fn timer_tap_runs_and_finish_alerts_everyone() {
     let (a, mut rx_a) = session(&st);
     let (_b, mut rx_b) = session(&st);
     st.widgets.visible(&a, &["home/1,0".into()]);
-    assert_eq!(widgets_for(&drain(&mut rx_a), "home/1,0"), vec![json!({"remaining_s":60,"total_s":60,"running":false})]);
+    assert_eq!(widgets_for(&drain(&mut rx_a), "home/1,0"), vec![json!({"remaining_s":60,"total_s":60,"running":false,"mode":"countdown","elapsed_s":0})]);
 
     assert_eq!(st.widgets.press(&a, "home/1,0", None, PressKind::Tap), WidgetPress::Handled);
-    assert_eq!(widgets_for(&drain(&mut rx_a), "home/1,0"), vec![json!({"remaining_s":60,"total_s":60,"running":true})]);
+    assert_eq!(widgets_for(&drain(&mut rx_a), "home/1,0"), vec![json!({"remaining_s":60,"total_s":60,"running":true,"mode":"countdown","elapsed_s":0})]);
 
     // Hidden: it keeps running and still finishes.
     st.widgets.visible(&a, &[]);
@@ -510,8 +591,44 @@ async fn timer_tap_runs_and_finish_alerts_everyone() {
     st.widgets.visible(&a, &["home/1,0".into()]);
     st.widgets.press(&a, "home/1,0", None, PressKind::Long);
     let last = widgets_for(&drain(&mut rx_a), "home/1,0").pop().unwrap();
-    assert_eq!(last, json!({"remaining_s":60,"total_s":60,"running":false}));
+    assert_eq!(last, json!({"remaining_s":60,"total_s":60,"running":false,"mode":"countdown","elapsed_s":0}));
     assert!(d.path().join("timers.toml").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn clock_card_timer_face() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let clock = Arc::new(AtomicU64::new(1_000_000));
+    let c = clock.clone();
+    st.widgets.set_clock(Arc::new(move || c.load(Ordering::SeqCst)));
+    let (a, mut rx) = session(&st);
+    let face = "home/2,1#timer";
+    st.widgets.visible(&a, &[face.into()]);
+    let first = widgets_for(&drain(&mut rx), face);
+    assert_eq!(first, vec![json!({"remaining_s":300,"total_s":300,"running":false,"mode":"countdown","elapsed_s":0})], "a clock's timer face starts as 5 minutes");
+
+    // A preset chip, then tap to start: the face's own timer runs.
+    assert_eq!(st.widgets.press(&a, face, Some("m1"), PressKind::Tap), WidgetPress::Handled);
+    assert_eq!(st.widgets.press(&a, face, None, PressKind::Tap), WidgetPress::Handled);
+    let got = widgets_for(&drain(&mut rx), face);
+    assert_eq!(got.last().unwrap(), &json!({"remaining_s":60,"total_s":60,"running":true,"mode":"countdown","elapsed_s":0}), "{got:?}");
+
+    // Stopwatch chip on a stopped face; the stopwatch ticks up while shown.
+    st.widgets.press(&a, face, None, PressKind::Long);
+    assert_eq!(st.widgets.press(&a, face, Some("sw"), PressKind::Tap), WidgetPress::Handled);
+    st.widgets.press(&a, face, None, PressKind::Tap);
+    clock.fetch_add(3_000, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let got = widgets_for(&drain(&mut rx), face);
+    assert_eq!(got.last().unwrap()["elapsed_s"], 3, "{got:?}");
+    assert_eq!(got.last().unwrap()["mode"], "stopwatch");
+
+    // Not a clock: no face. A preset on a non-timer widget is ignored.
+    assert_eq!(st.widgets.press(&a, "home/0,0#timer", None, PressKind::Tap), WidgetPress::Ignored);
+    assert_eq!(st.widgets.press(&a, "home/2,0", Some("m5"), PressKind::Tap), WidgetPress::Ignored);
+    // The clock tile itself stays a plain tile.
+    assert_eq!(st.widgets.press(&a, "home/2,1", None, PressKind::Tap), WidgetPress::NotWidget);
 }
 
 // ---------------------------------------------------------------- real OS (read-only)

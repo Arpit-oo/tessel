@@ -21,7 +21,7 @@ grid = { cols = 5, rows = 3 }
 [[tile]]
 pos = [0, 0]
 span = [2, 1]
-widget = { kind = "flip_clock", seconds = false, h24 = true }
+widget = { kind = "clock", style = "dot_matrix", seconds = false, h24 = true }
 
 [[tile]]
 pos = [2, 0]
@@ -245,7 +245,7 @@ mod tests {
                 if let Some(w) = &t.widget {
                     seen.insert(match w {
                         WidgetKind::NowPlaying => "now_playing",
-                        WidgetKind::FlipClock { .. } => "flip_clock",
+                        WidgetKind::Clock { .. } => "clock",
                         WidgetKind::Visualizer { .. } => "visualizer",
                         WidgetKind::Volume => "volume",
                         WidgetKind::Gauge { .. } => "gauge",

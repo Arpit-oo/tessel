@@ -309,16 +309,16 @@ export function draftError(d: CardDraft): string | null {
 export type WidgetName = WidgetKind['kind'];
 
 export const WIDGET_DEFAULTS: Record<WidgetName, WidgetKind> = {
-  flip_clock: { kind: 'flip_clock', seconds: false, h24: true },
+  clock: { kind: 'clock', style: 'dot_matrix', seconds: false, h24: true, date: false },
   now_playing: { kind: 'now_playing' },
   visualizer: { kind: 'visualizer', style: 'bars' },
   volume: { kind: 'volume' },
   gauge: { kind: 'gauge', metric: 'cpu' },
-  timer: { kind: 'timer', minutes: 25 },
+  timer: { kind: 'timer', minutes: 25, mode: 'countdown' },
 };
 
 const PREFERRED_SPAN: Record<WidgetName, Cell> = {
-  flip_clock: [2, 1],
+  clock: [2, 1],
   now_playing: [2, 1],
   visualizer: [2, 1],
   volume: [1, 1],

@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::Path;
-use tessel_core::config::{json_schema, load_dir, Action, WidgetKind};
+use tessel_core::config::{json_schema, load_dir, Action, ClockStyle, TimerMode, WidgetKind};
 
 const GLOBAL: &str = r##"
 [theme]
@@ -144,6 +144,67 @@ folder = { id = "tools", grid = { cols = 2, rows = 1 }, tile = [ { pos = [0, 0],
     assert!(matches!(t[0].widget, Some(WidgetKind::Visualizer { .. })));
     assert_eq!(t[1].widget, Some(WidgetKind::NowPlaying));
     assert_eq!(t[3].folder.as_ref().unwrap().tiles[0].on.tap, Some(Action::Back));
+}
+
+#[test]
+fn flip_clock_alias_loads() {
+    let d = tempfile::tempdir().unwrap();
+    let body = r#"
+[[tile]]
+pos = [0, 0]
+widget = { kind = "flip_clock", seconds = true, h24 = false }
+[[tile]]
+pos = [1, 0]
+widget = "flip_clock"
+[[tile]]
+pos = [2, 0]
+widget = { kind = "flip_clock" }
+"#;
+    write(d.path(), "", &[("p", &profile(body))]);
+    let c = load_dir(d.path()).unwrap();
+    let t = &c.profiles["p"].tiles;
+    assert_eq!(t[0].widget, Some(WidgetKind::Clock { style: ClockStyle::Flip, seconds: true, h24: false, date: false }));
+    let flip = Some(WidgetKind::Clock { style: ClockStyle::Flip, seconds: false, h24: true, date: false });
+    assert_eq!(t[1].widget, flip);
+    assert_eq!(t[2].widget, flip);
+    // Unknown keys stay errors under the old name too.
+    let e = load_err("[[tile]]\npos=[0,0]\nwidget = { kind = \"flip_clock\", sparkle = true }\n");
+    assert!(e.msg.contains("sparkle"), "{}", e.msg);
+}
+
+#[test]
+fn clock_default_is_dot_matrix() {
+    let d = tempfile::tempdir().unwrap();
+    let body = r#"
+[[tile]]
+pos = [0, 0]
+widget = "clock"
+[[tile]]
+pos = [1, 0]
+widget = { kind = "clock", date = true }
+[[tile]]
+pos = [2, 0]
+widget = { kind = "clock", style = "flip", seconds = true }
+[[tile]]
+pos = [0, 1]
+widget = { kind = "timer", minutes = 5 }
+[[tile]]
+pos = [1, 1]
+widget = { kind = "timer", minutes = 0, mode = "stopwatch" }
+"#;
+    write(d.path(), "", &[("p", &profile(body))]);
+    let c = load_dir(d.path()).unwrap();
+    let t = &c.profiles["p"].tiles;
+    assert_eq!(t[0].widget, Some(WidgetKind::Clock { style: ClockStyle::DotMatrix, seconds: false, h24: true, date: false }));
+    assert_eq!(t[1].widget, Some(WidgetKind::Clock { style: ClockStyle::DotMatrix, seconds: false, h24: true, date: true }));
+    assert_eq!(t[2].widget, Some(WidgetKind::Clock { style: ClockStyle::Flip, seconds: true, h24: true, date: false }));
+    assert_eq!(t[3].widget, Some(WidgetKind::Timer { minutes: 5, mode: TimerMode::Countdown }));
+    assert_eq!(t[4].widget, Some(WidgetKind::Timer { minutes: 0, mode: TimerMode::Stopwatch }));
+    // The snapshot (and so the client) sees the new name and every field.
+    let json = serde_json::to_value(&t[0].widget).unwrap();
+    assert_eq!(json, serde_json::json!({ "kind": "clock", "style": "dot_matrix", "seconds": false, "h24": true, "date": false }));
+    let json = serde_json::to_value(&t[3].widget).unwrap();
+    assert_eq!(json, serde_json::json!({ "kind": "timer", "minutes": 5, "mode": "countdown" }));
 }
 
 #[test]

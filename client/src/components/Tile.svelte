@@ -8,7 +8,7 @@
   import Icon from './Icon.svelte';
   import WidgetSlot from './WidgetSlot.svelte';
 
-  let { tile, pressed = false, flash = 0, index = 0, holdMs = 800, send, activeSub = null, flashes = {} }: {
+  let { tile, pressed = false, flash = 0, index = 0, holdMs = 800, send, activeSub = null, flashes = {}, deck = false }: {
     tile: TileView;
     pressed?: boolean;
     /** Bumped each time this tile fires: replays the fire flash. */
@@ -21,6 +21,8 @@
     activeSub?: string | null;
     /** Fire counters by press id, for widget sub-target flashes. */
     flashes?: Record<string, number>;
+    /** On the live deck (not an editor preview): widgets show their deck-only controls. */
+    deck?: boolean;
   } = $props();
 
   /** Music tiles glow in the album art's colour. */
@@ -62,7 +64,7 @@
   <div class="face">
     {#if image}<div class="photo" style:background-image="url('{image}')"></div>{/if}
     {#if tile.widget}
-      <WidgetSlot {tile} widget={tile.widget} {send} {activeSub} {flashes} />
+      <WidgetSlot {tile} widget={tile.widget} {send} {activeSub} {flashes} {deck} />
     {:else}
       <div class="content">
         {#if tile.icon}

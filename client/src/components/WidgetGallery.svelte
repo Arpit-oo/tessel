@@ -57,10 +57,11 @@
 
 <script lang="ts">
   import Icon from './Icon.svelte';
+  import DotClock from '../widgets/DotClock.svelte';
+  import DotTimer from '../widgets/DotTimer.svelte';
   import FlipClock from '../widgets/FlipClock.svelte';
   import Gauge from '../widgets/Gauge.svelte';
   import NowPlaying from '../widgets/NowPlaying.svelte';
-  import Timer from '../widgets/Timer.svelte';
   import Visualizer from '../widgets/Visualizer.svelte';
   import Volume from '../widgets/Volume.svelte';
   import { WIDGET_DEFAULTS } from '../lib/actions';
@@ -75,12 +76,12 @@
   $effect(() => seedPreviews());
 
   const CARDS: { kind: WidgetName; name: string; blurb: string; wide: boolean }[] = [
-    { kind: 'flip_clock', name: 'Flip clock', blurb: 'Split-flap time', wide: true },
+    { kind: 'clock', name: 'Clock', blurb: 'Dot matrix or flip, plus a timer', wide: true },
     { kind: 'now_playing', name: 'Now playing', blurb: 'Track, art and controls', wide: true },
     { kind: 'visualizer', name: 'Visualizer', blurb: 'Your PC’s audio, live', wide: true },
     { kind: 'volume', name: 'Volume', blurb: 'Drag to set, tap to mute', wide: false },
     { kind: 'gauge', name: 'Gauge', blurb: 'CPU, RAM, GPU, network', wide: false },
-    { kind: 'timer', name: 'Timer', blurb: 'Focus countdown', wide: false },
+    { kind: 'timer', name: 'Timer', blurb: 'Countdown or stopwatch', wide: false },
   ];
 
   /** Options as shown in the previews: the chosen card's draft, defaults for the rest. */
@@ -96,7 +97,10 @@
     ['cpu', 'CPU'], ['ram', 'RAM'], ['gpu', 'GPU'], ['gpu_temp', 'GPU temp'], ['net', 'Network'],
   ] as const;
   const STYLES = [['bars', 'Bars'], ['mirror', 'Mirror'], ['radial', 'Radial']] as const;
-  const MINUTES = [5, 10, 15, 25, 45, 60];
+  const CLOCK_STYLES = [['dot_matrix', 'Dot matrix'], ['flip', 'Flip']] as const;
+  const TIMER_MODES = [['countdown', 'Countdown'], ['stopwatch', 'Stopwatch']] as const;
+  /** The card's own chips (lib/widgets TIMER_PRESETS); any other length is typed in. */
+  const MINUTES = [1, 5, 10, 25];
 </script>
 
 <div class="gallery" role="radiogroup" aria-label="Widgets">
@@ -111,8 +115,12 @@
       onclick={() => pick(c.kind)}
     >
       <div class="preview" inert>
-        {#if w.kind === 'flip_clock'}
-          <FlipClock seconds={w.seconds} h24={w.h24} />
+        {#if w.kind === 'clock'}
+          {#if w.style === 'flip'}
+            <FlipClock seconds={w.seconds} h24={w.h24} date={w.date} />
+          {:else}
+            <DotClock seconds={w.seconds} h24={w.h24} date={w.date} />
+          {/if}
         {:else if w.kind === 'now_playing'}
           <NowPlaying id={previewId('now_playing')} />
         {:else if w.kind === 'visualizer'}
@@ -122,7 +130,7 @@
         {:else if w.kind === 'gauge'}
           <Gauge id={previewId('gauge')} metric={w.metric} />
         {:else if w.kind === 'timer'}
-          <Timer id={previewId('timer')} minutes={w.minutes} />
+          <DotTimer id={previewId('timer')} minutes={w.minutes} mode={w.mode} />
         {/if}
       </div>
       <div class="cap">
@@ -138,7 +146,15 @@
 
 {#if value && value.kind !== 'now_playing' && value.kind !== 'volume'}
   <section class="opts" aria-label="Widget options">
-    {#if value.kind === 'flip_clock'}
+    {#if value.kind === 'clock'}
+      <div class="opt col">
+        <span class="k">Style</span>
+        <div class="seg" role="radiogroup" aria-label="Clock style">
+          {#each CLOCK_STYLES as [v, l] (v)}
+            <button role="radio" aria-checked={value.style === v} class:on={value.style === v} onclick={() => set({ style: v })}>{l}</button>
+          {/each}
+        </div>
+      </div>
       <div class="opt">
         <span class="k">Seconds</span>
         <button class="switch" role="switch" aria-checked={value.seconds} aria-label="Show seconds" onclick={() => set({ seconds: !(value as { seconds: boolean }).seconds })}><span class="knob"></span></button>
@@ -147,6 +163,11 @@
         <span class="k">24-hour</span>
         <button class="switch" role="switch" aria-checked={value.h24} aria-label="24-hour clock" onclick={() => set({ h24: !(value as { h24: boolean }).h24 })}><span class="knob"></span></button>
       </div>
+      <div class="opt">
+        <span class="k">Date</span>
+        <button class="switch" role="switch" aria-checked={value.date} aria-label="Show the date" onclick={() => set({ date: !(value as { date: boolean }).date })}><span class="knob"></span></button>
+      </div>
+      <p class="note">On the deck, the small timer icon in the card's corner turns it into a timer.</p>
     {:else if value.kind === 'visualizer'}
       <div class="opt col">
         <span class="k">Style</span>
@@ -166,6 +187,15 @@
         </div>
       </div>
     {:else if value.kind === 'timer'}
+      <div class="opt col">
+        <span class="k">Counts</span>
+        <div class="seg" role="radiogroup" aria-label="Timer mode">
+          {#each TIMER_MODES as [v, l] (v)}
+            <button role="radio" aria-checked={value.mode === v} class:on={value.mode === v} onclick={() => set({ mode: v })}>{l}</button>
+          {/each}
+        </div>
+      </div>
+      {#if value.mode === 'countdown'}
       <div class="opt col">
         <span class="k">Minutes</span>
         <div class="seg" role="radiogroup" aria-label="Timer length">
@@ -189,6 +219,7 @@
           </label>
         </div>
       </div>
+      {/if}
     {/if}
   </section>
 {/if}
@@ -286,6 +317,7 @@
     user-select: text;
     -webkit-user-select: text;
   }
+  .note { flex-basis: 100%; margin: 0; font-size: 13.5px; color: var(--muted); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
   .switch {

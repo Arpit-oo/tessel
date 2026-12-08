@@ -14,6 +14,7 @@
   import { emptyOverlay, type LookOverlay } from './lib/customise';
   import { Editor } from './lib/edit';
   import { isTyping } from './lib/desktop';
+  import { clockFaces } from './lib/faces.svelte';
   import { buzz } from './lib/haptics';
   import { clearHost, getHost, isApp, mediaUrl } from './lib/host';
   import { createIdleTimer } from './lib/idle';
@@ -24,7 +25,7 @@
   import { keepEqual } from './lib/stable';
   import { applyTheme, pickAccent, resolveAccent } from './lib/theme';
   import { keepAwake } from './lib/wake';
-  import { NOW_PLAYING_FEED, visibleWidgets, type GaugeMetric } from './lib/widgets';
+  import { CLOCK_FACE, NOW_PLAYING_FEED, visibleWidgets, type GaugeMetric } from './lib/widgets';
   import { endingReply, sheetSort, type Ending, type ProcRow, type ProcSort } from './lib/procs';
   import { connectDeck, TOKEN_KEY, type ConnStatus, type DeckSocket } from './lib/ws';
 
@@ -89,7 +90,11 @@
         const { t: _, ...s } = m;
         offset = s.server_time_ms - Date.now();
         hostClock.offset = offset;
-        live.retain([...levelTiles(s).filter((t) => t.widget).map((t) => t.id), NOW_PLAYING_FEED]);
+        // A clock card's timer face keeps its data too (the host doesn't resend it after a snapshot).
+        live.retain([
+          ...levelTiles(s).flatMap((t) => (t.widget?.kind === 'clock' ? [t.id, t.id + CLOCK_FACE] : t.widget ? [t.id] : [])),
+          NOW_PLAYING_FEED,
+        ]);
         snap = s;
         editor.onSnapshot(s.rev, s.can_undo);
         break;
@@ -265,8 +270,8 @@
     };
   });
   const saverClock = $derived.by(() => {
-    const w = snap?.tiles.find((t) => t.widget?.kind === 'flip_clock')?.widget;
-    return w?.kind === 'flip_clock' ? { seconds: w.seconds, h24: w.h24 } : { seconds: false, h24: true };
+    const w = snap?.tiles.find((t) => t.widget?.kind === 'clock')?.widget;
+    return w?.kind === 'clock' ? { seconds: w.seconds, h24: w.h24 } : { seconds: false, h24: true };
   });
 
   let pageHidden = $state(document.hidden);
@@ -291,6 +296,7 @@
       hidden: pageHidden,
       asleep,
       needsArt,
+      timerFaces: clockFaces.timer,
     });
     send({ t: 'visible', widgets });
   });

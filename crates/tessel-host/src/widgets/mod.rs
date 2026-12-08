@@ -24,8 +24,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 use tessel_core::config::{Action, MediaCmd, WidgetKind};
-use tessel_core::tile_by_id;
-use timer::Timers;
+use tessel_core::{tile_by_id, Config, NavState};
+use timer::{Preset, TimerCfg, Timers, CLOCK_FACE_TIMER};
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 use volume::{VolumeControl, VolumeSource};
@@ -51,7 +51,7 @@ pub trait WidgetSource: Send + 'static {
 pub fn kind_name(k: &WidgetKind) -> &'static str {
     match k {
         WidgetKind::NowPlaying => "now_playing",
-        WidgetKind::FlipClock { .. } => "flip_clock",
+        WidgetKind::Clock { .. } => "clock",
         WidgetKind::Visualizer { .. } => "visualizer",
         WidgetKind::Volume => "volume",
         WidgetKind::Gauge { .. } => "gauge",
@@ -64,8 +64,34 @@ pub fn kind_name(k: &WidgetKind) -> &'static str {
 /// It is a subscription only: it can't be pressed or slid.
 pub const NOW_PLAYING_FEED: &str = "@now_playing";
 
-/// Widget sub-targets a client may append to a tile id as `"<tile>#<sub>"`.
-pub const SUB_TARGETS: [&str; 4] = ["prev", "play", "next", "mute"];
+/// Widget sub-targets a client may append to a tile id as `"<tile>#<sub>"`: now playing's
+/// buttons, volume's mute, and a timer's preset chips (see [`Preset::from_sub`]).
+pub const SUB_TARGETS: [&str; 9] = ["prev", "play", "next", "mute", "m1", "m5", "m10", "m25", "sw"];
+
+/// Suffix of a clock card's timer face: `"<clock tile>#timer"` is shown, pressed and fed like a
+/// timer tile of its own (starting as [`CLOCK_FACE_TIMER`]).
+pub const CLOCK_FACE: &str = "#timer";
+
+/// The widget behind a `Visible` or press id: a tile's widget, or a clock card's timer face.
+fn widget_at(cfg: &Config, device: &str, nav: &NavState, id: &str) -> Option<WidgetKind> {
+    if let Some(clock) = id.strip_suffix(CLOCK_FACE) {
+        return match tile_by_id(cfg, device, nav, clock)?.widget {
+            Some(WidgetKind::Clock { .. }) => {
+                Some(WidgetKind::Timer { minutes: CLOCK_FACE_TIMER.minutes, mode: CLOCK_FACE_TIMER.mode })
+            }
+            _ => None,
+        };
+    }
+    tile_by_id(cfg, device, nav, id)?.widget.clone()
+}
+
+/// A timer widget's settings.
+fn timer_cfg(k: &WidgetKind) -> Option<TimerCfg> {
+    match *k {
+        WidgetKind::Timer { minutes, mode } => Some(TimerCfg { minutes, mode }),
+        _ => None,
+    }
+}
 
 /// What a press on a widget tile turned into.
 #[derive(Debug, Clone, PartialEq)]
@@ -302,7 +328,7 @@ impl Manager {
                     if id == NOW_PLAYING_FEED {
                         return Some(View { tile: id.clone(), kind: WidgetKind::NowPlaying });
                     }
-                    let kind = tile_by_id(&cfg, &device, &nav, id)?.widget.clone()?;
+                    let kind = widget_at(&cfg, &device, &nav, id)?;
                     Some(View { tile: id.clone(), kind })
                 })
                 .collect()
@@ -320,8 +346,8 @@ impl Manager {
         // Art is resent when a tile comes back: the client may have dropped it meanwhile.
         self.inner.sent_art.lock().unwrap().retain(|(s, t), _| *s != sess.id || views.iter().any(|v| &v.tile == t));
         for v in views.iter().filter(|v| !before.contains(&v.tile)) {
-            if let WidgetKind::Timer { minutes } = v.kind {
-                let data = self.inner.timer_value(&v.tile, minutes);
+            if let Some(tc) = timer_cfg(&v.kind) {
+                let data = self.inner.timer_value(&v.tile, tc);
                 self.inner.timer_last.lock().unwrap().insert(v.tile.clone(), data.clone());
                 self.inner.send(sess, &v.tile, data);
             } else if let Some(data) = self.inner.cached(kind_name(&v.kind)) {
@@ -377,16 +403,17 @@ impl Manager {
     ///
     /// - now playing: `#prev` / `#play` / `#next` taps become media keys.
     /// - volume: `#mute` tap toggles mute.
-    /// - timer: tap starts/pauses, long press resets.
+    /// - timer (or a clock card's `#timer` face): tap starts/pauses, long press resets; a preset
+    ///   chip tap (`#m5`, `#sw`) picks the length or the stopwatch.
     pub fn press(&self, sess: &Session, tile: &str, sub: Option<&str>, kind: PressKind) -> WidgetPress {
         let Some(st) = self.inner.app() else { return WidgetPress::NotWidget };
         let widget = {
             let cfg = st.config.load();
             let device = st.session_device_name(sess);
             let nav = sess.nav.lock().unwrap();
-            match tile_by_id(&cfg, &device, &nav, tile).and_then(|t| t.widget.clone()) {
+            match widget_at(&cfg, &device, &nav, tile) {
                 Some(w) => w,
-                None if sub.is_some() => return WidgetPress::Ignored,
+                None if sub.is_some() || tile.ends_with(CLOCK_FACE) => return WidgetPress::Ignored,
                 None => return WidgetPress::NotWidget,
             }
         };
@@ -409,17 +436,26 @@ impl Manager {
                 }
                 WidgetPress::Handled
             }
-            (WidgetKind::Timer { minutes }, None, PressKind::Tap | PressKind::Long) => {
+            (WidgetKind::Timer { minutes, mode }, None, PressKind::Tap | PressKind::Long) => {
+                let tc = TimerCfg { minutes: *minutes, mode: *mode };
                 let now = self.inner.now();
                 if let Some(t) = self.inner.timers.lock().unwrap().as_mut() {
                     if kind == PressKind::Tap {
-                        t.toggle(tile, *minutes, now);
+                        t.toggle(tile, tc, now);
                     } else {
-                        t.reset(tile);
+                        t.reset(tile, tc);
                     }
                 }
-                self.inner.push_timer(tile, *minutes);
+                self.inner.push_timer(tile, tc);
                 self.inner.reconcile();
+                WidgetPress::Handled
+            }
+            (WidgetKind::Timer { minutes, mode }, Some(s), PressKind::Tap) if Preset::from_sub(s).is_some() => {
+                let tc = TimerCfg { minutes: *minutes, mode: *mode };
+                if let (Some(p), Some(t)) = (Preset::from_sub(s), self.inner.timers.lock().unwrap().as_mut()) {
+                    t.preset(tile, tc, p);
+                }
+                self.inner.push_timer(tile, tc);
                 WidgetPress::Handled
             }
             (_, Some(_), _) => WidgetPress::Ignored,
@@ -483,16 +519,16 @@ impl Inner {
         }
     }
 
-    fn timer_value(&self, tile: &str, minutes: u32) -> Value {
+    fn timer_value(&self, tile: &str, tc: TimerCfg) -> Value {
         let now = self.now();
         let timers = self.timers.lock().unwrap();
-        let s = timers.as_ref().map(|t| t.state(tile, minutes, now)).unwrap_or_else(|| timer::TimerState::idle(minutes));
+        let s = timers.as_ref().map(|t| t.state(tile, tc, now)).unwrap_or_else(|| timer::TimerState::idle(tc));
         serde_json::to_value(s).expect("timer state serializes")
     }
 
     /// Send a timer tile's state to its viewers if it changed.
-    fn push_timer(&self, tile: &str, minutes: u32) {
-        let data = self.timer_value(tile, minutes);
+    fn push_timer(&self, tile: &str, tc: TimerCfg) {
+        let data = self.timer_value(tile, tc);
         if self.timer_last.lock().unwrap().insert(tile.to_string(), data.clone()).as_ref() == Some(&data) {
             return;
         }
@@ -690,7 +726,8 @@ async fn run_visualizer(inner: Weak<Inner>, capture: Arc<dyn visualizer::Capture
     }
 }
 
-/// Once a second: finish due timers (haptic + banner to every session) and refresh visible ones.
+/// Once a second: finish due countdowns (haptic + banner to every session) and refresh visible
+/// timers (a running stopwatch changes every second).
 async fn run_timers(inner: Weak<Inner>) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -705,22 +742,16 @@ async fn run_timers(inner: Weak<Inner>) {
                 st.broadcast(ServerMsg::banner("info", "Timer done"));
             }
         }
-        let shown: Vec<(String, u32)> = {
+        let shown: Vec<(String, TimerCfg)> = {
             let views = inner.views.lock().unwrap();
-            let mut v: Vec<(String, u32)> = views
-                .values()
-                .flatten()
-                .filter_map(|v| match v.kind {
-                    WidgetKind::Timer { minutes } => Some((v.tile.clone(), minutes)),
-                    _ => None,
-                })
-                .collect();
-            v.sort();
-            v.dedup();
+            let mut v: Vec<(String, TimerCfg)> =
+                views.values().flatten().filter_map(|v| Some((v.tile.clone(), timer_cfg(&v.kind)?))).collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v.dedup_by(|a, b| a.0 == b.0);
             v
         };
-        for (tile, minutes) in shown {
-            inner.push_timer(&tile, minutes);
+        for (tile, tc) in shown {
+            inner.push_timer(&tile, tc);
         }
         if !finished.is_empty() {
             inner.reconcile(); // stop ticking if nothing runs and nothing is shown

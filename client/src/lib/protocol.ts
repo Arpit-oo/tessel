@@ -53,11 +53,19 @@ export interface TileStyle {
 }
 export type WidgetKind =
   | { kind: 'now_playing' }
-  | { kind: 'flip_clock'; seconds: boolean; h24: boolean }
+  /** `style`: dot matrix (default) or flip cards. Old configs' `flip_clock` arrive as `style: 'flip'`. */
+  | { kind: 'clock'; style: ClockStyle; seconds: boolean; h24: boolean; date: boolean }
   | { kind: 'visualizer'; style: 'bars' | 'mirror' | 'radial' }
   | { kind: 'volume' }
   | { kind: 'gauge'; metric: 'cpu' | 'ram' | 'gpu' | 'gpu_temp' | 'net' }
-  | { kind: 'timer'; minutes: number };
+  | { kind: 'timer'; minutes: number; mode: TimerMode };
+export type ClockStyle = 'dot_matrix' | 'flip';
+export type TimerMode = 'countdown' | 'stopwatch';
+/**
+ * A timer's live state (widget data of a timer tile or a clock card's `#timer` face). Countdown:
+ * `remaining_s` of `total_s`; stopwatch: `elapsed_s`.
+ */
+export interface TimerData { remaining_s: number; total_s: number; running: boolean; mode?: TimerMode; elapsed_s?: number }
 
 export interface TileView {
   id: string;

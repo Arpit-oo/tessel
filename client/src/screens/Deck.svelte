@@ -6,7 +6,8 @@
   import { buzz } from '../lib/haptics';
   import { cellSize, layoutFor, type Viewport } from '../lib/layout';
   import type { ClientMsg, Snapshot, TileView } from '../lib/protocol';
-  import { splitSub, widgetHas, type GaugeMetric } from '../lib/widgets';
+  import { clockFaces } from '../lib/faces.svelte';
+  import { FACE_SWITCH, pressHas, type GaugeMetric } from '../lib/widgets';
 
   const HOLD_MS = 800;
 
@@ -54,6 +55,12 @@
       if (e.swipe === 'right' && snap.path.length > 0) send({ t: 'nav', cmd: 'back' });
       return;
     }
+    if (e.tile.endsWith(FACE_SWITCH)) {
+      // A clock card's clock/timer switch: this screen only, nothing goes to the host.
+      buzz('press');
+      clockFaces.toggle(e.tile.slice(0, -FACE_SWITCH.length));
+      return;
+    }
     const t = byId.get(e.tile);
     if (e.kind === 'tap' && t?.widget?.kind === 'gauge' && !t.has.tap) {
       buzz('press');
@@ -66,11 +73,9 @@
     flashes[e.tile] = (flashes[e.tile] ?? 0) + 1;
   }
 
-  /** Triggers for a press id: a tile, or a widget sub-target `"<tile>#next"` (tap only). */
+  /** Triggers for a press id: a tile, a widget sub-target `"<tile>#next"`, a clock's timer face. */
   function hasFor(id: string) {
-    const [tileId, sub] = splitSub(id);
-    const t = byId.get(tileId);
-    return t ? widgetHas(t, sub) : undefined;
+    return pressHas(id, (tileId) => byId.get(tileId));
   }
 
   const tracker = createPressTracker({
@@ -150,6 +155,7 @@
           {flashes}
           holdMs={HOLD_MS}
           {send}
+          deck
         />
       {/each}
     </div>

@@ -118,15 +118,43 @@ pub enum VisStyle { #[default] Bars, Mirror, Radial }
 #[serde(rename_all = "snake_case")]
 pub enum Metric { Cpu, Ram, Gpu, GpuTemp, Net }
 
+/// How a clock card draws the time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClockStyle {
+    /// LED dot grid (5×7 glyphs).
+    #[default]
+    DotMatrix,
+    /// Split-flap cards.
+    Flip,
+}
+
+/// What a timer card counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TimerMode {
+    /// Down from `minutes` to zero, then buzz.
+    #[default]
+    Countdown,
+    /// Up from zero until paused.
+    Stopwatch,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WidgetKind {
     NowPlaying,
-    FlipClock {
+    /// `kind = "clock"`; the old `kind = "flip_clock"` loads as `style = "flip"`.
+    Clock {
+        #[serde(default)]
+        style: ClockStyle,
         #[serde(default)]
         seconds: bool,
         #[serde(default = "d_true")]
         h24: bool,
+        /// Weekday and date under the time.
+        #[serde(default)]
+        date: bool,
     },
     Visualizer {
         #[serde(default)]
@@ -134,8 +162,19 @@ pub enum WidgetKind {
     },
     Volume,
     Gauge { metric: Metric },
-    Timer { minutes: u32 },
+    Timer {
+        /// Countdown length (ignored by a stopwatch).
+        #[serde(default = "d_timer_minutes")]
+        minutes: u32,
+        #[serde(default)]
+        mode: TimerMode,
+    },
 }
+
+fn d_timer_minutes() -> u32 { 25 }
+
+/// Name the clock widget had before it got styles; loads as a flip-style clock.
+const FLIP_CLOCK: &str = "flip_clock";
 
 /// Accepts `widget = "now_playing"` or `widget = { kind = "...", ... }`.
 /// Goes through `toml::Value` (not an untagged enum) so errors name the real cause.
@@ -144,15 +183,27 @@ fn de_widget<'de, D: Deserializer<'de>>(d: D) -> Result<Option<WidgetKind>, D::E
     match toml::Value::deserialize(d)? {
         toml::Value::String(n) => match n.as_str() {
             "now_playing" => Ok(Some(WidgetKind::NowPlaying)),
-            "flip_clock" => Ok(Some(WidgetKind::FlipClock { seconds: false, h24: true })),
+            "clock" | FLIP_CLOCK => Ok(Some(WidgetKind::Clock {
+                style: if n == FLIP_CLOCK { ClockStyle::Flip } else { ClockStyle::DotMatrix },
+                seconds: false,
+                h24: true,
+                date: false,
+            })),
             "visualizer" => Ok(Some(WidgetKind::Visualizer { style: VisStyle::Bars })),
             "volume" => Ok(Some(WidgetKind::Volume)),
-            "gauge" | "timer" => Err(D::Error::custom(format!(
+            "timer" => Ok(Some(WidgetKind::Timer { minutes: d_timer_minutes(), mode: TimerMode::Countdown })),
+            "gauge" => Err(D::Error::custom(format!(
                 "widget \"{n}\" needs parameters; use widget = {{ kind = \"{n}\", ... }}"
             ))),
             other => Err(D::Error::custom(format!("unknown widget kind \"{other}\""))),
         },
-        v @ toml::Value::Table(_) => WidgetKind::deserialize(v).map(Some).map_err(D::Error::custom),
+        toml::Value::Table(mut t) => {
+            if t.get("kind").and_then(toml::Value::as_str) == Some(FLIP_CLOCK) {
+                t.insert("kind".into(), "clock".into());
+                t.entry("style").or_insert_with(|| "flip".into());
+            }
+            WidgetKind::deserialize(toml::Value::Table(t)).map(Some).map_err(D::Error::custom)
+        }
         _ => Err(D::Error::custom("widget must be a string or a table with `kind`")),
     }
 }
