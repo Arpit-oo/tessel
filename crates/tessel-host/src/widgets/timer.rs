@@ -274,6 +274,23 @@ impl Timers {
         done
     }
 
+    /// Drop the timers whose key `keep` refuses (their tile left the config), saving if any
+    /// went. Returns how many went.
+    pub fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|k, _| keep(k));
+        let gone = before - self.entries.len();
+        if gone > 0 {
+            self.save();
+        }
+        gone
+    }
+
+    /// The keys of the stored timers (tests and pruning).
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.entries.keys().map(String::as_str)
+    }
+
     pub fn any_running(&self) -> bool {
         self.entries.values().any(Entry::running)
     }

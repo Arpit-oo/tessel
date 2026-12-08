@@ -69,16 +69,19 @@ export const FONT: Font = {
   },
 };
 
-const g3 = (...rows: number[]): Glyph => ({ w: 3, rows });
+const g4 = (...rows: number[]): Glyph => ({ w: 4, rows });
 
-/** 3×5 font for small marks beside the big digits (AM/PM). */
+/**
+ * 5-row font for small marks beside the big digits (AM/PM). A and P are 4 wide so their bowls
+ * read at small pitch; M is 5 wide so its middle stroke shows (a 3-wide M reads as H).
+ */
 export const MINI: Font = {
   h: 5,
   glyphs: {
-    A: g3(0b010, 0b101, 0b111, 0b101, 0b101),
-    P: g3(0b110, 0b101, 0b110, 0b100, 0b100),
-    M: g3(0b101, 0b111, 0b111, 0b101, 0b101),
-    ' ': g3(0, 0, 0, 0, 0),
+    A: g4(0b0110, 0b1001, 0b1111, 0b1001, 0b1001),
+    P: g4(0b1110, 0b1001, 0b1110, 0b1000, 0b1000),
+    M: { w: 5, rows: [0b10001, 0b11011, 0b10101, 0b10001, 0b10001] },
+    ' ': g4(0, 0, 0, 0, 0),
   },
 };
 
@@ -144,10 +147,13 @@ export class FrameBuilder {
     return Math.max(0, cx - x - 1);
   }
 
-  /** A row of `len` dots, the first `lit` of them on at `level` and the last one brighter. */
-  bar(x: number, y: number, len: number, lit: number, level: number): void {
+  /**
+   * A row of `len` dots: the whole track faintly at `track`, the first `lit` of them on at
+   * `level`, so a single lit dot still reads as the start of a bar.
+   */
+  bar(x: number, y: number, len: number, lit: number, level: number, track: number): void {
     const n = Math.min(len, Math.max(0, Math.floor(lit)));
-    for (let i = 0; i < n; i++) this.dot(x + i, y, i === n - 1 ? Math.min(1, level * 1.9) : level);
+    for (let i = 0; i < len; i++) this.dot(x + i, y, i < n ? level : track);
   }
 
   build(): Frame {
@@ -162,8 +168,10 @@ export function frameText(text: string, font: Font, level = 1): Frame {
   return b.build();
 }
 
-/** Brightness of bar dots next to the digits. */
-const BAR_LEVEL = 0.45;
+/** Brightness of lit bar dots next to the digits. */
+export const BAR_LEVEL = 0.5;
+/** Brightness of the bar's track: above the unlit field, well below the lit dots. */
+export const BAR_TRACK = 0.26;
 /** Blank rows between stacked lines, and above a bar. */
 const LINE_GAP = 2;
 
@@ -192,7 +200,7 @@ function compose(o: {
   const b = new FrameBuilder(cols, rows);
   lines.forEach((l, i) => b.text(Math.floor((textW - textWidth(l, FONT)) / 2), i * (FONT.h + LINE_GAP), l, FONT, o.level));
   if (o.mini) b.text(stacked ? Math.floor((cols - miniW) / 2) : textW + 1, miniY, o.mini, MINI, o.level * 0.75);
-  if (o.bar != null) b.bar(0, barY, textW, o.bar * textW, BAR_LEVEL * o.level);
+  if (o.bar != null) b.bar(0, barY, textW, o.bar * textW, BAR_LEVEL * o.level, BAR_TRACK * o.level);
   return b.build();
 }
 
@@ -204,7 +212,9 @@ export interface ClockTime { h: number; m: number; s: number }
  * leading zero and puts AM/PM in small dots beside (or under) the time.
  */
 export function clockFrame(t: ClockTime, o: { seconds: boolean; h24: boolean; shape: Shape; level?: number }): Frame {
-  const h = o.h24 ? pad2(t.h) : String(t.h % 12 || 12).padStart(2, ' ');
+  // In a row a blank keeps the width steady from 9:59 to 10:00; stacked, the bare hour centres.
+  const h12 = String(t.h % 12 || 12);
+  const h = o.h24 ? pad2(t.h) : o.shape === 'row' ? h12.padStart(2, ' ') : h12;
   const lines = [h, pad2(t.m), ...(o.seconds ? [pad2(t.s)] : [])];
   return compose({
     lines,
@@ -568,6 +578,47 @@ function dotColors(light: boolean) {
   };
 }
 
+/** The bit of `MediaQueryList` [watchDpr] uses. */
+export interface ResolutionQuery {
+  addEventListener(type: 'change', fn: () => void): void;
+  removeEventListener(type: 'change', fn: () => void): void;
+}
+
+/**
+ * Call `onChange(dpr)` whenever the device pixel ratio changes with no CSS resize (the window
+ * moved to a monitor of another scale, or browser zoom). A resolution query matches one ratio
+ * only, so each change re-registers for the new one. Returns the unsubscribe.
+ */
+export function watchDpr(
+  win: { devicePixelRatio: number; matchMedia?(q: string): ResolutionQuery },
+  onChange: (dpr: number) => void,
+): () => void {
+  let mq: ResolutionQuery | undefined;
+  const listen = () => {
+    mq = win.matchMedia?.(`(resolution: ${win.devicePixelRatio || 1}dppx)`);
+    mq?.addEventListener('change', fire);
+  };
+  function fire() {
+    mq?.removeEventListener('change', fire);
+    onChange(win.devicePixelRatio || 1);
+    listen();
+  }
+  listen();
+  return () => mq?.removeEventListener('change', fire);
+}
+
+/**
+ * Whether attribute changes may have changed the colours `el` resolves: one on <html> (theme,
+ * tier) or on an element that contains `el` (a card's own accent). Anything else (the rest of
+ * the page) can't, so the display doesn't re-read styles for it.
+ */
+export function stylesMayChange(records: readonly { target: unknown }[], el: { contains?: unknown }, root: unknown): boolean {
+  return records.some((r) => {
+    const t = r.target as { contains?(n: unknown): boolean };
+    return t === root || (typeof t.contains === 'function' && t.contains(el));
+  });
+}
+
 export interface DotDisplay {
   /** Show the best fitting of these frames (same content, different layouts). */
   show(frames: readonly Frame[]): void;
@@ -609,7 +660,11 @@ export function dotDisplay(canvas: HTMLCanvasElement): DotDisplay {
     animate: () => !reduce?.matches,
   });
 
-  /** Re-read the colours if the computed ones changed (theme, per-card accent, tier). */
+  /**
+   * Re-read the colours if the computed ones changed (theme, per-card accent, tier). Runs at
+   * start and when an attribute that can change them changes, never per frame or per tick: each
+   * read forces a style recalc.
+   */
   function restyle(force = false) {
     const light = root.dataset.scheme === 'light';
     const css = dotColors(light);
@@ -635,17 +690,26 @@ export function dotDisplay(canvas: HTMLCanvasElement): DotDisplay {
     if (frames.length && cssW > 0 && cssH > 0) engine.set(pickFrame(frames, cssW, cssH));
   }
 
-  const ro = new ResizeObserver(() => {
+  function resize() {
     cssW = canvas.clientWidth;
     cssH = canvas.clientHeight;
     painter.size(cssW, cssH, window.devicePixelRatio || 1);
     pick();
     engine.repaint();
-  });
+  }
+  const ro = new ResizeObserver(resize);
   ro.observe(canvas);
+  const unwatchDpr = watchDpr(window, resize);
 
-  const mo = new MutationObserver(() => restyle());
-  mo.observe(root, { attributes: true, attributeFilter: ['style', 'data-tier', 'data-scheme'] });
+  // Theme and tier live on <html>; a card's accent on the card. Both are inline styles or data
+  // attributes, so attribute changes on the canvas's ancestors cover every colour source.
+  let pending = false;
+  const mo = new MutationObserver((records) => {
+    if (pending || !stylesMayChange(records, canvas, root)) return;
+    pending = true;
+    queueMicrotask(() => { pending = false; restyle(); });
+  });
+  mo.observe(root, { attributes: true, subtree: true, attributeFilter: ['style', 'class', 'data-tier', 'data-scheme'] });
 
   const onVisible = () => {
     if (!document.hidden && dirty) {
@@ -660,12 +724,12 @@ export function dotDisplay(canvas: HTMLCanvasElement): DotDisplay {
   return {
     show(f) {
       frames = f;
-      restyle();
       pick();
     },
     destroy() {
       ro.disconnect();
       mo.disconnect();
+      unwatchDpr();
       document.removeEventListener('visibilitychange', onVisible);
       if (raf) cancelAnimationFrame(raf);
       for (const el of Object.values(probes)) el.remove();

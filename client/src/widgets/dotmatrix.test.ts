@@ -7,11 +7,15 @@ import {
   frameText,
   FrameBuilder,
   MINI,
+  BAR_LEVEL,
+  BAR_TRACK,
   pickFrame,
   timerFrame,
   TRANSITION_MS,
   textWidth,
   type Frame,
+  stylesMayChange,
+  watchDpr,
 } from './DotMatrix';
 
 /** Lit dots of a frame as text rows (`#` lit, `+` partly lit, `.` off). */
@@ -75,7 +79,7 @@ describe('clock and timer frames', () => {
     expect(row.rows).toBe(9);
     // 30 s of 60 → half the bar lit (dimmer than the digits).
     const bar = row.level.slice(8 * 25, 9 * 25);
-    const lit = [...bar].filter((v) => v > 0).length;
+    const lit = [...bar].filter((v) => v > BAR_TRACK + 1e-6).length;
     expect(lit).toBeGreaterThanOrEqual(12);
     expect(lit).toBeLessThanOrEqual(13);
     expect(Math.max(...bar)).toBeLessThan(1);
@@ -92,6 +96,46 @@ describe('clock and timer frames', () => {
     const pm = clockFrame({ h: 21, m: 5, s: 0 }, { seconds: false, h24: false, shape: 'row' });
     expect(pm.cols).toBe(25 + 1 + textWidth('PM', MINI));
     expect(show(pm)[0].slice(0, 5)).toBe('.....');
+  });
+
+  it('seconds_bar_has_a_faint_track', () => {
+    // Early in the minute the bar is one lit dot on a full faint track, never stray dots.
+    const f = clockFrame({ h: 9, m: 5, s: 2 }, { seconds: false, h24: true, shape: 'row' });
+    const bar = [...f.level.slice((f.rows - 1) * f.cols, f.rows * f.cols)];
+    expect(bar).toHaveLength(25);
+    expect(bar.every((v) => v > 0)).toBe(true);
+    expect(bar.filter((v) => v > BAR_TRACK + 1e-6)).toEqual([expect.closeTo(BAR_LEVEL)]);
+    expect(bar.slice(1).every((v) => Math.abs(v - BAR_TRACK) < 1e-6)).toBe(true);
+    // No boosted head dot: every lit dot is the same level.
+    const half = clockFrame({ h: 9, m: 5, s: 29 }, { seconds: false, h24: true, shape: 'row' });
+    const lit = [...half.level.slice((half.rows - 1) * half.cols)].filter((v) => v > BAR_TRACK + 1e-6);
+    expect(new Set(lit.map((v) => v.toFixed(4))).size).toBe(1);
+    // The timer bar has the same track.
+    const t = timerFrame({ mode: 'countdown', remaining_s: 1, total_s: 300, running: true, elapsed_s: 0 }, { shape: 'row' });
+    expect([...t.level.slice((t.rows - 1) * t.cols)].every((v) => v > 0)).toBe(true);
+  });
+
+  it('twelve_hour_stack_centres_the_hour', () => {
+    const f = clockFrame({ h: 19, m: 44, s: 0 }, { seconds: false, h24: false, shape: 'stack' });
+    const rows = show(f);
+    // The lone "7" sits centred over the 11-wide minutes: 3 columns of margin each side.
+    expect(f.cols).toBe(11);
+    expect(rows.slice(0, 7)).toEqual(show(frameText('7', FONT)).map((r) => '...' + r + '...'));
+    // A row keeps a blank so 9:59 → 10:00 doesn't shift the colon.
+    const row = clockFrame({ h: 19, m: 44, s: 0 }, { seconds: false, h24: false, shape: 'row' });
+    expect(show(row)[0].slice(0, 6)).toBe('......');
+  });
+
+  it('mini_m_is_not_h', () => {
+    // A 3-wide M reads as H; the M's middle stroke needs its own columns.
+    const m = MINI.glyphs.M;
+    expect(m.w).toBe(5);
+    expect(m.rows[1] & 0b01010).toBe(0b01010);
+    expect(m.rows[2] & 0b00100).toBe(0b00100);
+    // P's bowl closes on the right and its stem has no foot (not F).
+    const p = MINI.glyphs.P;
+    expect(p.rows[1] & 1).toBe(1);
+    expect(p.rows[2]).not.toBe(p.rows[0] | 1);
   });
 
   it('pick_frame_takes_the_biggest_dots', () => {
@@ -192,5 +236,47 @@ describe('dot engine', () => {
     b.dot(-1, 0, 1);
     b.dot(1, 1, 0.5);
     expect(show(b.build())).toEqual(['...', '.+.']);
+  });
+});
+
+describe('display upkeep', () => {
+  it('dpr_change_resizes_and_rewatches', () => {
+    // A fake matchMedia: one query per ratio, fired by hand.
+    const listeners = new Map<string, Set<() => void>>();
+    const win = {
+      devicePixelRatio: 1,
+      matchMedia(q: string) {
+        const set = listeners.get(q) ?? new Set();
+        listeners.set(q, set);
+        return {
+          addEventListener: (_: 'change', fn: () => void) => set.add(fn),
+          removeEventListener: (_: 'change', fn: () => void) => set.delete(fn),
+        };
+      },
+    };
+    const seen: number[] = [];
+    const stop = watchDpr(win, (d) => seen.push(d));
+    expect(listeners.get('(resolution: 1dppx)')?.size).toBe(1);
+    // Window moves to a 1.5× monitor: the 1× query flips.
+    win.devicePixelRatio = 1.5;
+    for (const fn of [...listeners.get('(resolution: 1dppx)')!]) fn();
+    expect(seen).toEqual([1.5]);
+    expect(listeners.get('(resolution: 1dppx)')?.size).toBe(0);
+    expect(listeners.get('(resolution: 1.5dppx)')?.size).toBe(1);
+    stop();
+    expect(listeners.get('(resolution: 1.5dppx)')?.size).toBe(0);
+    // No matchMedia (old WebView): nothing to watch, no crash.
+    expect(() => watchDpr({ devicePixelRatio: 2 }, () => {})()).not.toThrow();
+  });
+
+  it('restyles_only_for_its_own_ancestors', () => {
+    const canvas = {};
+    const root = { contains: () => true };
+    const card = { contains: (n: unknown) => n === canvas };
+    const other = { contains: () => false };
+    expect(stylesMayChange([{ target: root }], canvas, root)).toBe(true);
+    expect(stylesMayChange([{ target: card }], canvas, root)).toBe(true);
+    expect(stylesMayChange([{ target: other }, { target: other }], canvas, root)).toBe(false);
+    expect(stylesMayChange([], canvas, root)).toBe(false);
   });
 });

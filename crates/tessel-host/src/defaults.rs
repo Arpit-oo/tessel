@@ -19,6 +19,7 @@ const HOME: &str = r##"name = "Home"
 grid = { cols = 5, rows = 3 }
 
 [[tile]]
+id = "clock"
 pos = [0, 0]
 span = [2, 1]
 widget = { kind = "clock", style = "dot_matrix", seconds = false, h24 = true }

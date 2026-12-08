@@ -22,6 +22,25 @@ pub fn tile_key_at(t: &Tile, prefix: &str, index: usize) -> String {
     }
 }
 
+/// Every tile key in `cfg`: shared and device-only pages, folders included. A key is the same
+/// whichever device sees the page, so one set covers all devices.
+pub fn all_tile_keys(cfg: &Config) -> std::collections::HashSet<String> {
+    fn walk(tiles: &[Tile], prefix: &str, out: &mut std::collections::HashSet<String>) {
+        for (i, t) in tiles.iter().enumerate() {
+            out.insert(tile_key_at(t, prefix, i));
+            if let Some(f) = &t.folder {
+                walk(&f.tiles, &format!("{prefix}/{}", f.id), out);
+            }
+        }
+    }
+    let mut out = std::collections::HashSet::new();
+    let pages = cfg.profiles.iter().chain(cfg.device_profiles.values().flatten());
+    for (key, p) in pages {
+        walk(&p.tiles, key, &mut out);
+    }
+    out
+}
+
 /// One level of a profile: the root or a folder.
 #[derive(Debug, Clone, Copy)]
 pub struct Level<'a> {

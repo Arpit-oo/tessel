@@ -183,5 +183,11 @@ describe('visible widgets', () => {
     const clock = { ...tile({ kind: 'clock', style: 'dot_matrix', seconds: false, h24: true, date: false }), id: 'c' };
     expect(visibleWidgets({ ...base, shown: [clock, gauge] })).toEqual(['c', 'g']);
     expect(visibleWidgets({ ...base, shown: [clock, gauge], timerFaces: new Set(['c', 'g']) })).toEqual(['c#timer', 'g']);
+    // Keyed by the card's id, not its place: moved to another cell it still shows its face.
+    const keyed = { ...clock, id: 'home/clock', key: 'clock', pos: [0, 0] as [number, number] };
+    const moved = { ...keyed, pos: [3, 1] as [number, number] };
+    const faces = new Set(['home/clock']);
+    expect(visibleWidgets({ ...base, shown: [keyed], timerFaces: faces })).toEqual(['home/clock#timer']);
+    expect(visibleWidgets({ ...base, shown: [moved], timerFaces: faces })).toEqual(['home/clock#timer']);
   });
 });

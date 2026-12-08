@@ -189,6 +189,7 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
     }
     let (config, err) = tessel_host::reload::load_initial(&dir);
     let state = AppState::new(dir.clone(), config, tessel_host::embed::client_dir_override())?;
+    let config_ok = err.is_none();
     *state.last_error.lock().unwrap() = err;
     if let Some(d) = &state.client_dir {
         tracing::info!("serving the client from {}", d.display());
@@ -197,6 +198,10 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().thread_name("tessel-rt").build()?;
     let reload_watch = {
         let _rt = rt.enter();
+        if config_ok {
+            // Timers of tiles removed while the host was off (never against the empty stand-in).
+            state.widgets.prune_timers(&state.config.load().config);
+        }
         tessel_host::actions::ActionRunner::install(&state, Arc::new(tessel_host::actions::RealBackend::new()?));
         tessel_host::widgets::install_real(&state);
         tessel_host::context_watch::spawn(state.clone());

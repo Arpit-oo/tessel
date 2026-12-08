@@ -310,6 +310,26 @@ impl Manager {
         self.inner.reconcile();
     }
 
+    /// Forget timers whose tile is no longer in `cfg` (moved without an `id`, or deleted), so an
+    /// orphaned stopwatch can't keep the tick running and an orphaned countdown can't buzz.
+    /// A clock face's timer (`"<tile>#timer"`) goes with its clock tile.
+    pub fn prune_timers(&self, cfg: &Config) {
+        let keys = tessel_core::layout::all_tile_keys(cfg);
+        let gone = self.inner.timers.lock().unwrap().as_mut().map_or(0, |t| {
+            t.retain(|k| keys.contains(k.strip_suffix(CLOCK_FACE).unwrap_or(k)))
+        });
+        if gone > 0 {
+            tracing::info!("dropped {gone} timer(s) of tiles no longer in the config");
+            self.inner.timer_last.lock().unwrap().retain(|k, _| keys.contains(k.strip_suffix(CLOCK_FACE).unwrap_or(k)));
+            self.inner.reconcile();
+        }
+    }
+
+    /// Whether the 1 Hz timer task runs (tests): only while some timer runs.
+    pub fn timers_ticking(&self) -> bool {
+        self.inner.timer_task.lock().unwrap().is_some()
+    }
+
     /// Replace the wall clock timers use (tests).
     pub fn set_clock(&self, clock: Clock) {
         *self.inner.clock.lock().unwrap() = Some(clock);
@@ -592,8 +612,9 @@ impl Inner {
         }
         self.reconcile_viz(shown.contains("visualizer"));
         let running = self.timers.lock().unwrap().as_ref().is_some_and(Timers::any_running);
+        // Only a running timer changes by itself; a shown idle one is sent when shown or pressed.
         let mut task = self.timer_task.lock().unwrap();
-        if running || shown.contains("timer") {
+        if running {
             if task.is_none() {
                 *task = Some(tokio::spawn(run_timers(Arc::downgrade(self))).abort_handle());
             }
@@ -753,8 +774,8 @@ async fn run_timers(inner: Weak<Inner>) {
         for (tile, tc) in shown {
             inner.push_timer(&tile, tc);
         }
-        if !finished.is_empty() {
-            inner.reconcile(); // stop ticking if nothing runs and nothing is shown
+        if !inner.timers.lock().unwrap().as_ref().is_some_and(Timers::any_running) {
+            inner.reconcile(); // nothing runs any more: stop ticking
         }
     }
 }

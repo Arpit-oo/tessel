@@ -116,6 +116,16 @@ fn old_profile_loads_unchanged() {
 }
 
 #[test]
+fn all_tile_keys_cover_pages_and_folders() {
+    let c = load(&[("tessel.toml", GLOBAL), ("profiles/home.toml", HOME)]).unwrap();
+    let keys = layout::all_tile_keys(&c);
+    for k in ["home/0,0", "home/1,1", "home/apps/0,0", "home/apps/1,0", "home/4,2"] {
+        assert!(keys.contains(k), "{k} missing from {keys:?}");
+    }
+    assert!(!keys.contains("home/3,0"));
+}
+
+#[test]
 fn tile_ids_use_id_when_set() {
     let body = "[[tile]]\nid = \"build\"\npos = [1, 0]\nlabel = \"Build\"\n[[tile]]\npos = [0, 0]\n";
     let c = load(&[("profiles/p.toml", &page(body))]).unwrap();

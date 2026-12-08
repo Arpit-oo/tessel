@@ -151,6 +151,28 @@ fn timer_survives_restart() {
 }
 
 #[test]
+fn pre_stopwatch_timers_file_loads() {
+    // timers.toml as written before the stopwatch: only total/remaining/ends_at.
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("timers.toml");
+    std::fs::write(&path, "[\"home/a\"]
+total_s = 300
+remaining_s = 120
+
+[\"home/b\"]
+total_s = 60
+remaining_s = 60
+ends_at_ms = 1030000
+").unwrap();
+    let t = Timers::load(&path);
+    let a = t.state("home/a", 5, 0);
+    assert_eq!((a.remaining_s, a.total_s, a.running, a.mode), (120, 300, false, TimerMode::Countdown));
+    let b = t.state("home/b", 1, 1_000_000);
+    assert_eq!((b.remaining_s, b.running), (30, true));
+    assert!(t.any_running());
+}
+
+#[test]
 fn timer_finishes_and_resets() {
     let d = tempfile::tempdir().unwrap();
     let mut t = Timers::load(&d.path().join("timers.toml"));
@@ -629,6 +651,97 @@ async fn clock_card_timer_face() {
     assert_eq!(st.widgets.press(&a, "home/2,0", Some("m5"), PressKind::Tap), WidgetPress::Ignored);
     // The clock tile itself stays a plain tile.
     assert_eq!(st.widgets.press(&a, "home/2,1", None, PressKind::Tap), WidgetPress::NotWidget);
+}
+
+#[tokio::test(start_paused = true)]
+async fn timer_tick_runs_only_while_a_timer_runs() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let clock = Arc::new(AtomicU64::new(1_000_000));
+    let c = clock.clone();
+    st.widgets.set_clock(Arc::new(move || c.load(Ordering::SeqCst)));
+    let (a, mut rx) = session(&st);
+    let (tile, face) = ("home/1,0", "home/2,1#timer");
+
+    // Shown but idle: sent once, no 1 Hz task.
+    st.widgets.visible(&a, &[tile.into(), face.into()]);
+    assert!(!st.widgets.timers_ticking(), "an idle timer on screen must not tick");
+
+    // Running: ticks. Paused: stops.
+    st.widgets.press(&a, tile, None, PressKind::Tap);
+    assert!(st.widgets.timers_ticking());
+    st.widgets.press(&a, tile, None, PressKind::Tap);
+    assert!(!st.widgets.timers_ticking(), "paused: no tick");
+
+    // A stopwatch with no card on screen keeps time, then reset stops the tick.
+    st.widgets.press(&a, face, Some("sw"), PressKind::Tap);
+    st.widgets.press(&a, face, None, PressKind::Tap);
+    st.widgets.visible(&a, &[]);
+    assert!(st.widgets.timers_ticking(), "a running stopwatch keeps time while hidden");
+    st.widgets.visible(&a, &[face.into()]);
+    st.widgets.press(&a, face, None, PressKind::Long);
+    assert!(!st.widgets.timers_ticking(), "reset: no tick");
+
+    // A countdown that finishes stops the tick by itself.
+    st.widgets.press(&a, tile, None, PressKind::Long);
+    st.widgets.press(&a, tile, None, PressKind::Tap);
+    assert!(st.widgets.timers_ticking());
+    clock.fetch_add(61_000, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    tokio::task::yield_now().await;
+    assert!(!st.widgets.timers_ticking(), "finished: no tick");
+    assert!(drain(&mut rx).iter().any(|m| m["t"] == "haptic" && m["pattern"] == "finish"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn orphaned_timers_are_pruned_on_reload() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let clock = Arc::new(AtomicU64::new(1_000_000));
+    let c = clock.clone();
+    st.widgets.set_clock(Arc::new(move || c.load(Ordering::SeqCst)));
+    let (a, _rx) = session(&st);
+    // A running stopwatch on the clock face, a running countdown on the timer tile.
+    let face = "home/2,1#timer";
+    st.widgets.visible(&a, &[face.into(), "home/1,0".into()]);
+    st.widgets.press(&a, face, Some("sw"), PressKind::Tap);
+    st.widgets.press(&a, face, None, PressKind::Tap);
+    st.widgets.press(&a, "home/1,0", None, PressKind::Tap);
+    assert!(st.widgets.timers_ticking());
+
+    // The clock moves (it has no id, so its key changes) and the timer tile is deleted.
+    let moved = HOME.replace("pos = [2, 1]
+widget = \"clock\"", "pos = [3, 1]
+widget = \"clock\"")
+        .replace("[[tile]]
+pos = [1, 0]
+widget = { kind = \"timer\", minutes = 1 }
+
+", "");
+    assert_ne!(moved, HOME);
+    std::fs::write(d.path().join("profiles/home.toml"), &moved).unwrap();
+    tessel_host::reload::reload_now(&st);
+    assert!(!st.widgets.timers_ticking(), "orphans can't keep the tick alive");
+    let left = Timers::load(&d.path().join("timers.toml"));
+    assert_eq!(left.keys().count(), 0, "orphans are gone from timers.toml too");
+
+    // A tile with an id keeps its timer when it moves.
+    let keyed = moved.replace("pos = [3, 1]
+widget = \"clock\"", "id = \"clk\"
+pos = [3, 1]
+widget = \"clock\"");
+    std::fs::write(d.path().join("profiles/home.toml"), &keyed).unwrap();
+    tessel_host::reload::reload_now(&st);
+    st.widgets.visible(&a, &["home/clk#timer".into()]);
+    st.widgets.press(&a, "home/clk#timer", None, PressKind::Tap);
+    let at_new_pos = keyed.replace("pos = [3, 1]
+widget = \"clock\"", "pos = [2, 1]
+widget = \"clock\"");
+    std::fs::write(d.path().join("profiles/home.toml"), &at_new_pos).unwrap();
+    tessel_host::reload::reload_now(&st);
+    assert!(st.widgets.timers_ticking(), "a keyed card keeps its running timer when moved");
+    let left = Timers::load(&d.path().join("timers.toml"));
+    assert_eq!(left.keys().collect::<Vec<_>>(), vec!["home/clk#timer"]);
 }
 
 // ---------------------------------------------------------------- real OS (read-only)

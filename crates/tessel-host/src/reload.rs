@@ -56,6 +56,7 @@ pub fn reload_now(st: &AppState) {
         Ok(cfg) => {
             let had_error = st.last_error.lock().unwrap().take().is_some();
             if had_error || st.config.load().config != cfg {
+                st.widgets.prune_timers(&cfg);
                 let rev = st.store_config(cfg);
                 tracing::info!("config reloaded (rev {rev})");
                 st.refresh_all();

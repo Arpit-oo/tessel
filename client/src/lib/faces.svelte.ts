@@ -1,6 +1,9 @@
 /**
  * Which clock cards show their timer face instead of the time (the small switch on the card).
- * A property of this screen, not the config: kept in localStorage, by tile id.
+ * A property of this screen, not the config: kept in localStorage, by tile id. A tile id is the
+ * card's TOML `id` (`"home/clock"`) whenever it has one, which every card the editor adds or moves
+ * does and the shipped clock does; so moving a card keeps its face. Only a hand-written card with
+ * no `id` is known by its position, and the host forgets that face's timer once it moves.
  */
 import { SvelteSet } from 'svelte/reactivity';
 
