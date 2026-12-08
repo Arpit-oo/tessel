@@ -79,6 +79,12 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
 /// after the edit (the client's next edit may use it before the new snapshot arrives). On error
 /// nothing is written.
 pub fn apply(st: &AppState, device: &DeviceId, rev: u64, op: EditOp) -> Result<u64, String> {
+    apply_as(st, device, &st.device_name(device), rev, op)
+}
+
+/// [`apply`] with the device name the op works for given explicitly: the PC editor edits as
+/// [`crate::app::PC_EDITOR`] (history, undo) for the device it views (`name`; `""` = shared).
+pub fn apply_as(st: &AppState, device: &DeviceId, name: &str, rev: u64, op: EditOp) -> Result<u64, String> {
     let _g = lock();
     let mut files = Files::new(&st.config_dir);
     {
@@ -87,7 +93,7 @@ pub fn apply(st: &AppState, device: &DeviceId, rev: u64, op: EditOp) -> Result<u
             return Err(STALE.into());
         }
         let known = st.devices.names();
-        ops::run(&mut files, &cfg, &st.device_name(device), &known, &op)?;
+        ops::run(&mut files, &cfg, name, &known, &op)?;
     }
     let changes = files.into_changes();
     if changes.is_empty() {

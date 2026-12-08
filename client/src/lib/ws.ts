@@ -1,4 +1,5 @@
 /** Deck WebSocket: connect with the device token, reconnect with backoff, detect revoked tokens. */
+import { localWsUrl } from './desktop';
 import { apiUrl, displayHost, getHost, USB_HOST, wsUrl } from './host';
 import type { ClientMsg, ServerMsg } from './protocol';
 
@@ -44,6 +45,15 @@ async function tokenRejected(token: string): Promise<boolean> {
 }
 
 export function connectDeck(token: string, h: DeckHandlers): DeckSocket {
+  return connect(() => wsUrl(token), h, () => tokenRejected(token));
+}
+
+/** The PC editor's socket (loopback, no token: never "unauthorized"). */
+export function connectPcEditor(h: Omit<DeckHandlers, 'onUnauthorized'>): DeckSocket {
+  return connect(localWsUrl, { ...h, onUnauthorized: () => {} }, null);
+}
+
+function connect(url: () => string, h: DeckHandlers, rejected: (() => Promise<boolean>) | null): DeckSocket {
   let ws: WebSocket | null = null;
   let attempt = 0;
   let closed = false;
@@ -56,7 +66,7 @@ export function connectDeck(token: string, h: DeckHandlers): DeckSocket {
     if (closed) return;
     if (!quiet) h.onStatus(attempt === 0 ? 'connecting' : 'reconnecting');
     let opened = false;
-    const sock = new WebSocket(wsUrl(token));
+    const sock = new WebSocket(url());
     sock.binaryType = 'arraybuffer';
     ws = sock;
     sock.onopen = () => { opened = true; attempt = 0; h.onStatus('open'); };
@@ -73,7 +83,7 @@ export function connectDeck(token: string, h: DeckHandlers): DeckSocket {
       if (ws === sock) ws = null;
       if (closed || intentional.has(sock)) return; // no pill, no backoff for our own close
       h.onStatus('reconnecting');
-      if (!opened && (await tokenRejected(token))) {
+      if (!opened && rejected && (await rejected())) {
         if (!closed) { closed = true; h.onUnauthorized(); }
         return;
       }

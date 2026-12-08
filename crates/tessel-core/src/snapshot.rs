@@ -3,7 +3,7 @@ use crate::layout::{level, portrait_slots, tile_key_at, Level};
 use crate::nav::{NavState, Screen};
 use crate::theme::{preset_wallpaper, resolve_theme, Theme};
 use crate::wallpaper::{resolve_wallpaper, Orientation, Wallpaper, WallpaperLayer};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -123,6 +123,22 @@ pub struct PageInfo {
     pub shared: bool,
 }
 
+/// A device's screen in CSS pixels (as it last reported it) and its pixel ratio.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Viewport {
+    pub w: u32,
+    pub h: u32,
+    pub dpr: f32,
+}
+
+/// A paired device as the PC editor's device picker lists it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DeviceView {
+    pub name: String,
+    /// Its last reported screen; `None` until it has connected once since this was added.
+    pub viewport: Option<Viewport>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Snapshot {
     /// Resolved for this device.
@@ -156,6 +172,9 @@ pub struct Snapshot {
     /// Wall clock at build time; ignored by `==` so it never forces a re-broadcast.
     pub server_time_ms: u64,
     pub overrides: Overrides,
+    /// Paired devices, for the PC editor only (set by the host; absent for devices).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub devices: Option<Vec<DeviceView>>,
 }
 
 impl PartialEq for Snapshot {
@@ -168,6 +187,7 @@ impl PartialEq for Snapshot {
             && self.path == o.path && self.locked == o.locked && self.screen == o.screen
             && self.banners == o.banners && self.agents_badge == o.agents_badge
             && self.can_undo == o.can_undo && self.overrides == o.overrides
+            && self.devices == o.devices
     }
 }
 
@@ -331,5 +351,6 @@ pub fn build_snapshot(
         can_undo: false,
         server_time_ms: now_ms(),
         overrides,
+        devices: None,
     }
 }

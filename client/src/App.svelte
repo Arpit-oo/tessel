@@ -13,11 +13,12 @@
   import Wallpaper from './components/Wallpaper.svelte';
   import { emptyOverlay, type LookOverlay } from './lib/customise';
   import { Editor } from './lib/edit';
+  import { isTyping } from './lib/desktop';
   import { buzz } from './lib/haptics';
   import { clearHost, getHost, isApp, mediaUrl } from './lib/host';
   import { createIdleTimer } from './lib/idle';
   import { hostClock, ingestBinary, live } from './lib/live.svelte';
-  import { layoutFor, orientationOf } from './lib/layout';
+  import { layoutFor, levelTiles, orientationOf } from './lib/layout';
   import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, Theme, TileView, Wallpaper as WallpaperT } from './lib/protocol';
   import { loadPerfMode, QualityGovernor, type PerfMode, type Tier } from './lib/quality';
   import { keepEqual } from './lib/stable';
@@ -28,6 +29,7 @@
   import { connectDeck, TOKEN_KEY, type ConnStatus, type DeckSocket } from './lib/ws';
 
   const TOAST_MS = 6000;
+  const VIEWPORT_SETTLE_MS = 800;
 
   /** A `#pair=` link pairs again; in the app a token is useless without the host it belongs to. */
   function savedToken(): string | null {
@@ -164,6 +166,18 @@
   });
   const orientation = $derived(orientationOf(viewport));
 
+  // Tell the host this screen's size (on connect and after a resize settles), so the PC editor
+  // can preview this device. Not while typing: the on-screen keyboard shrinks the window.
+  $effect(() => {
+    if (status !== 'open') return;
+    const { width, height } = viewport;
+    const t = setTimeout(() => {
+      if (isTyping(document.activeElement)) return;
+      send({ t: 'viewport', w: Math.round(width), h: Math.round(height), dpr: window.devicePixelRatio || 1 });
+    }, VIEWPORT_SETTLE_MS);
+    return () => clearTimeout(t);
+  });
+
   /** Before the first snapshot (pairing, connecting): today's look. */
   const NO_WALLPAPER: WallpaperT = {
     kind: 'none', live: 'aurora', color: '#0b0b10', gradient: [], angle: 155, image: null,
@@ -216,13 +230,6 @@
     root.setAttribute('data-wall', wallpaper.kind);
   });
 
-  /** Every tile of the current level: placed in either orientation, or not placed at all. */
-  function levelTiles(s: Snapshot): TileView[] {
-    const seen = new Map<string, TileView>();
-    for (const t of [...s.tiles, ...(s.portrait?.tiles ?? []), ...s.unplaced.landscape, ...s.unplaced.portrait])
-      if (!seen.has(t.id)) seen.set(t.id, t);
-    return [...seen.values()];
-  }
   /**
    * Album art drives the look (wallpaper in either orientation, so it's ready on rotation, or
    * the accent): keep now-playing data coming.

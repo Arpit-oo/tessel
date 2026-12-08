@@ -20,7 +20,7 @@ struct SessionNav {
 impl NavSink for SessionNav {
     fn nav(&mut self, cmd: NavCmd) -> Result<(), String> {
         let cfg = self.st.config.load();
-        let device = self.st.device_name(&self.sess.device);
+        let device = self.st.session_device_name(&self.sess);
         let res = self.sess.nav.lock().unwrap().apply(cmd, &cfg, &device);
         if res.is_ok() {
             self.sess.mark_dirty();

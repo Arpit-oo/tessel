@@ -1,6 +1,8 @@
 <!--
   Edit-mode header: where you are (page, folder, orientation), who sees this page (All devices /
-  Only this tablet), grid size, Undo / Redo, Done. Replaces the top bar while editing.
+  Only this tablet), grid size, Undo / Redo, Done. Replaces the top bar while editing. In the PC
+  editor the orientation is a switch (`onorientation`), "this tablet" is the device being edited
+  (none: the shared view, where a page can't be made device-only) and there is no Done.
 -->
 <script lang="ts">
   import { ui } from '../lib/icons';
@@ -9,7 +11,10 @@
 
   const MAX_CELLS = 12;
 
-  let { pageName, path, orientation, scope, canShare = true, grid, canUndo, canRedo, busy, onscope, ongrid, onundo, onredo, oncustomise, ondone, oncrumb }: {
+  let {
+    pageName, path, orientation, scope, canShare = true, deviceLabel = 'this tablet', grid, canUndo, canRedo, busy,
+    onscope, ongrid, onundo, onredo, oncustomise, ondone, onorientation, oncrumb,
+  }: {
     pageName: string;
     /** Folder ids below the page. */
     path: string[];
@@ -17,6 +22,8 @@
     scope: Scope;
     /** A device-only page that was never shared has no shared version to go back to. */
     canShare?: boolean;
+    /** Who "Only …" means; `null` = no device (shared view): the page can't be made device-only. */
+    deviceLabel?: string | null;
     /** Grid of the layout being edited (this orientation). */
     grid: Grid;
     canUndo: boolean;
@@ -30,9 +37,14 @@
     onredo: () => void;
     /** Open the Customise sheet (theme, wallpaper, performance). */
     oncustomise: () => void;
-    ondone: () => void;
+    /** Leave edit mode; no Done button without it. */
+    ondone?: () => void;
+    /** Switch the orientation being edited; without it the orientation is a badge. */
+    onorientation?: (o: Orientation) => void;
     oncrumb: (depth: number) => void;
   } = $props();
+
+  const only = $derived(deviceLabel ? `Only ${deviceLabel}` : 'Only this device');
 </script>
 
 <header class="bar">
@@ -45,25 +57,44 @@
         <button class="crumb" class:current={i === path.length - 1} onclick={() => oncrumb(i + 1)}>{id}</button>
       {/each}
     </nav>
-    <span class="badge" title="You are editing the {orientation} layout">
-      <Icon node={orientation === 'landscape' ? ui.RectangleHorizontal : ui.RectangleVertical} size={15} />
-      {orientation === 'landscape' ? 'Landscape' : 'Portrait'}
-    </span>
+    {#if !onorientation}
+      <span class="badge" title="You are editing the {orientation} layout">
+        <Icon node={orientation === 'landscape' ? ui.RectangleHorizontal : ui.RectangleVertical} size={15} />
+        {orientation === 'landscape' ? 'Landscape' : 'Portrait'}
+      </span>
+    {/if}
   </div>
 
   <div class="tools">
+    {#if onorientation}
+      <div class="seg" role="radiogroup" aria-label="Layout to edit">
+        <button role="radio" aria-checked={orientation === 'landscape'} title="Edit the landscape layout" onclick={() => orientation !== 'landscape' && onorientation('landscape')}>
+          <Icon node={ui.RectangleHorizontal} size={17} />Landscape
+        </button>
+        <button role="radio" aria-checked={orientation === 'portrait'} title="Edit the portrait layout" onclick={() => orientation !== 'portrait' && onorientation('portrait')}>
+          <Icon node={ui.RectangleVertical} size={17} />Portrait
+        </button>
+      </div>
+    {/if}
+
     <div class="seg" role="radiogroup" aria-label="Who sees this page">
       <button
         role="radio"
         aria-checked={scope === 'shared'}
         disabled={!canShare}
-        title={canShare ? undefined : 'This page only exists on this tablet'}
+        title={canShare ? undefined : `This page only exists on ${deviceLabel ?? 'one device'}`}
         onclick={() => scope !== 'shared' && onscope('shared')}
       >
         <Icon node={ui.Globe} size={17} />All devices
       </button>
-      <button role="radio" aria-checked={scope === 'device'} onclick={() => scope !== 'device' && onscope('device')}>
-        <Icon node={ui.Tablet} size={17} />Only this tablet
+      <button
+        role="radio"
+        aria-checked={scope === 'device'}
+        disabled={!deviceLabel}
+        title={deviceLabel ? undefined : 'Pick a device to give it pages of its own'}
+        onclick={() => scope !== 'device' && onscope('device')}
+      >
+        <Icon node={ui.Tablet} size={17} /><span class="only">{only}</span>
       </button>
     </div>
 
@@ -87,7 +118,9 @@
 
     <button class="icon" aria-label="Customise" onclick={oncustomise}><Icon node={ui.Palette} size={20} /></button>
 
-    <button class="done" onclick={ondone}><Icon node={ui.Check} size={19} stroke={2.6} />Done</button>
+    {#if ondone}
+      <button class="done" onclick={ondone}><Icon node={ui.Check} size={19} stroke={2.6} />Done</button>
+    {/if}
   </div>
 </header>
 
@@ -163,6 +196,7 @@
     transition: background-color 220ms var(--ease-out), color 220ms var(--ease-out);
   }
   .seg button:disabled { opacity: 0.4; }
+  .only { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .seg button[aria-checked='true'] { color: var(--text); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-2); }
   .seg button[aria-checked='true'] :global(svg) { color: var(--accent-ink); }
 

@@ -15,6 +15,8 @@ const ACCENT: [u8; 3] = [0x7c, 0x5c, 0xff];
 
 /// What the tray needs to know.
 pub struct TrayConfig {
+    /// Loopback settings window (the editor in the browser), e.g. `http://127.0.0.1:7421/settings`.
+    pub settings_url: String,
     /// Loopback pair page, e.g. `http://127.0.0.1:7421/pair`.
     pub pair_url: String,
     pub config_dir: PathBuf,
@@ -105,17 +107,21 @@ fn install_hooks() {
 /// Show the tray icon and pump messages on this thread until Quit. `quit` must be the
 /// [`QuitHandle::current`] of this thread.
 pub fn run(cfg: TrayConfig, quit: QuitHandle) -> anyhow::Result<()> {
+    let settings = MenuItem::new("Settings…", true, None);
     let pair = MenuItem::new("Pair a device", true, None);
     let folder = MenuItem::new("Open config folder", true, None);
     let hooks = MenuItem::new("Install Claude hooks", true, None);
     let exit = MenuItem::new("Quit", true, None);
     let menu = Menu::new();
-    menu.append_items(&[&pair, &folder, &hooks, &PredefinedMenuItem::separator(), &exit])?;
-    let (pair_id, folder_id, hooks_id, exit_id) =
-        (pair.id().clone(), folder.id().clone(), hooks.id().clone(), exit.id().clone());
-    let TrayConfig { pair_url, config_dir } = cfg;
+    menu.append_items(&[&settings, &PredefinedMenuItem::separator(), &pair, &folder, &hooks, &PredefinedMenuItem::separator(), &exit])?;
+    let (settings_id, pair_id, folder_id, hooks_id, exit_id) =
+        (settings.id().clone(), pair.id().clone(), folder.id().clone(), hooks.id().clone(), exit.id().clone());
+    let TrayConfig { settings_url, pair_url, config_dir } = cfg;
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
-        if e.id == pair_id {
+        if e.id == settings_id {
+            // ShellExecuteW "open": the default browser.
+            open(&settings_url);
+        } else if e.id == pair_id {
             open(&pair_url);
         } else if e.id == folder_id {
             open(&config_dir.to_string_lossy());

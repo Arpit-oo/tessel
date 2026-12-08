@@ -7,13 +7,24 @@ use axum::extract::ws::{Message, WebSocket};
 use std::sync::Arc;
 use std::time::Duration;
 use tessel_core::config::Action;
-use tessel_core::{build_snapshot, Banner, tile_by_id, NavCmd, Screen, Snapshot};
+use tessel_core::{build_snapshot, tile_by_id, Banner, DeviceView, NavCmd, NavState, Screen, Snapshot, Viewport};
 
 /// Snapshot pushes are coalesced over this window.
 const SNAPSHOT_DEBOUNCE: Duration = Duration::from_millis(16);
 
-pub async fn run_session(st: Arc<AppState>, device: DeviceId, mut sock: WebSocket) {
-    let (sess, mut rx) = st.add_session(device);
+/// A paired device's session (LAN `/ws`, token checked).
+pub async fn run_session(st: Arc<AppState>, device: DeviceId, sock: WebSocket) {
+    let (sess, rx) = st.add_session(device);
+    run(st, sess, rx, sock).await
+}
+
+/// The PC settings window's session (loopback `/ws-local`).
+pub async fn run_pc_editor_session(st: Arc<AppState>, sock: WebSocket) {
+    let (sess, rx) = st.add_pc_editor_session();
+    run(st, sess, rx, sock).await
+}
+
+async fn run(st: Arc<AppState>, sess: Arc<Session>, mut rx: tokio::sync::mpsc::UnboundedReceiver<Out>, mut sock: WebSocket) {
     tracing::info!("device {} connected (session {})", sess.device.0, sess.id);
     let mut last: Option<Snapshot> = None;
     let liveness = *st.liveness.read().unwrap();
@@ -85,15 +96,43 @@ async fn send(sock: &mut WebSocket, out: Out) -> Result<(), axum::Error> {
 /// Current snapshot for a session, first repairing its nav state against the live config.
 fn snapshot_for(st: &AppState, sess: &Session) -> Snapshot {
     let cfg = st.config.load();
-    let fallback = st.start_profile(&sess.device);
-    let device = st.device_name(&sess.device);
+    let device = st.session_device_name(sess);
+    let fallback = st.start_profile_for(&device);
     let mut nav = sess.nav.lock().unwrap();
     nav.repair(&cfg, &device, &fallback);
     let banners: Vec<Banner> = st.last_error.lock().unwrap().iter().cloned().collect();
     // `cfg.rev` comes from the same load as `cfg`, so the pair is always consistent.
     let mut snap = build_snapshot(&cfg, &nav, &device, cfg.rev, &banners, st.agents.badge());
     snap.can_undo = crate::edit::can_undo(st, &sess.device);
+    if sess.pc_editor {
+        snap.devices = Some(device_views(st));
+    }
     snap
+}
+
+/// Paired devices by name (each name once, in pairing order) with their last viewport.
+fn device_views(st: &AppState) -> Vec<DeviceView> {
+    let mut out: Vec<DeviceView> = vec![];
+    for name in st.devices.names() {
+        if !out.iter().any(|d| d.name == name) {
+            out.push(DeviceView { viewport: st.devices.viewport_of(&name), name });
+        }
+    }
+    out
+}
+
+/// PC editor: view and edit as paired device `name` (`None` = shared), starting on its start page.
+fn view_as(st: &AppState, sess: &Session, name: Option<String>) {
+    if let Some(n) = &name {
+        if !st.devices.names().contains(n) {
+            sess.send(ServerMsg::banner("error", format!("No paired device is called \"{n}\"")));
+            return;
+        }
+    }
+    let start = st.start_profile_for(name.as_deref().unwrap_or(""));
+    *sess.view_as.lock().unwrap() = name;
+    *sess.nav.lock().unwrap() = NavState::new(start);
+    sess.mark_dirty();
 }
 
 fn handle_text(st: &AppState, sess: &Arc<Session>, text: &str) {
@@ -109,6 +148,10 @@ fn handle_text(st: &AppState, sess: &Arc<Session>, text: &str) {
             Ok(c) => navigate(st, sess, c),
             Err(e) => sess.send(ServerMsg::banner("error", e)),
         },
+        // The PC editor shows the deck to edit it: nothing on it ever runs from there.
+        ClientMsg::Press { .. } | ClientMsg::Slider { .. } if sess.pc_editor => {
+            tracing::debug!("PC editor: press/slider ignored (session {})", sess.id);
+        }
         ClientMsg::Press { tile, kind } => press(st, sess, &tile, kind),
         ClientMsg::Visible { widgets } => {
             *sess.visible.lock().unwrap() = widgets.clone();
@@ -121,7 +164,7 @@ fn handle_text(st: &AppState, sess: &Arc<Session>, text: &str) {
         }
         ClientMsg::Slider { tile, value } => st.widgets.slider(sess, &tile, value),
         ClientMsg::Edit { rev, op } => {
-            let res = crate::edit::apply(st, &sess.device, rev, op);
+            let res = crate::edit::apply_as(st, &sess.device, &st.session_device_name(sess), rev, op);
             edit_reply(st, sess, res);
         }
         ClientMsg::Undo => {
@@ -130,8 +173,24 @@ fn handle_text(st: &AppState, sess: &Arc<Session>, text: &str) {
         }
         ClientMsg::Processes { open: true, sort } => st.procs.open(sess, sort),
         ClientMsg::Processes { open: false, .. } => st.procs.close(sess.id),
-        // Every WebSocket session belongs to a paired device (the token was checked on upgrade).
-        ClientMsg::Kill { pid, name } => crate::procs::request_kill(sess.clone(), st.device_name(&sess.device), pid, name),
+        // Every WebSocket session belongs to a paired device (the token was checked on upgrade)
+        // or is the PC editor (loopback only); both may end a task from the Processes sheet.
+        ClientMsg::Kill { pid, name } => {
+            let who = if sess.pc_editor { crate::app::PC_EDITOR.to_string() } else { st.device_name(&sess.device) };
+            crate::procs::request_kill(sess.clone(), who, pid, name)
+        }
+        ClientMsg::AsDevice { name } if sess.pc_editor => view_as(st, sess, name),
+        ClientMsg::AsDevice { .. } => tracing::warn!("device {}: as_device ignored", sess.device.0),
+        ClientMsg::Viewport { .. } if sess.pc_editor => {}
+        ClientMsg::Viewport { w, h, dpr } => {
+            let name = st.device_name(&sess.device);
+            let vp = Viewport { w: w.min(16_384), h: h.min(16_384), dpr: if dpr.is_finite() { dpr.clamp(0.25, 8.0) } else { 1.0 } };
+            match st.devices.set_viewport(&name, vp) {
+                Ok(true) => st.refresh_pc_editors(),
+                Ok(false) => {}
+                Err(e) => tracing::warn!("could not store the viewport of {name:?}: {e}"),
+            }
+        }
     }
 }
 
@@ -180,7 +239,7 @@ pub(crate) fn action_nav(a: &Action) -> Option<Result<NavCmd, String>> {
 
 pub(crate) fn navigate(st: &AppState, sess: &Session, cmd: NavCmd) {
     let cfg = st.config.load();
-    let res = sess.nav.lock().unwrap().apply(cmd, &cfg, &st.device_name(&sess.device));
+    let res = sess.nav.lock().unwrap().apply(cmd, &cfg, &st.session_device_name(sess));
     match res {
         Ok(()) => sess.mark_dirty(),
         Err(e) => sess.send(ServerMsg::banner("error", e)),
@@ -204,7 +263,7 @@ fn press(st: &AppState, sess: &Session, tile_id: &str, kind: PressKind) {
     }
     let action = {
         let cfg = st.config.load();
-        let device = st.device_name(&sess.device);
+        let device = st.session_device_name(sess);
         let nav = sess.nav.lock().unwrap();
         let Some(tile) = tile_by_id(&cfg, &device, &nav, tile_id) else {
             tracing::debug!("device {}: press on unknown tile {tile_id}", sess.device.0);

@@ -294,7 +294,7 @@ impl Manager {
         let Some(st) = self.inner.app() else { return };
         let views: Vec<View> = {
             let cfg = st.config.load();
-            let device = st.device_name(&sess.device);
+            let device = st.session_device_name(sess);
             let nav = sess.nav.lock().unwrap();
             tiles
                 .iter()
@@ -382,7 +382,7 @@ impl Manager {
         let Some(st) = self.inner.app() else { return WidgetPress::NotWidget };
         let widget = {
             let cfg = st.config.load();
-            let device = st.device_name(&sess.device);
+            let device = st.session_device_name(sess);
             let nav = sess.nav.lock().unwrap();
             match tile_by_id(&cfg, &device, &nav, tile).and_then(|t| t.widget.clone()) {
                 Some(w) => w,

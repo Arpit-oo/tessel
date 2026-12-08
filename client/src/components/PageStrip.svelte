@@ -1,6 +1,6 @@
 <!--
   Edit-mode page switcher: tap a page to go there; the current page has Rename and Delete; "+"
-  adds a page (name, and whether only this tablet gets it).
+  adds a page (name, and whether only this tablet gets it). `vertical`: a list (PC editor sidebar).
 -->
 <script lang="ts">
   import { ui } from '../lib/icons';
@@ -8,8 +8,11 @@
   import Icon from './Icon.svelte';
   import Sheet from './Sheet.svelte';
 
-  let { pages, current, onswitch, onadd, onrename, ondelete }: {
+  let { pages, current, deviceLabel = 'this tablet', vertical = false, onswitch, onadd, onrename, ondelete }: {
     pages: PageInfo[];
+    /** Who "Only …" means; `null` (PC editor, shared view): new pages are for all devices. */
+    deviceLabel?: string | null;
+    vertical?: boolean;
     /** Key of the page on screen. */
     current: string;
     onswitch: (key: string) => void;
@@ -54,7 +57,7 @@
     if (!n) { error = 'A page needs a name'; return; }
     busy = true;
     error = null;
-    const err = mine.mode === 'add' ? await onadd(n, deviceOnly) : await onrename(mine.page.key, n);
+    const err = mine.mode === 'add' ? await onadd(n, deviceOnly && !!deviceLabel) : await onrename(mine.page.key, n);
     if (sheet !== mine) return;
     busy = false;
     error = err;
@@ -62,13 +65,13 @@
   }
 </script>
 
-<nav class="strip" aria-label="Pages">
+<nav class="strip" class:vertical aria-label="Pages">
   {#each pages as p (p.key)}
     {@const on = p.key === current}
     <div class="page" class:on>
       <button class="name" aria-current={on ? 'page' : undefined} onclick={() => !on && onswitch(p.key)}>
-        {#if p.scope === 'device'}<span class="dev" title="Only this tablet"><Icon node={ui.Tablet} size={13} /></span>{/if}
-        {p.name || p.key}
+        {#if p.scope === 'device'}<span class="dev" title="Only {deviceLabel ?? 'this device'}"><Icon node={ui.Tablet} size={13} /></span>{/if}
+        <span class="label">{p.name || p.key}</span>
       </button>
       {#if on}
         <button class="mini" aria-label="Rename page" onclick={() => openRename(p)}><Icon node={ui.PenLine} size={16} /></button>
@@ -85,13 +88,13 @@
       <span class="k">Name</span>
       <input bind:this={input} bind:value={name} maxlength="40" placeholder="Games, Stream, Work…" autocomplete="off" />
     </label>
-    {#if sheet?.mode === 'add'}
+    {#if sheet?.mode === 'add' && deviceLabel}
       <div class="row">
         <div>
-          <span class="t">Only this tablet</span>
-          <span class="s">{deviceOnly ? 'Only this tablet gets the page. Your other devices won’t see it.' : 'Every paired device gets the page.'}</span>
+          <span class="t">Only {deviceLabel}</span>
+          <span class="s">{deviceOnly ? `Only ${deviceLabel} gets the page. Your other devices won’t see it.` : 'Every paired device gets the page.'}</span>
         </div>
-        <button type="button" class="switch" role="switch" aria-checked={deviceOnly} aria-label="Only this tablet" onclick={() => (deviceOnly = !deviceOnly)}>
+        <button type="button" class="switch" role="switch" aria-checked={deviceOnly} aria-label="Only {deviceLabel}" onclick={() => (deviceOnly = !deviceOnly)}>
           <span class="knob"></span>
         </button>
       </div>
@@ -124,6 +127,30 @@
     box-shadow: inset 0 1px 0 var(--sheen);
   }
   .strip::-webkit-scrollbar { display: none; }
+  .label { overflow: hidden; text-overflow: ellipsis; }
+
+  /* PC editor sidebar: one page per row, the current one with its tools on the right. */
+  .strip.vertical {
+    height: auto;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 0;
+    overflow: visible;
+    background: none;
+    border: 0;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .vertical .page { height: 44px; padding: 0 4px 0 0; border-radius: 12px; }
+  .vertical .name { flex: 1; min-width: 0; height: 40px; font-size: 14px; border-radius: 10px; }
+  .vertical .page:not(.on):hover { background: var(--surface); }
+  .vertical .mini { width: 34px; height: 34px; border-radius: 9px; }
+  .vertical .mini:hover { color: var(--text); background: var(--surface-2); }
+  .vertical .mini.danger:hover { color: var(--danger); }
+  .vertical .add { height: 42px; margin-top: 6px; justify-content: center; font-size: 13.5px; }
+  .vertical .add:hover { background: var(--accent-soft); }
   .page {
     flex: none;
     display: flex;

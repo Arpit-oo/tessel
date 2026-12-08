@@ -108,7 +108,13 @@ export interface Snapshot {
   server_time_ms: number;
   /** Keys more specific layers set for this device (Customise: "This device overrides this"). */
   overrides: Overrides;
+  /** PC editor only: the paired devices it can view and edit as. */
+  devices?: DeviceInfo[];
 }
+/** A device's screen (CSS px) as it last reported it, and its pixel ratio. */
+export interface DeviceViewport { w: number; h: number; dpr: number }
+/** A paired device in the PC editor's picker. */
+export interface DeviceInfo { name: string; viewport: DeviceViewport | null }
 /** Wallpaper keys a layer sets per orientation (base keys plus that orientation's sub-table). */
 export interface OrientKeys { landscape: string[]; portrait: string[] }
 export interface Overrides {
@@ -201,4 +207,8 @@ export type ClientMsg =
    * End task on the process the row showed: `name` must still match what runs at `pid` (PIDs are
    * reused). Refused for protected processes; answered with a banner and a `kill_result`.
    */
-  | { t: 'kill'; pid: number; name: string };
+  | { t: 'kill'; pid: number; name: string }
+  /** PC editor: view and edit as this paired device (`null` = shared, no device layer). */
+  | { t: 'as_device'; name: string | null }
+  /** This device's screen (on connect and resize), for the PC editor's preview. */
+  | ({ t: 'viewport' } & DeviceViewport);

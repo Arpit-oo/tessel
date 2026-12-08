@@ -10,6 +10,14 @@ export const DEFAULT_PORT = 7420;
 /** USB mode: `adb reverse tcp:7420 tcp:7420` forwards the tablet's localhost to the PC. */
 export const USB_HOST = `http://localhost:${DEFAULT_PORT}`;
 
+/**
+ * The PC settings window: the client served by the host's loopback listener at `/settings`. It
+ * has no token; the loopback listener only lets local pages in, so its URLs carry none.
+ */
+export function isPcEditor(): boolean {
+  return typeof location !== 'undefined' && /^\/settings(\/|$)/.test(location.pathname ?? '');
+}
+
 /** Running inside the Tauri app's webview. */
 export function isApp(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -86,14 +94,17 @@ export function parsePairUrl(text: string): { host: string; code: string } | nul
 
 /** URL of an uploaded image (`<sha256>.<ext>` as stored in the config), with this device's token. */
 export function mediaUrl(file: string): string {
+  if (isPcEditor()) return `/media/${encodeURIComponent(file)}`;
   const token = localStorage.getItem(TOKEN_KEY) ?? '';
   return apiUrl(`/media/${encodeURIComponent(file)}?token=${encodeURIComponent(token)}`);
 }
 
 /** Upload an image (JPEG/PNG/WebP, up to 15 MB) and resolve to the stored file name for the config. */
 export async function uploadMedia(blob: Blob): Promise<string> {
-  const token = localStorage.getItem(TOKEN_KEY) ?? '';
-  const r = await fetch(apiUrl(`/api/media?token=${encodeURIComponent(token)}`), {
+  const url = isPcEditor()
+    ? '/api/media'
+    : apiUrl(`/api/media?token=${encodeURIComponent(localStorage.getItem(TOKEN_KEY) ?? '')}`);
+  const r = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': blob.type || 'application/octet-stream' },
     body: blob,

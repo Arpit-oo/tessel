@@ -1,5 +1,6 @@
 //! Wallpaper and card images: uploaded by a paired device, stored by content hash under
-//! `<config>/wallpapers`, served back only with a valid token.
+//! `<config>/wallpapers`, served back only with a valid token. The PC editor uses the same
+//! handlers on the loopback listener, where the loopback guard stands in for the token.
 use crate::app::AppState;
 use axum::{
     body::Body,
@@ -76,6 +77,15 @@ pub async fn upload(State(st): State<Shared>, Query(q): Query<TokenQuery>, req: 
     if !authorized(&st, &q) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    store(st, req).await
+}
+
+/// `POST /api/media` on the loopback listener (PC editor): as [`upload`], no token.
+pub async fn upload_local(State(st): State<Shared>, req: Request) -> Response {
+    store(st, req).await
+}
+
+async fn store(st: Shared, req: Request) -> Response {
     let Some(bytes) = read_limited(req.into_body()).await else {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     };
@@ -109,7 +119,16 @@ pub async fn serve(State(st): State<Shared>, Path(name): Path<String>, Query(q):
     if !authorized(&st, &q) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let Some(ext) = valid_name(&name) else {
+    send_file(&st, &name).await
+}
+
+/// `GET /media/<sha256>.<ext>` on the loopback listener (PC editor): as [`serve`], no token.
+pub async fn serve_local(State(st): State<Shared>, Path(name): Path<String>) -> Response {
+    send_file(&st, &name).await
+}
+
+async fn send_file(st: &AppState, name: &str) -> Response {
+    let Some(ext) = valid_name(name) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let mime = match ext {
@@ -117,7 +136,7 @@ pub async fn serve(State(st): State<Shared>, Path(name): Path<String>, Query(q):
         "png" => "image/png",
         _ => "image/webp",
     };
-    match tokio::fs::read(st.config_dir.join("wallpapers").join(&name)).await {
+    match tokio::fs::read(st.config_dir.join("wallpapers").join(name)).await {
         Ok(bytes) => Response::builder()
             .header(header::CONTENT_TYPE, mime)
             .header(header::CACHE_CONTROL, "private, max-age=31536000, immutable")

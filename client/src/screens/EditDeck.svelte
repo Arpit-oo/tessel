@@ -7,9 +7,14 @@
   Cards are absolutely placed with transforms so every change (drop, swap, a snapshot from another
   device) glides with the ease-out transition. A drop shows its result at once and keeps it until
   the host's answer: refused → it glides back; accepted → until the new snapshot is in.
+
+  `desktop` (PC settings window): a sidebar (the caller's device picker, then the pages), the bar,
+  and the board inside a device-shaped screen — the device's own size in CSS px, with its wallpaper
+  and top bar, scaled to fit. Pointer maths divide by that scale. A click selects a card;
+  double-click or right-click edits it; Delete / Enter / Esc and Ctrl+Z / Ctrl+Shift+Z work.
 -->
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, type Snippet } from 'svelte';
   import { cubicOut } from 'svelte/easing';
   import type { TransitionConfig } from 'svelte/transition';
   import EditBar from '../components/EditBar.svelte';
@@ -21,20 +26,41 @@
   import CardEditor from '../sheets/CardEditor.svelte';
   import { ops, targetOf, type CardRequest, type Editor, type EditResult } from '../lib/edit';
   import { canPlace, clampResize, dropPos, emptyCells, swapPartner, type Box, type Cell, type Fit } from '../lib/editgrid';
+  import { fitScale, isTyping, shortcutOf } from '../lib/desktop';
   import { buzz } from '../lib/haptics';
   import { ui } from '../lib/icons';
   import { cellSize, layoutFor, type Viewport } from '../lib/layout';
-  import type { ClientMsg, EditOp, PageInfo, Scope, Snapshot, TileView } from '../lib/protocol';
+  import type { ClientMsg, EditOp, Orientation, PageInfo, Scope, Snapshot, TileView } from '../lib/protocol';
 
-  let { snap, viewport, editor, edit, send, oncustomise, ondone }: {
+  /** The PC editor's frame around the board. */
+  export interface Desktop {
+    /** The device's screen, CSS px; the board is laid out at this size, then scaled to fit. */
+    frame: { w: number; h: number };
+    onorientation: (o: Orientation) => void;
+    /** Top of the sidebar (device picker), above the pages. */
+    sidebar: Snippet;
+    /** Bottom of the sidebar. */
+    sidefoot: Snippet;
+    /** Inside the screen, behind everything (the wallpaper). */
+    backdrop: Snippet;
+    /** The device's top bar above the grid (display only). */
+    topbar: Snippet;
+  }
+
+  let { snap, viewport, editor, edit, send, oncustomise, ondone, deviceLabel = 'this tablet', desktop = null }: {
     snap: Snapshot;
+    /** The screen the layout is for (decides the orientation): the window, or the PC preview. */
     viewport: Viewport;
     editor: Editor;
     /** Reactive mirror of the editor's state. */
     edit: { canUndo: boolean; canRedo: boolean; ready: boolean };
     send: (m: ClientMsg) => void;
     oncustomise: () => void;
-    ondone: () => void;
+    /** Leave edit mode (no Done button without it: the PC editor is always editing). */
+    ondone?: () => void;
+    /** Who "Only …" means; `null` = the PC editor's shared view (no device-only changes). */
+    deviceLabel?: string | null;
+    desktop?: Desktop | null;
   } = $props();
 
   /** Finger travel before a press on a card becomes a drag (less = a tap, which opens the card). */
@@ -59,6 +85,15 @@
 
   let boardEl: HTMLElement | undefined = $state();
   let trayEl: HTMLElement | undefined = $state();
+
+  // ── PC editor: the screen is scaled to fit its canvas; pointer deltas are divided by it. ──
+  let canvasW = $state(0);
+  let canvasH = $state(0);
+  const scale = $derived(desktop ? fitScale(desktop.frame, { w: canvasW, h: canvasH }) : 1);
+  /** A screen point in the board's own units, measured from the board's on-screen top-left. */
+  function local(p: Pt, b: Box): Pt {
+    return { x: b.left + (p.x - b.left) / scale, y: b.top + (p.y - b.top) / scale };
+  }
 
   // ── What is on screen: the snapshot, plus the last drop until the host has answered. ──
 
@@ -143,9 +178,10 @@
     return null;
   });
 
+  /** The board: on-screen top-left, size in its own (unscaled) units. */
   function box(): Box {
     const r = boardEl!.getBoundingClientRect();
-    return { left: r.left, top: r.top, width: r.width, height: r.height };
+    return { left: r.left, top: r.top, width: r.width / scale, height: r.height / scale };
   }
   function overTray(p: Pt): boolean {
     const r = trayEl?.getBoundingClientRect();
@@ -195,11 +231,12 @@
     const d = drag;
     if (e.pointerId !== pointer || !d) return;
     const p = { x: e.clientX, y: e.clientY };
-    const dx = p.x - d.start.x;
-    const dy = p.y - d.start.y;
+    const travel = Math.hypot(p.x - d.start.x, p.y - d.start.y);
+    const dx = (p.x - d.start.x) / scale;
+    const dy = (p.y - d.start.y) / scale;
     if (d.kind === 'move') {
       if (!d.live) {
-        if (Math.hypot(dx, dy) < DRAG_SLOP) return;
+        if (travel < DRAG_SLOP) return;
         d.live = true;
         buzz('tick');
       }
@@ -222,15 +259,16 @@
       d.span = span;
     } else {
       if (!d.live) {
-        if (Math.hypot(dx, dy) < DRAG_SLOP) return;
+        if (travel < DRAG_SLOP) return;
         d.live = true;
         buzz('tick');
       }
       d.at = p;
       const b = box();
       const sz = size(d.span);
-      const corner = { x: p.x - d.grab.x * sz.w, y: p.y - d.grab.y * sz.h };
-      const inside = p.x >= b.left - gap && p.x <= b.left + b.width + gap && p.y >= b.top - gap && p.y <= b.top + b.height + gap;
+      const lp = local(p, b);
+      const corner = { x: lp.x - d.grab.x * sz.w, y: lp.y - d.grab.y * sz.h };
+      const inside = lp.x >= b.left - gap && lp.x <= b.left + b.width + gap && lp.y >= b.top - gap && lp.y <= b.top + b.height + gap;
       const pos = inside ? dropPos(corner, b, grid, d.span, gap) : null;
       if (pos && (!d.pos || !same(pos, d.pos))) buzz('tick');
       d.pos = pos;
@@ -251,7 +289,9 @@
     if (d.kind === 'move') {
       if (!d.live) {
         drag = null;
-        openCardEditor({ mode: 'edit', id: d.id });
+        // On the PC a click selects (double-click or right-click edits); on the tablet a tap edits.
+        if (desktop) selected = d.id;
+        else openCardEditor({ mode: 'edit', id: d.id });
         return;
       }
       settle(d.id);
@@ -273,7 +313,8 @@
       const b = box();
       const sz = size(d.span);
       const cellAt = xy(d.pos);
-      arrivals[d.tile.id] = { x: d.at.x - d.grab.x * sz.w - (b.left + cellAt.x), y: d.at.y - d.grab.y * sz.h - (b.top + cellAt.y) };
+      const at = local(d.at, b);
+      arrivals[d.tile.id] = { x: at.x - d.grab.x * sz.w - (b.left + cellAt.x), y: at.y - d.grab.y * sz.h - (b.top + cellAt.y) };
       settle(d.tile.id);
       void commit(ops.place(target, d.tile.id, d.pos, d.span), { placed: [{ ...d.tile, pos: d.pos, span: d.span }] });
     }
@@ -304,8 +345,52 @@
     // Cards play their entrance once; after that, cards that appear (a renamed id, a card from the
     // tray) are simply there.
     calm = false;
+    selected = null;
     const t = setTimeout(() => (calm = true), 700);
     return () => clearTimeout(t);
+  });
+
+  // ── PC editor: the selected card and the keyboard. ──
+
+  let selected = $state<string | null>(null);
+  // A card that went away (deleted, or renamed by the host) is no longer selected.
+  $effect(() => { if (selected && !placed.some((t) => t.id === selected)) selected = null; });
+
+  function editCard(id: string) {
+    selected = id;
+    openCardEditor({ mode: 'edit', id });
+  }
+
+  function askDeleteCard(id: string) {
+    const t = placed.find((x) => x.id === id);
+    if (!t || !edit.ready) return;
+    const name = t.label || (t.widget ? 'this widget' : 'this card');
+    ask({
+      title: `Delete “${name}”?`,
+      body: `Delete takes “${name}” off this page in every layout, landscape and portrait. To keep it for later, take it off this layout only: it waits in “Not placed”. Ctrl+Z brings it back either way.`,
+      choices: [
+        { label: 'Remove from this layout', danger: false, run: () => editor.sendEdit(ops.unplace(target, id), { quiet: true }) },
+        { label: 'Delete card', danger: true, run: () => editor.sendEdit(ops.deleteTile(target, id), { quiet: true }) },
+      ],
+    });
+  }
+
+  $effect(() => {
+    if (!desktop) return;
+    const onKey = (e: KeyboardEvent) => {
+      // A sheet (card editor, Customise, a confirm) has the keyboard while it is open.
+      if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
+      const cmd = shortcutOf(e, isTyping(e.target));
+      if (!cmd || drag) return;
+      e.preventDefault();
+      if (cmd === 'undo') { if (edit.canUndo) void editor.undo(); }
+      else if (cmd === 'redo') { if (edit.canRedo) void editor.redo(); }
+      else if (cmd === 'deselect') selected = null;
+      else if (selected && cmd === 'delete') askDeleteCard(selected);
+      else if (selected && cmd === 'edit') editCard(selected);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   });
 
   // ── Card editor: a tapped card or an empty "+" cell. ──
@@ -361,18 +446,21 @@
   /** This page's entry: whether a shared page by its key exists. */
   const page = $derived(snap.pages.find((p) => p.key === snap.profile));
 
+  const cap = (w: string | null) => (w ? w[0].toUpperCase() + w.slice(1) : '');
+
   function askScope(to: Scope) {
     const key = snap.profile;
+    if (!deviceLabel) return; // shared view: no device to give a copy to
     if (to === 'device')
       ask({
-        title: 'Only this tablet',
-        body: `Make “${pageName}” this tablet’s own copy? From now on, changes you make here stay on this tablet, and changes made on other devices won’t show up here.`,
-        choices: [{ label: 'Make a copy for this tablet', danger: false, run: () => editor.sendEdit(ops.forkPage(key), { quiet: true }) }],
+        title: `Only ${deviceLabel}`,
+        body: `Make “${pageName}” ${deviceLabel}’s own copy? From now on, changes made to it stay on ${deviceLabel}, and changes made for other devices won’t show up there.`,
+        choices: [{ label: `Make a copy for ${deviceLabel}`, danger: false, run: () => editor.sendEdit(ops.forkPage(key), { quiet: true }) }],
       });
     else
       ask({
         title: 'Back to all devices',
-        body: `Use the shared “${pageName}” again? This tablet’s own copy, and every change made in it, will be deleted.`,
+        body: `Use the shared “${pageName}” again? ${cap(deviceLabel)}’s own copy, and every change made in it, will be deleted.`,
         choices: [{ label: 'Use the shared page', danger: true, run: () => editor.sendEdit(ops.unforkPage(key), { quiet: true }) }],
       });
   }
@@ -394,7 +482,7 @@
       // This tablet's copy of a shared page: drop just the copy, or the page everywhere.
       ask({
         title: `Delete “${name}”?`,
-        body: `This tablet has its own copy of “${name}”, and the page is also shared with your other devices. Go back to the shared version to drop only this tablet’s copy, or delete the page everywhere.`,
+        body: `${cap(deviceLabel)} has its own copy of “${name}”, and the page is also shared with your other devices. Go back to the shared version to drop only ${deviceLabel}’s copy, or delete the page everywhere.`,
         choices: [
           { label: 'Back to shared version', danger: false, run: () => editor.sendEdit(ops.unforkPage(p.key), { quiet: true }) },
           deleteAll,
@@ -403,7 +491,7 @@
     else
       ask({
         title: 'Delete this page?',
-        body: `“${name}” is only on this tablet. It and all its cards will be deleted.`,
+        body: `“${name}” is only on ${deviceLabel}. It and all its cards will be deleted.`,
         choices: [{ label: 'Delete page', danger: true, run: () => editor.sendEdit(ops.deletePage(p.key), { quiet: true }) }],
       });
   }
@@ -436,111 +524,205 @@
   }
 </script>
 
-<div class="edit">
-  <EditBar
-    {pageName}
-    path={snap.path}
-    orientation={layout.orientation}
-    scope={snap.scope}
-    canShare={snap.scope === 'shared' || (page?.shared ?? true)}
-    grid={layout.grid}
-    canUndo={edit.canUndo && drag == null}
-    canRedo={edit.canRedo && drag == null}
-    busy={!edit.ready}
-    onscope={askScope}
-    ongrid={setGrid}
-    onundo={() => void editor.undo()}
-    onredo={() => void editor.redo()}
-    {oncustomise}
-    {ondone}
-    oncrumb={toCrumb}
-  />
+{#snippet boardView()}
+  {#key levelKey}
+    <div
+      class="board"
+      class:calm
+      class:holding={drag != null && (drag.kind === 'resize' || drag.live)}
+      bind:this={boardEl}
+      style:width="{boardW}px"
+      style:height="{boardH}px"
+      oncontextmenu={(e) => e.preventDefault()}
+      role="application"
+      aria-label="Edit {pageName}"
+    >
+      {#each cells as c (`${c[0]},${c[1]}`)}
+        {@const at = xy(c)}
+        <div class="cell" style:transform="translate({at.x}px, {at.y}px)" style:width="{cell.w}px" style:height="{cell.h}px"></div>
+      {/each}
+      {#each empty as c (`${c[0]},${c[1]}`)}
+        {@const at = xy(c)}
+        <button
+          class="plus"
+          aria-label="Add a card here"
+          style:transform="translate({at.x}px, {at.y}px)"
+          style:width="{cell.w}px"
+          style:height="{cell.h}px"
+          onclick={() => openCardEditor({ mode: 'new', pos: c })}
+        >
+          <span><Icon node={ui.Plus} size={20} stroke={2.2} /></span>
+        </button>
+      {/each}
 
-  <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
-    {#key levelKey}
-      <div
-        class="board"
-        class:calm
-        class:holding={drag != null && (drag.kind === 'resize' || drag.live)}
-        bind:this={boardEl}
-        style:width="{boardW}px"
-        style:height="{boardH}px"
-        oncontextmenu={(e) => e.preventDefault()}
-        role="application"
-        aria-label="Edit {pageName}"
-      >
-        {#each cells as c (`${c[0]},${c[1]}`)}
-          {@const at = xy(c)}
-          <div class="cell" style:transform="translate({at.x}px, {at.y}px)" style:width="{cell.w}px" style:height="{cell.h}px"></div>
-        {/each}
-        {#each empty as c (`${c[0]},${c[1]}`)}
-          {@const at = xy(c)}
-          <button
-            class="plus"
-            aria-label="Add a card here"
-            style:transform="translate({at.x}px, {at.y}px)"
-            style:width="{cell.w}px"
-            style:height="{cell.h}px"
-            onclick={() => openCardEditor({ mode: 'new', pos: c })}
-          >
-            <span><Icon node={ui.Plus} size={20} stroke={2.2} /></span>
+      {#if ghost}
+        {@const at = xy(ghost.pos)}
+        {@const sz = size(ghost.span)}
+        <div class="ghost {ghost.fit}" style:transform="translate({at.x}px, {at.y}px)" style:width="{sz.w}px" style:height="{sz.h}px"></div>
+      {/if}
+
+      {#each shown as tile, i (tile.id)}
+        {@const at = slotAt(tile)}
+        {@const sz = size(tile.span)}
+        {@const up = lifted(tile.id)}
+        <div
+          class="slot"
+          role="button"
+          tabindex="-1"
+          aria-label="{tile.label ?? tile.widget?.kind ?? 'Card'}: drag to move, {desktop ? 'double-click' : 'tap'} to edit"
+          class:lifted={up}
+          class:moving={up && drag?.kind === 'move'}
+          class:refused={up && drag?.kind === 'move' && drag.fit === 'blocked'}
+          class:settling={settling === tile.id}
+          class:selected={desktop != null && selected === tile.id}
+          style:transform="translate3d({at.x}px, {at.y}px, 0)"
+          style:width="{sz.w}px"
+          style:height="{sz.h}px"
+          onpointerdown={(e) => cardDown(e, tile)}
+          ondblclick={() => desktop && editCard(tile.id)}
+          oncontextmenu={() => desktop && edit.ready && editCard(tile.id)}
+          in:arrive={arrivals[tile.id]}
+        >
+          <div class="lift"><Tile {tile} index={i} send={noop} /></div>
+          <button class="handle" aria-label="Resize {tile.label ?? 'card'}" onpointerdown={(e) => handleDown(e, tile)}>
+            <span><Icon node={ui.MoveDiagonal2} size={14} stroke={2.4} /></span>
           </button>
-        {/each}
+        </div>
+      {/each}
+    </div>
+  {/key}
+{/snippet}
 
-        {#if ghost}
-          {@const at = xy(ghost.pos)}
-          {@const sz = size(ghost.span)}
-          <div class="ghost {ghost.fit}" style:transform="translate({at.x}px, {at.y}px)" style:width="{sz.w}px" style:height="{sz.h}px"></div>
-        {/if}
+{#if desktop}
+  {@const frame = desktop.frame}
+  <div class="edit desktop">
+    <aside class="side">
+      {@render desktop.sidebar()}
+      <section class="pages" aria-label="Pages">
+        <h3 class="side-h">Pages</h3>
+        <PageStrip
+          vertical
+          pages={snap.pages}
+          current={snap.profile}
+          {deviceLabel}
+          onswitch={(key) => nav({ profile: key })}
+          onadd={addPage}
+          onrename={renamePage}
+          ondelete={askDelete}
+        />
+      </section>
+      <div class="side-foot">{@render desktop.sidefoot()}</div>
+    </aside>
 
-        {#each shown as tile, i (tile.id)}
-          {@const at = slotAt(tile)}
-          {@const sz = size(tile.span)}
-          {@const up = lifted(tile.id)}
-          <div
-            class="slot"
-            role="button"
-            tabindex="-1"
-            aria-label="{tile.label ?? tile.widget?.kind ?? 'Card'}: drag to move, tap to edit"
-            class:lifted={up}
-            class:moving={up && drag?.kind === 'move'}
-            class:refused={up && drag?.kind === 'move' && drag.fit === 'blocked'}
-            class:settling={settling === tile.id}
-            style:transform="translate3d({at.x}px, {at.y}px, 0)"
-            style:width="{sz.w}px"
-            style:height="{sz.h}px"
-            onpointerdown={(e) => cardDown(e, tile)}
-            in:arrive={arrivals[tile.id]}
-          >
-            <div class="lift"><Tile {tile} index={i} send={noop} /></div>
-            <button class="handle" aria-label="Resize {tile.label ?? 'card'}" onpointerdown={(e) => handleDown(e, tile)}>
-              <span><Icon node={ui.MoveDiagonal2} size={14} stroke={2.4} /></span>
-            </button>
-          </div>
-        {/each}
-      </div>
-    {/key}
-  </div>
-
-  <div class="dock">
-    <PageStrip
-      pages={snap.pages}
-      current={snap.profile}
-      onswitch={(key) => nav({ profile: key })}
-      onadd={addPage}
-      onrename={renamePage}
-      ondelete={askDelete}
-    />
-    <div class="tray-wrap" bind:this={trayEl}>
-      <Tray
-        tiles={trayTiles}
-        dropping={drag?.kind === 'move' && drag.fit === 'tray'}
-        picked={drag?.kind === 'tray' && drag.live ? drag.tile.id : null}
-        onpickup={trayDown}
+    <main class="main">
+      <EditBar
+        {pageName}
+        path={snap.path}
+        orientation={layout.orientation}
+        scope={snap.scope}
+        canShare={snap.scope === 'shared' || (page?.shared ?? true)}
+        grid={layout.grid}
+        canUndo={edit.canUndo && drag == null}
+        canRedo={edit.canRedo && drag == null}
+        busy={!edit.ready}
+        onscope={askScope}
+        ongrid={setGrid}
+        onundo={() => void editor.undo()}
+        onredo={() => void editor.redo()}
+        {oncustomise}
+        {ondone}
+        {deviceLabel}
+        onorientation={desktop.onorientation}
+        oncrumb={toCrumb}
       />
+
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="canvas"
+        bind:clientWidth={canvasW}
+        bind:clientHeight={canvasH}
+        onpointerdown={(e) => { if (!(e.target as Element).closest('.slot')) selected = null; }}
+      >
+        <div class="device" class:portrait={frame.h > frame.w}>
+          <div class="glass" style:width="{frame.w * scale}px" style:height="{frame.h * scale}px">
+            <div class="screen" style:width="{frame.w}px" style:height="{frame.h}px" style:transform="scale({scale})">
+              {@render desktop.backdrop()}
+              <div class="shell">
+                <div class="chrome" inert>{@render desktop.topbar()}</div>
+                <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
+                  {@render boardView()}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="hints" aria-hidden="true">
+          <span><kbd>Drag</kbd> move</span>
+          <span><kbd>Corner</kbd> resize</span>
+          <span><kbd>Double-click</kbd> edit</span>
+          <span><kbd>Del</kbd> delete</span>
+          <span><kbd>Ctrl</kbd><kbd>Z</kbd> undo</span>
+        </div>
+        <div class="zoom" title="Fitted to the window">{frame.w} × {frame.h} · {Math.round(scale * 100)}%</div>
+      </div>
+
+      <div class="tray-wrap" bind:this={trayEl}>
+        <Tray
+          tiles={trayTiles}
+          dropping={drag?.kind === 'move' && drag.fit === 'tray'}
+          picked={drag?.kind === 'tray' && drag.live ? drag.tile.id : null}
+          onpickup={trayDown}
+        />
+      </div>
+    </main>
+  </div>
+{:else}
+  <div class="edit">
+    <EditBar
+      {pageName}
+      path={snap.path}
+      orientation={layout.orientation}
+      scope={snap.scope}
+      canShare={snap.scope === 'shared' || (page?.shared ?? true)}
+      grid={layout.grid}
+      canUndo={edit.canUndo && drag == null}
+      canRedo={edit.canRedo && drag == null}
+      busy={!edit.ready}
+      onscope={askScope}
+      ongrid={setGrid}
+      onundo={() => void editor.undo()}
+      onredo={() => void editor.redo()}
+      {oncustomise}
+      {ondone}
+      {deviceLabel}
+      oncrumb={toCrumb}
+    />
+
+    <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
+      {@render boardView()}
+    </div>
+
+    <div class="dock">
+      <PageStrip
+        pages={snap.pages}
+        current={snap.profile}
+        {deviceLabel}
+        onswitch={(key) => nav({ profile: key })}
+        onadd={addPage}
+        onrename={renamePage}
+        ondelete={askDelete}
+      />
+      <div class="tray-wrap" bind:this={trayEl}>
+        <Tray
+          tiles={trayTiles}
+          dropping={drag?.kind === 'move' && drag.fit === 'tray'}
+          picked={drag?.kind === 'tray' && drag.live ? drag.tile.id : null}
+          onpickup={trayDown}
+        />
+      </div>
     </div>
   </div>
-</div>
+{/if}
 
 {#if drag?.kind === 'tray' && drag.live}
   {@const sz = size(drag.span)}
@@ -549,7 +731,7 @@
     class:refused={drag.pos != null && drag.fit !== 'ok'}
     style:width="{sz.w}px"
     style:height="{sz.h}px"
-    style:transform="translate3d({drag.at.x - drag.grab.x * sz.w}px, {drag.at.y - drag.grab.y * sz.h}px, 0)"
+    style:transform="translate3d({drag.at.x - drag.grab.x * sz.w * scale}px, {drag.at.y - drag.grab.y * sz.h * scale}px, 0) scale({scale})"
   >
     <div class="lift"><Tile tile={{ ...drag.tile, pos: [0, 0], span: drag.span }} send={noop} /></div>
   </div>
@@ -711,6 +893,7 @@
     position: fixed;
     left: 0;
     top: 0;
+    transform-origin: 0 0;
     z-index: 30;
     pointer-events: none;
   }
@@ -744,4 +927,144 @@
   @keyframes dock-in { from { transform: translateY(12px); } }
   @keyframes ghost-in { from { opacity: 0; } }
   @keyframes float-in { from { transform: scale(0.9); } }
+
+  /* ── PC editor ─────────────────────────────────────────────────────────── */
+  .edit.desktop {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    gap: 0;
+  }
+  .side {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+    padding: 24px 18px 20px;
+    overflow-y: auto;
+    background: color-mix(in oklab, var(--bg) 82%, transparent);
+    -webkit-backdrop-filter: blur(24px) saturate(1.2);
+    backdrop-filter: blur(24px) saturate(1.2);
+    border-right: 1px solid var(--line);
+    scrollbar-width: thin;
+  }
+  .pages { display: flex; flex-direction: column; gap: 10px; }
+  .side-h {
+    margin: 0 0 2px;
+    padding: 0 6px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+  .side-foot { margin-top: auto; }
+
+  .main {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 18px 24px 20px;
+  }
+  .canvas {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    border-radius: 24px;
+    background:
+      radial-gradient(circle at 1px 1px, color-mix(in oklab, var(--text) 9%, transparent) 1px, transparent 1.6px) 0 0 / 22px 22px,
+      color-mix(in oklab, var(--bg) 70%, transparent);
+    border: 1px solid var(--line);
+  }
+  /* The device: a bezel around the screen, which is laid out at the device's own size and scaled. */
+  .device {
+    padding: 11px;
+    border-radius: 30px;
+    background: linear-gradient(160deg, #2a2a33, #111116 45%, #0a0a0d);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.12),
+      inset 0 0 0 1px rgb(255 255 255 / 0.04),
+      0 40px 90px -30px rgb(0 0 0 / 0.85),
+      0 12px 30px -12px rgb(0 0 0 / 0.6);
+    animation: device-in 420ms var(--ease-out) backwards;
+  }
+  .glass {
+    position: relative;
+    overflow: hidden;
+    border-radius: 20px;
+    background: var(--bg);
+  }
+  .screen {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
+    /* `transform` also makes this the box the wallpaper's fixed layer fills. */
+    isolation: isolate;
+  }
+  .screen .shell {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 14px 14px;
+  }
+  .chrome { flex: none; }
+  .hints {
+    position: absolute;
+    left: 18px;
+    bottom: 14px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--faint);
+    pointer-events: none;
+  }
+  .hints span { display: inline-flex; align-items: center; gap: 5px; }
+  kbd {
+    display: inline-grid;
+    place-items: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 6px;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+    background: var(--surface-2);
+    border: 1px solid var(--line-2);
+    box-shadow: 0 1px 0 var(--line-2);
+  }
+  .zoom {
+    position: absolute;
+    right: 18px;
+    bottom: 14px;
+    font-size: 12px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--faint);
+  }
+  .desktop .tray-wrap { flex: none; }
+
+  /* Mouse: hover shows what a click picks; the selected card keeps an accent ring. */
+  .desktop .slot:hover:not(.lifted) .lift { box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 55%, transparent); }
+  .desktop .slot.selected:not(.lifted) .lift {
+    box-shadow: 0 0 0 3px var(--accent), 0 0 34px -6px var(--accent-glow);
+  }
+  .desktop .handle { opacity: 0; }
+  .desktop .slot:hover .handle, .desktop .slot.selected .handle, .desktop .slot.lifted .handle { opacity: 1; }
+  .desktop .moving .handle { opacity: 0; }
+  .desktop .plus:hover span { color: var(--accent-ink); border-color: color-mix(in oklab, var(--accent) 50%, transparent); }
+
+  @keyframes device-in { from { transform: translateY(10px) scale(0.99); } }
 </style>

@@ -38,6 +38,7 @@ tray-icon = "0.28.0"
 mdns-sd = "0.22.1"
 if-addrs = "0.15"
 futures-util = "0.3.34"
+mime_guess = "2"
 
 [features]
 # Exposes RecordingBackend to integration tests.

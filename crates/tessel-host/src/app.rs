@@ -11,10 +11,19 @@ use std::time::{Duration, Instant};
 use tessel_core::{Banner, Config, NavState};
 use tokio::sync::{mpsc, Notify};
 
+/// Device id the PC editor's sessions use (its edit history and undo).
+pub const PC_EDITOR: &str = "pc-editor";
+
 /// One WebSocket connection. Two connections from the same device are two independent sessions.
 pub struct Session {
     pub id: u64,
     pub device: DeviceId,
+    /// The PC settings window (loopback `/ws-local`): edits as [`PC_EDITOR`], never runs tile
+    /// actions, is not a device that can answer permission cards.
+    pub pc_editor: bool,
+    /// PC editor: the paired device whose view it shows and edits; `None` = the shared view (no
+    /// device layer). Always `None` for a device's own session.
+    pub view_as: Mutex<Option<String>>,
     pub nav: Mutex<NavState>,
     /// Tile ids of widgets currently on screen (from the client's `Visible` message).
     pub visible: Mutex<Vec<String>>,
@@ -184,11 +193,11 @@ impl AppState {
         Ok(st)
     }
 
-    /// Sessions (any device) that sent a frame within the liveness window; a half-open socket
-    /// from a sleeping phone does not count.
+    /// Device sessions that sent a frame within the liveness window; a half-open socket from a
+    /// sleeping phone does not count, and neither does the PC editor (it shows no permission cards).
     pub fn live_session_count(&self) -> usize {
         let stale_after = self.liveness.read().unwrap().stale_after;
-        self.all_sessions().iter().filter(|s| s.is_live(stale_after)).count()
+        self.all_sessions().iter().filter(|s| !s.pc_editor && s.is_live(stale_after)).count()
     }
 
     pub fn set_handler(&self, h: Arc<dyn ClientHandler>) {
@@ -203,6 +212,16 @@ impl AppState {
     /// folder); empty if it is not registered.
     pub fn device_name(&self, device: &DeviceId) -> String {
         self.devices.name_of(device).unwrap_or_default()
+    }
+
+    /// The device name a session builds its view for and edits as: its own device's, or for the
+    /// PC editor the device it views as (`""` = shared).
+    pub fn session_device_name(&self, sess: &Session) -> String {
+        if sess.pc_editor {
+            sess.view_as.lock().unwrap().clone().unwrap_or_default()
+        } else {
+            self.device_name(&sess.device)
+        }
     }
 
     /// Current config revision. To pair it with a config, read both from one
@@ -221,11 +240,15 @@ impl AppState {
     /// `[devices."<name>"]` entry, else of `[devices.default]`, else `home`, else the first
     /// profile. Device-only pages count for that device.
     pub fn start_profile(&self, device: &DeviceId) -> String {
+        self.start_profile_for(&self.device_name(device))
+    }
+
+    /// [`AppState::start_profile`] for a device name (`""` = the shared view).
+    pub fn start_profile_for(&self, name: &str) -> String {
         let cfg = self.config.load();
-        let name = self.device_name(device);
         let devs = &cfg.global.devices;
-        let exists = |p: &str| tessel_core::profile_for(&cfg, &name, p).is_some();
-        let configured = [devs.get(&name), devs.get("default")]
+        let exists = |p: &str| tessel_core::profile_for(&cfg, name, p).is_some();
+        let configured = [devs.get(name), devs.get("default")]
             .into_iter()
             .flatten()
             .find_map(|d| d.start_profile.as_deref().filter(|p| !p.is_empty()))
@@ -237,7 +260,7 @@ impl AppState {
                 .profiles
                 .keys()
                 .next()
-                .or_else(|| cfg.device_profiles.get(&name).and_then(|m| m.keys().next()))
+                .or_else(|| cfg.device_profiles.get(name).and_then(|m| m.keys().next()))
                 .cloned()
                 .unwrap_or_default(),
         }
@@ -245,14 +268,27 @@ impl AppState {
 
     /// Register a new session and the receiver for its outbound frames.
     pub fn add_session(&self, device: DeviceId) -> (Arc<Session>, mpsc::UnboundedReceiver<Out>) {
-        let (tx, rx) = mpsc::unbounded_channel();
         let mut nav = NavState::new(self.start_profile(&device));
         if let Some(exe) = self.foreground.lock().unwrap().as_deref() {
             nav.follow_context(exe, &self.config.load(), &self.device_name(&device));
         }
+        self.insert_session(device, false, nav)
+    }
+
+    /// Register a PC editor session: starts on the shared view, and does not follow the
+    /// foreground app (that is the browser it runs in).
+    pub fn add_pc_editor_session(&self) -> (Arc<Session>, mpsc::UnboundedReceiver<Out>) {
+        let nav = NavState::new(self.start_profile_for(""));
+        self.insert_session(DeviceId(PC_EDITOR.into()), true, nav)
+    }
+
+    fn insert_session(&self, device: DeviceId, pc_editor: bool, nav: NavState) -> (Arc<Session>, mpsc::UnboundedReceiver<Out>) {
+        let (tx, rx) = mpsc::unbounded_channel();
         let s = Arc::new(Session {
             id: self.next_session.fetch_add(1, Ordering::Relaxed),
             device,
+            pc_editor,
+            view_as: Mutex::new(None),
             nav: Mutex::new(nav),
             visible: Mutex::new(vec![]),
             last_seen: Mutex::new(Instant::now()),
@@ -308,6 +344,13 @@ impl AppState {
             .into_iter()
             .filter(|s| s.visible.lock().unwrap().iter().any(|w| w == tile))
             .collect()
+    }
+
+    /// PC editor sessions rebuild their snapshot (the device list or a viewport changed).
+    pub fn refresh_pc_editors(&self) {
+        for s in self.all_sessions().iter().filter(|s| s.pc_editor) {
+            s.mark_dirty();
+        }
     }
 
     /// Every session rebuilds its snapshot (after a config change).

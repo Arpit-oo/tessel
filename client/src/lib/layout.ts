@@ -6,6 +6,14 @@
  */
 import type { Grid, LevelLayout, Orientation, Snapshot, TileView } from './protocol';
 
+/** Every tile of the current level: placed in either orientation, or not placed at all. */
+export function levelTiles(s: Pick<Snapshot, 'tiles' | 'portrait' | 'unplaced'>): TileView[] {
+  const seen = new Map<string, TileView>();
+  for (const t of [...s.tiles, ...(s.portrait?.tiles ?? []), ...s.unplaced.landscape, ...s.unplaced.portrait])
+    if (!seen.has(t.id)) seen.set(t.id, t);
+  return [...seen.values()];
+}
+
 export interface Layout {
   grid: Grid;
   tiles: TileView[];

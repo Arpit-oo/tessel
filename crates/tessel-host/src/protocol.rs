@@ -48,6 +48,12 @@ pub enum ClientMsg {
     /// processes, and when the PID now belongs to another process; answered with a banner and
     /// a `KillResult`.
     Kill { pid: u32, name: String },
+    /// PC editor only: build the view and edit as this paired device (`None` = shared, no device
+    /// layer). Ignored from a device.
+    AsDevice { name: Option<String> },
+    /// A device's screen size (CSS px) and pixel ratio, on connect and resize. Kept per device
+    /// name for the PC editor's preview. Ignored from the PC editor.
+    Viewport { w: u32, h: u32, dpr: f32 },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -127,6 +133,12 @@ mod tests {
         let m: ClientMsg = serde_json::from_str(r#"{"t":"kill","pid":1234,"name":"chrome.exe"}"#).unwrap();
         assert_eq!(m, ClientMsg::Kill { pid: 1234, name: "chrome.exe".into() });
         assert!(serde_json::from_str::<ClientMsg>(r#"{"t":"kill","pid":1234}"#).is_err(), "the name is required");
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"as_device","name":"Tab A8"}"#).unwrap();
+        assert_eq!(m, ClientMsg::AsDevice { name: Some("Tab A8".into()) });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"as_device","name":null}"#).unwrap();
+        assert_eq!(m, ClientMsg::AsDevice { name: None });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"viewport","w":1340,"h":800,"dpr":1.5}"#).unwrap();
+        assert_eq!(m, ClientMsg::Viewport { w: 1340, h: 800, dpr: 1.5 });
         let m: ClientMsg = serde_json::from_str(
             r#"{"t":"edit","rev":4,"op":{"op":"move","profile":"home","orientation":"portrait","folder":["apps"],"id":"home/apps/a","pos":[1,2]}}"#,
         )

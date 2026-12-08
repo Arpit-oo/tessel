@@ -146,9 +146,29 @@ async fn pair_page(st: Shared, lan_port: u16) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response()
 }
 
-/// Embedded static files on loopback (the pair page's font).
-async fn loopback_asset(axum::extract::Path(path): axum::extract::Path<String>) -> Response {
-    crate::embed::file(&format!("assets/{path}")).unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+/// Client assets on loopback (the pair page's font, the settings window's scripts and styles).
+async fn loopback_asset(State(st): State<Shared>, axum::extract::Path(path): axum::extract::Path<String>) -> Response {
+    crate::embed::client_file(st.client_dir.as_ref(), &format!("assets/{path}"))
+        .await
+        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+}
+
+/// The PC settings window: the client's `index.html` (it routes `/settings` to the desktop editor).
+async fn settings_page(State(st): State<Shared>) -> Response {
+    crate::embed::client_file(st.client_dir.as_ref(), "index.html")
+        .await
+        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+}
+
+/// The PC editor's WebSocket. No token: the loopback guard (peer, Host, Origin) is the gate.
+async fn ws_local(
+    State(st): State<Shared>,
+    ws: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
+) -> Response {
+    match ws {
+        Ok(ws) => ws.on_upgrade(move |sock| crate::ws::run_pc_editor_session(st, sock)),
+        Err(rej) => rej.into_response(),
+    }
 }
 
 /// Origins of the Tessel Android app's webview (Tauri v2: `http://tauri.localhost` with
@@ -177,6 +197,10 @@ pub fn lan_router(st: Shared) -> Router {
         // Unknown API paths are 404, not the client's SPA fallback.
         .route("/api/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
         .route("/hooks/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
+        // The settings window and its socket exist on loopback only.
+        .route("/settings", any(|| async { StatusCode::NOT_FOUND }))
+        .route("/settings/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
+        .route("/ws-local", any(|| async { StatusCode::NOT_FOUND }))
         .with_state(st.clone());
     crate::embed::with_client(r, st.client_dir.as_ref()).layer(app_cors())
 }
@@ -206,7 +230,8 @@ async fn hook_permission(State(st): State<Shared>, body: Bytes) -> Response {
     Json(DecisionResp { decision }).into_response()
 }
 
-/// Loopback-only routes on `port`; `lan_port` is the LAN listener's port (for the pair URL).
+/// Loopback-only routes on `port`; `lan_port` is the LAN listener's port (for the pair URL). Every
+/// route sits behind [`loopback_only`].
 pub fn loopback_router(st: Shared, port: u16, lan_port: u16) -> Router {
     Router::new()
         .route("/pair", get(move |State(st): State<Shared>| pair_page(st, lan_port)))
@@ -214,6 +239,10 @@ pub fn loopback_router(st: Shared, port: u16, lan_port: u16) -> Router {
         .route("/api/pair-code", get(pair_code))
         .route("/hooks/status", post(hook_status))
         .route("/hooks/permission", post(hook_permission))
+        .route("/settings", get(settings_page))
+        .route("/ws-local", get(ws_local))
+        .route("/api/media", post(crate::media::upload_local))
+        .route("/media/{name}", get(crate::media::serve_local))
         .with_state(st)
         .layer(middleware::from_fn_with_state(port, loopback_only))
 }
