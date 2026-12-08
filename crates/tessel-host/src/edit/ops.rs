@@ -67,7 +67,7 @@ pub(super) fn run(files: &mut Files, cfg: &Config, device: &str, op: &EditOp) ->
                 return Err("A page needs a name".into());
             }
             set_key(doc.as_table_mut(), "name", Value::from(name));
-            files.write(&rel, Some(doc.to_string()))
+            save(files, &rel, &doc)
         }
         DeletePage { profile } => delete_page(files, cfg, device, profile),
         ForkPage { profile } => {
@@ -106,7 +106,7 @@ pub(super) fn run(files: &mut Files, cfg: &Config, device: &str, op: &EditOp) ->
                 set_key(t, "preset", Value::from(p.as_str()));
             }
             apply_patch(t, patch)?;
-            files.write(GLOBAL_FILE, Some(doc.to_string()))
+            save(files, GLOBAL_FILE, &doc)
         }
         SetWallpaper { scope, profile, orientation, patch } => {
             let (rel, mut path, inline) = match scope {
@@ -123,7 +123,7 @@ pub(super) fn run(files: &mut Files, cfg: &Config, device: &str, op: &EditOp) ->
             }
             let mut doc = parse_doc(files, &rel)?;
             apply_patch(table_at(doc.as_item_mut(), &path, inline)?, patch)?;
-            files.write(&rel, Some(doc.to_string()))
+            save(files, &rel, &doc)
         }
     }
 }
@@ -180,6 +180,14 @@ fn page_file(files: &mut Files, device: &str, key: &str) -> Result<String, Strin
 /// The document at `rel` (empty if the file does not exist).
 fn parse_doc(files: &mut Files, rel: &str) -> Result<DocumentMut, String> {
     files.read(rel)?.unwrap_or_default().parse().map_err(|e| format!("{rel}: {e}"))
+}
+
+/// Write `doc` back to `rel` in the file's line-ending style (`toml_edit` emits `\n` only, so
+/// a CRLF file would otherwise change on every line).
+fn save(files: &mut Files, rel: &str, doc: &DocumentMut) -> Result<(), String> {
+    let crlf = files.read(rel)?.is_some_and(|t| t.contains("\r\n"));
+    let text = doc.to_string();
+    files.write(rel, Some(if crlf { text.replace("\r\n", "\n").replace('\n', "\r\n") } else { text }))
 }
 
 fn add_page(files: &mut Files, cfg: &Config, device: &str, name: &str, device_only: bool) -> Result<(), String> {
@@ -467,7 +475,7 @@ fn tile_op(
         lvl.ensure_portrait();
     }
     f(&mut lvl, t.orientation)?;
-    files.write(&rel, Some(doc.to_string()))
+    save(files, &rel, &doc)
 }
 
 /// The document table of the level at `folder` (folder ids from the page root).

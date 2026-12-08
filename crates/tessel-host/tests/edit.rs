@@ -126,6 +126,19 @@ fn edit_preserves_comments_and_folder_tables() {
 }
 
 #[test]
+fn edit_keeps_crlf_line_endings() {
+    let e = Env::new("basic");
+    let crlf = e.read("profiles/home.toml").replace('\n', "\r\n");
+    std::fs::write(e.path("profiles/home.toml"), &crlf).unwrap();
+    e.edit(json!({"op":"move","profile":"home","orientation":"landscape","id":"home/vol","pos":[0,1]})).unwrap();
+    assert_eq!(e.read("profiles/home.toml"), crlf.replacen("pos = [3, 0]", "pos = [0, 1]", 1));
+    e.edit(json!({"op":"move","profile":"home","orientation":"landscape","id":"home/0,0","pos":[1,1]})).unwrap();
+    let after = e.read("profiles/home.toml");
+    assert!(after.contains("# VS build\r\nid = \"build\"\r\n"), "{after:?}");
+    assert!(!after.replace("\r\n", "").contains('\n'), "only CRLF line endings: {after:?}");
+}
+
+#[test]
 fn portrait_edit_seeds_from_transpose() {
     let e = Env::new("basic");
     // The client addresses the id-less tile by its position id, as in the snapshot it saw.
