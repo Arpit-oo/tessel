@@ -497,6 +497,38 @@ fn undo_skips_unreadable_history_entry() {
 }
 
 #[test]
+fn history_entries_are_written_whole_and_unreadable_ones_kept() {
+    let e = Env::new("basic");
+    e.edit(json!({"op":"move","profile":"home","orientation":"landscape","id":"home/vol","pos":[0,1]})).unwrap();
+    let names = || -> Vec<String> {
+        let mut v: Vec<_> = std::fs::read_dir(e.path("history")).unwrap().map(|d| d.unwrap().file_name().into_string().unwrap()).collect();
+        v.sort();
+        v
+    };
+    // Written via temp file + rename: only the finished entry is left.
+    let after_edit = names();
+    assert_eq!(after_edit.len(), 1, "{after_edit:?}");
+    assert!(after_edit[0].ends_with(".json"), "{after_edit:?}");
+
+    // A newer entry mid-write (another session's temp file) is invisible and left alone.
+    let tmp = e.path("history").join(format!("99999999999999999998-{}.json.tmp", e.tab.0));
+    std::fs::write(&tmp, "{ \"device\": ").unwrap();
+    let (path, _) = edit::history::latest(&e.st.config_dir, &e.tab).unwrap();
+    assert!(path.ends_with(&after_edit[0]));
+    assert!(tmp.exists(), "a temp file is never deleted by a reader");
+
+    // A newer entry that can't be read (not a parse error) is not proof of damage: it is kept, and
+    // nothing older is offered past it.
+    let locked = e.path("history").join(format!("99999999999999999999-{}.json", e.tab.0));
+    std::fs::create_dir(&locked).unwrap();
+    assert!(!edit::can_undo(&e.st, &e.tab));
+    assert!(locked.exists(), "an unreadable entry is not deleted");
+    assert!(e.path("history").join(&after_edit[0]).exists());
+    std::fs::remove_dir(&locked).unwrap();
+    assert!(edit::can_undo(&e.st, &e.tab));
+}
+
+#[test]
 fn undo_that_fails_validation_is_dropped() {
     let e = Env::new("basic");
     e.edit(json!({"op":"add_page","name":"Extra","device_only":false})).unwrap();

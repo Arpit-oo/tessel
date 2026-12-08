@@ -56,7 +56,15 @@ pub fn record(config_dir: &Path, device: &DeviceId, op: &EditOp, files: Vec<File
     };
     std::fs::create_dir_all(dir(config_dir))?;
     let path = dir(config_dir).join(format!("{ts:020}-{}.json", device.0));
-    std::fs::write(&path, serde_json::to_string_pretty(&entry).expect("entry serializes"))?;
+    // Written aside and renamed in, so a reader without the edit lock (a snapshot's `has_entry`)
+    // only ever sees a complete entry. `entries` ignores the `.json.tmp` name.
+    let tmp = path.with_extension("json.tmp");
+    let written = std::fs::write(&tmp, serde_json::to_string_pretty(&entry).expect("entry serializes"))
+        .and_then(|()| std::fs::rename(&tmp, &path));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
     let all = entries(config_dir);
     for (_, _, old) in all.iter().take(all.len().saturating_sub(KEEP)) {
         let _ = std::fs::remove_file(old);
@@ -64,18 +72,26 @@ pub fn record(config_dir: &Path, device: &DeviceId, op: &EditOp, files: Vec<File
     Ok(())
 }
 
-/// The newest readable entry recorded by `device`, with its file path. Entries that cannot be
-/// read or parsed are deleted (and logged) on the way, so they never block undo.
+/// The newest readable entry recorded by `device`, with its file path. Entries are written whole
+/// (temp file + rename), so one that doesn't parse is damaged for good: it is deleted (and logged)
+/// on the way and never blocks undo. A read error is not proof of damage (another session may
+/// have just undone it, or the file is briefly locked): a vanished entry is skipped, any other read
+/// error stops the search with `None` and deletes nothing.
 pub fn latest(config_dir: &Path, device: &DeviceId) -> Option<(PathBuf, Entry)> {
     let mine = entries(config_dir).into_iter().rev().filter(|(_, d, _)| d == &device.0);
     for (_, _, path) in mine {
-        let parsed = std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|t| serde_json::from_str::<Entry>(&t).map_err(|e| e.to_string()));
-        match parsed {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                tracing::warn!("could not read edit history entry {}: {e}", path.display());
+                return None;
+            }
+        };
+        match serde_json::from_str::<Entry>(&text) {
             Ok(entry) => return Some((path, entry)),
             Err(e) => {
-                tracing::warn!("dropping unreadable edit history entry {}: {e}", path.display());
+                tracing::warn!("dropping damaged edit history entry {}: {e}", path.display());
                 drop_entry(&path);
             }
         }
@@ -83,7 +99,7 @@ pub fn latest(config_dir: &Path, device: &DeviceId) -> Option<(PathBuf, Entry)> 
     None
 }
 
-/// Whether `device` has a readable entry (unreadable ones are dropped, see [`latest`]).
+/// Whether `device` has a readable entry (damaged ones are dropped, see [`latest`]).
 pub fn has_entry(config_dir: &Path, device: &DeviceId) -> bool {
     latest(config_dir, device).is_some()
 }
