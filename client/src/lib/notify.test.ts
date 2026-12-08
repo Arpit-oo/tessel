@@ -9,7 +9,9 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 import { startNotify, stopNotify, takeOpenRequest } from './notify';
 
-const storage = (host: string | null) => ({ getItem: (k: string) => (k === 'tessel.host' ? host : null) });
+const storage = (host: string | null, extra: Record<string, string> = {}) => ({
+  getItem: (k: string) => (k === 'tessel.host' ? host : (extra[k] ?? null)),
+});
 
 describe('notify glue', () => {
   afterEach(() => {
@@ -36,6 +38,21 @@ describe('notify glue', () => {
       'plugin:tessel-notify|request_permissions',
     ]);
     expect(invoke.mock.calls[0][1]).toEqual({ host: 'http://192.168.1.5:7420', token: 'tok' });
+  });
+
+  it('with a pin, connects the service over TLS to the TLS port and hands it the pin', async () => {
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    const fp = 'B'.repeat(43);
+    vi.stubGlobal('localStorage', storage('http://192.168.1.5:7420', { 'tessel.fp': fp, 'tessel.tlsPort': '7443' }));
+    await startNotify('tok');
+    expect(invoke.mock.calls[0]).toEqual(['plugin:tessel-notify|start', { host: 'https://192.168.1.5:7443', pin: fp, token: 'tok' }]);
+  });
+
+  it('never starts it on plain HTTP when the stored pin is damaged', async () => {
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    vi.stubGlobal('localStorage', storage('http://192.168.1.5:7420', { 'tessel.fp': 'oops' }));
+    await startNotify('tok');
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it('skips the start without a host and never throws', async () => {

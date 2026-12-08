@@ -1,5 +1,7 @@
 //! The "Pair a device" page, served on the loopback listener at `/pair` and opened from the tray.
-//! Shows a QR of `http://<lan-ip>:<port>/#pair=<code>`, the code itself, and the LAN URL; polls
+//! Shows a QR of `http://<lan-ip>:<port>/#pair=<code>[&fp=<key fingerprint>&id=<host id>&tls=<port>]`
+//! (the app pins `fp` and talks TLS; a browser opening the link uses only `pair`), the code
+//! itself, and the LAN URL; polls
 //! `/api/pair-code` and reloads when the code is used or expires.
 use qrcode::render::svg;
 use qrcode::{EcLevel, QrCode};
@@ -12,6 +14,17 @@ pub struct PairInfo<'a> {
     /// LAN addresses, best first (see [`crate::mdns::lan_ips`]). Empty → 127.0.0.1 with a warning.
     pub ips: &'a [Ipv4Addr],
     pub lan_port: u16,
+    /// TLS listener details for the app (M2c); `None` = no TLS, the QR carries only the code.
+    pub secure: Option<&'a crate::tls::Secure>,
+}
+
+/// The QR's link: `{base}/#pair=<code>` plus `&fp=…&id=…&tls=…` when TLS is up. All values are
+/// URL-safe as they are (digits, base64url).
+pub fn pair_link(base: &str, code: &str, secure: Option<&crate::tls::Secure>) -> String {
+    match secure {
+        Some(s) => format!("{base}/#pair={code}&fp={}&id={}&tls={}", s.fp, s.id, s.tls_port),
+        None => format!("{base}/#pair={code}"),
+    }
 }
 
 /// QR code for `data` as an inline SVG (black on white, with quiet zone).
@@ -48,7 +61,7 @@ fn font_faces() -> String {
 pub fn render(info: &PairInfo) -> String {
     let ip = info.ips.first().copied().unwrap_or(Ipv4Addr::LOCALHOST);
     let base = format!("http://{ip}:{}", info.lan_port);
-    let url = format!("{base}/#pair={}", info.code);
+    let url = pair_link(&base, info.code, info.secure);
     let warning = if info.ips.is_empty() {
         r#"<div class="warn">No network connection found, so this QR only works on this PC. Connect the PC to the same Wi-Fi as your phone, then reopen this page.</div>"#.to_string()
     } else {
@@ -173,7 +186,7 @@ mod tests {
     #[test]
     fn page_uses_first_ip() {
         let ips = [Ipv4Addr::new(192, 168, 1, 5), Ipv4Addr::new(10, 0, 0, 2)];
-        let html = render(&PairInfo { code: "123456", expires_in_s: 290, ips: &ips, lan_port: 7420 });
+        let html = render(&PairInfo { code: "123456", expires_in_s: 290, ips: &ips, lan_port: 7420, secure: None });
         assert!(html.contains("http://192.168.1.5:7420"));
         assert!(html.contains("<span>123</span><span>456</span>"));
         assert!(html.contains("http://10.0.0.2:7420")); // alternative
@@ -184,8 +197,19 @@ mod tests {
 
     #[test]
     fn no_network_falls_back_to_localhost_with_warning() {
-        let html = render(&PairInfo { code: "000111", expires_in_s: 1, ips: &[], lan_port: 7420 });
+        let html = render(&PairInfo { code: "000111", expires_in_s: 1, ips: &[], lan_port: 7420, secure: None });
         assert!(html.contains("http://127.0.0.1:7420"));
         assert!(html.contains("No network connection"));
+    }
+
+    #[test]
+    fn qr_link_carries_fingerprint_id_and_tls_port() {
+        let sec = crate::tls::Secure { fp: "A".repeat(43), id: "host-id_123".into(), tls_port: 7443 };
+        let ips = [Ipv4Addr::new(192, 168, 1, 5)];
+        let html = render(&PairInfo { code: "123456", expires_in_s: 290, ips: &ips, lan_port: 7420, secure: Some(&sec) });
+        let link = format!("http://192.168.1.5:7420/#pair=123456&fp={}&id=host-id_123&tls=7443", "A".repeat(43));
+        assert!(html.contains(&format!("data-url=\"{link}\"")), "QR link missing");
+        // Without TLS the link is unchanged from M2 (browsers and old apps).
+        assert_eq!(pair_link("http://x:7420", "123456", None), "http://x:7420/#pair=123456");
     }
 }

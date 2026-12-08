@@ -19,6 +19,7 @@ options for running:
   --lan-port <n>              phone port (default 7420)
   --loopback-port <n>         hooks/pair-page/settings port (default 7421; tessel-hook reads
                               TESSEL_LOOPBACK_PORT)
+  --tls-port <n>              app TLS port (default 7443; serves the same deck as --lan-port)
 
 env: RUST_LOG (default warn,tessel=info), TESSEL_CLIENT_DIR (serve the client from disk)";
 
@@ -28,6 +29,7 @@ struct RunOpts {
     config_dir: Option<PathBuf>,
     lan_port: u16,
     loopback_port: u16,
+    tls_port: u16,
 }
 
 #[derive(Debug, PartialEq)]
@@ -46,7 +48,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
         },
         Some("-h" | "--help" | "help") => Ok(Cmd::Help),
         _ => {
-            let mut o = RunOpts { tray: true, config_dir: None, lan_port: 7420, loopback_port: 7421 };
+            let mut o = RunOpts { tray: true, config_dir: None, lan_port: 7420, loopback_port: 7421, tls_port: 7443 };
             let mut it = args.iter();
             while let Some(a) = it.next() {
                 let mut value = || it.next().ok_or_else(|| format!("{a} needs a value"));
@@ -56,11 +58,12 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                     "--config-dir" => o.config_dir = Some(value()?.into()),
                     "--lan-port" => o.lan_port = port(value()?)?,
                     "--loopback-port" => o.loopback_port = port(value()?)?,
+                    "--tls-port" => o.tls_port = port(value()?)?,
                     other => return Err(format!("unknown argument \"{other}\"")),
                 }
             }
-            if o.lan_port == o.loopback_port {
-                return Err("--lan-port and --loopback-port must differ".into());
+            if o.lan_port == o.loopback_port || o.tls_port == o.lan_port || o.tls_port == o.loopback_port {
+                return Err("--lan-port, --loopback-port and --tls-port must all differ".into());
             }
             Ok(Cmd::Run(o))
         }
@@ -207,7 +210,8 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
         tessel_host::context_watch::spawn(state.clone());
         tessel_host::reload::watch(&state.config_dir, state.clone())?
     };
-    let mdns = tessel_host::mdns::advertise(o.lan_port);
+    let tls = tls_listener(&dir, o.tls_port, &state);
+    let mdns = tessel_host::mdns::advertise(o.lan_port, state.secure.get());
     let ip = tessel_host::mdns::lan_ips().first().copied();
     if ip.is_none() {
         tracing::warn!("no LAN address found; phones can't reach this PC until it joins a network");
@@ -223,7 +227,7 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
         let server = {
             let (st, rt) = (state.clone(), rt.handle().clone());
             std::thread::Builder::new().name("tessel-server".into()).spawn(move || {
-                let r = rt.block_on(server::run(st, lan, lo, stop_rx));
+                let r = rt.block_on(server::run(st, lan, lo, tls, stop_rx));
                 quit.quit(); // if the server stops on its own, take the tray down too
                 r
             })?
@@ -253,7 +257,7 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
                     let _ = stop_tx.send(true);
                 }
             });
-            server::run(state.clone(), lan, lo, stop_rx).await
+            server::run(state.clone(), lan, lo, tls, stop_rx).await
         })
     };
     drop(reload_watch);
@@ -261,6 +265,37 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
     // Dropping the remaining tasks drops their key guards, releasing any held keys.
     rt.shutdown_timeout(Duration::from_secs(1));
     result
+}
+
+/// The app's TLS listener (M2c): certificate from the config dir (made on first run) and the
+/// port. Not fatal: without it the host still serves browsers and old app pairings, and the pair
+/// QR simply carries no fingerprint.
+fn tls_listener(dir: &std::path::Path, port: u16, state: &AppState) -> Option<server::TlsBind> {
+    let identity = match tessel_host::tls::load_or_create(dir) {
+        Ok(i) => i,
+        Err(e) => {
+            tracing::warn!("no TLS for the app: certificate unavailable: {e:#}");
+            return None;
+        }
+    };
+    let cfg = match tessel_host::tls::server_config(&identity) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("no TLS for the app: {e:#}");
+            return None;
+        }
+    };
+    match TcpListener::bind(("0.0.0.0", port)) {
+        Ok(l) => {
+            let _ = state.secure.set(identity.secure(port));
+            tracing::info!("app TLS key fingerprint {}", identity.fp.to_b64url());
+            Some((l, cfg))
+        }
+        Err(e) => {
+            tracing::warn!("no TLS for the app: can't listen on port {port}: {e}");
+            None
+        }
+    }
 }
 
 fn main() {
@@ -307,15 +342,21 @@ mod tests {
 
     #[test]
     fn defaults_run_with_tray() {
-        assert_eq!(p(&[]), Ok(Cmd::Run(RunOpts { tray: true, config_dir: None, lan_port: 7420, loopback_port: 7421 })));
+        assert_eq!(p(&[]), Ok(Cmd::Run(RunOpts { tray: true, config_dir: None, lan_port: 7420, loopback_port: 7421, tls_port: 7443 })));
     }
 
     #[test]
     fn headless_with_dir_and_ports() {
-        let got = p(&["--no-tray", "--config-dir", "C:\\t\\cfg", "--lan-port", "17420", "--loopback-port", "17421"]);
+        let got = p(&["--no-tray", "--config-dir", "C:\\t\\cfg", "--lan-port", "17420", "--loopback-port", "17421", "--tls-port", "17443"]);
         assert_eq!(
             got,
-            Ok(Cmd::Run(RunOpts { tray: false, config_dir: Some("C:\\t\\cfg".into()), lan_port: 17420, loopback_port: 17421 }))
+            Ok(Cmd::Run(RunOpts {
+                tray: false,
+                config_dir: Some("C:\\t\\cfg".into()),
+                lan_port: 17420,
+                loopback_port: 17421,
+                tls_port: 17443
+            }))
         );
     }
 
@@ -352,7 +393,7 @@ mod tests {
         let log = dir.path().join("tessel.log");
         std::fs::write(&log, "first instance's log\n").unwrap();
         let (lan_port, loopback_port, _keep) = fake_running_tessel();
-        let o = RunOpts { tray: false, config_dir: None, lan_port, loopback_port };
+        let o = RunOpts { tray: false, config_dir: None, lan_port, loopback_port, tls_port: 1 };
         assert!(matches!(start(&o, false, dir.path()).unwrap(), Bound::AlreadyRunning));
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "first instance's log\n", "log truncated");
     }
@@ -363,6 +404,7 @@ mod tests {
         assert!(p(&["--lan-port", "0"]).is_err());
         assert!(p(&["--lan-port", "abc"]).is_err());
         assert!(p(&["--lan-port", "7421"]).is_err()); // same as loopback
+        assert!(p(&["--tls-port", "7420"]).is_err()); // same as LAN
         assert!(p(&["serve"]).is_err());
         assert_eq!(p(&["--help"]), Ok(Cmd::Help));
     }

@@ -33,6 +33,14 @@ struct PairReq {
 #[derive(Serialize)]
 struct PairResp {
     token: String,
+    /// TLS key fingerprint, instance id and TLS port (M2c), when the TLS listener is up. The app
+    /// pins `fp` for every later connection; browsers ignore these.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fp: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tls_port: Option<u16>,
 }
 
 async fn pair(State(st): State<Shared>, Json(req): Json<PairReq>) -> Response {
@@ -47,7 +55,14 @@ async fn pair(State(st): State<Shared>, Json(req): Json<PairReq>) -> Response {
                 Ok((_, token)) => {
                     tracing::info!("paired device {name:?}");
                     st.refresh_pc_editors(); // their device picker
-                    Json(PairResp { token }).into_response()
+                    let sec = st.secure.get();
+                    Json(PairResp {
+                        token,
+                        fp: sec.map(|s| s.fp.clone()),
+                        id: sec.map(|s| s.id.clone()),
+                        tls_port: sec.map(|s| s.tls_port),
+                    })
+                    .into_response()
                 }
                 Err(e) => {
                     tracing::error!("could not store device: {e}");
@@ -167,7 +182,13 @@ async fn loopback_only(
 async fn pair_page(st: Shared, lan_port: u16) -> Response {
     let (code, expires_in_s) = st.pairing.current();
     let ips = crate::mdns::lan_ips();
-    let html = crate::pair_page::render(&crate::pair_page::PairInfo { code: &code, expires_in_s, ips: &ips, lan_port });
+    let html = crate::pair_page::render(&crate::pair_page::PairInfo {
+        code: &code,
+        expires_in_s,
+        ips: &ips,
+        lan_port,
+        secure: st.secure.get(),
+    });
     ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response()
 }
 
@@ -301,18 +322,39 @@ pub fn loopback_router(st: Shared, port: u16, lan_port: u16) -> Router {
         .layer(middleware::from_fn_with_state(port, loopback_only))
 }
 
-/// Serve both listeners until `stop` turns true, then allow [`SHUTDOWN_GRACE`] for open requests.
-async fn serve(st: Shared, lan: TcpListener, lo: TcpListener, stop: watch::Receiver<bool>) -> anyhow::Result<()> {
+/// The TLS listener (M2c): bound socket + server config. Serves the same router as the LAN port.
+pub type TlsBind = (std::net::TcpListener, Arc<tokio_rustls::rustls::ServerConfig>);
+
+/// Serve the listeners until `stop` turns true, then allow [`SHUTDOWN_GRACE`] for open requests.
+async fn serve(
+    st: Shared,
+    lan: TcpListener,
+    lo: TcpListener,
+    tls: Option<(TcpListener, Arc<tokio_rustls::rustls::ServerConfig>)>,
+    stop: watch::Receiver<bool>,
+) -> anyhow::Result<()> {
+    use axum::serve::ListenerExt;
+    use std::future::{Future, IntoFuture};
     let lan_port = lan.local_addr()?.port();
     let lan_app = lan_router(st.clone()).into_make_service_with_connect_info::<SocketAddr>();
+    let tls_app = lan_router(st.clone()).into_make_service_with_connect_info::<SocketAddr>();
     let lo_app = loopback_router(st, lo.local_addr()?.port(), lan_port).into_make_service_with_connect_info::<SocketAddr>();
     let stopped = |mut rx: watch::Receiver<bool>| async move {
         let _ = rx.wait_for(|v| *v).await;
     };
+    let tls_server: std::pin::Pin<Box<dyn Future<Output = std::io::Result<()>> + Send>> = match tls {
+        Some((l, cfg)) => {
+            // `tap_io` only so axum supplies the peer address (ConnectInfo) as on the LAN port.
+            let l = crate::tls::TlsListener::new(l, cfg)?.tap_io(|_| {});
+            Box::pin(axum::serve(l, tls_app).with_graceful_shutdown(stopped(stop.clone())).into_future())
+        }
+        None => Box::pin(async { Ok(()) }),
+    };
     let servers = async {
         tokio::try_join!(
             axum::serve(lan, lan_app).with_graceful_shutdown(stopped(stop.clone())),
-            axum::serve(lo, lo_app).with_graceful_shutdown(stopped(stop.clone()))
+            axum::serve(lo, lo_app).with_graceful_shutdown(stopped(stop.clone())),
+            tls_server
         )
     };
     tokio::select! {
@@ -326,17 +368,35 @@ async fn serve(st: Shared, lan: TcpListener, lo: TcpListener, stop: watch::Recei
 
 /// Serve on already-bound listeners (bound by the caller so it can detect a second instance)
 /// until `stop` turns true.
-pub async fn run(st: Shared, lan: std::net::TcpListener, lo: std::net::TcpListener, stop: watch::Receiver<bool>) -> anyhow::Result<()> {
+pub async fn run(
+    st: Shared,
+    lan: std::net::TcpListener,
+    lo: std::net::TcpListener,
+    tls: Option<TlsBind>,
+    stop: watch::Receiver<bool>,
+) -> anyhow::Result<()> {
     lan.set_nonblocking(true)?;
     lo.set_nonblocking(true)?;
     let (lan, lo) = (TcpListener::from_std(lan)?, TcpListener::from_std(lo)?);
     tracing::info!("LAN listener on {}, loopback listener on {}", lan.local_addr()?, lo.local_addr()?);
-    serve(st, lan, lo, stop).await
+    let tls = match tls {
+        Some((l, cfg)) => {
+            l.set_nonblocking(true)?;
+            let l = TcpListener::from_std(l)?;
+            tracing::info!("TLS listener (app) on {}", l.local_addr()?);
+            Some((l, cfg))
+        }
+        None => None,
+    };
+    serve(st, lan, lo, tls, stop).await
 }
 
 pub struct TestHost {
     pub lan: SocketAddr,
     pub lo: SocketAddr,
+    /// The TLS listener (same router as `lan`), with the certificate made in the config dir.
+    pub tls: SocketAddr,
+    pub fp: tessel_relay::Fingerprint,
     pub pair_code: String,
     pub state: Shared,
     _watch: Option<crate::reload::Watch>,
@@ -357,13 +417,17 @@ pub async fn spawn_test_with_client(config_dir: &Path, client_dir: Option<PathBu
     let watch = crate::reload::watch(config_dir, state.clone()).expect("watch");
     let lan = TcpListener::bind("127.0.0.1:0").await.expect("bind lan");
     let lo = TcpListener::bind("127.0.0.1:0").await.expect("bind lo");
-    let (lan_a, lo_a) = (lan.local_addr().unwrap(), lo.local_addr().unwrap());
+    let tls = TcpListener::bind("127.0.0.1:0").await.expect("bind tls");
+    let (lan_a, lo_a, tls_a) = (lan.local_addr().unwrap(), lo.local_addr().unwrap(), tls.local_addr().unwrap());
+    let identity = crate::tls::load_or_create(config_dir).expect("tls identity");
+    let tls_cfg = crate::tls::server_config(&identity).expect("tls config");
+    let _ = state.secure.set(identity.secure(tls_a.port()));
     let pair_code = state.pairing.current().0;
     let (stop_tx, stop) = watch::channel(false);
     let st = state.clone();
     tokio::spawn(async move {
         let _keep = stop_tx; // never signalled: runs until the runtime ends
-        serve(st, lan, lo, stop).await
+        serve(st, lan, lo, Some((tls, tls_cfg)), stop).await
     });
-    TestHost { lan: lan_a, lo: lo_a, pair_code, state, _watch: Some(watch) }
+    TestHost { lan: lan_a, lo: lo_a, tls: tls_a, fp: identity.fp, pair_code, state, _watch: Some(watch) }
 }

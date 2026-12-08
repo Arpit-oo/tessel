@@ -1,13 +1,18 @@
 <!--
   Pair this device: 6-digit code from the PC tray. `#pair=<code>` in the URL submits on load.
   In the Tessel app the client is not served by the host, so this also picks the host: scan the
-  pair QR, type the PC's address, or USB (`adb reverse`).
+  pair QR, type the PC's address, or USB (`adb reverse`). App pairing is encrypted when it can be
+  (M2c): with the QR's pin (or the pin already stored for this PC) it pairs through the pinned-TLS
+  relay; a typed new address pairs over plain HTTP and then pins the key the PC answers with.
 -->
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import Icon from '../components/Icon.svelte';
   import ScanOverlay from '../components/ScanOverlay.svelte';
-  import { displayHost, getHost, isApp, normalizeHost, parsePairUrl, setHost, USB_HOST } from '../lib/host';
+  import {
+    displayHost, getHost, getSecure, isApp, normalizeHost, parsePairUrl, setHost, setSecure, USB_HOST, type Secure,
+  } from '../lib/host';
+  import { startRelay, stopRelay } from '../lib/relay';
   import { ui } from '../lib/icons';
   import type { ScanHandle } from '../lib/scan';
   import { NAME_KEY, pair } from '../lib/ws';
@@ -27,6 +32,8 @@
   let scanning = $state(false);
   let scan: ScanHandle | null = $state(null);
   const usb = $derived(normalizeHost(address) === USB_HOST);
+  /** The pin from the last scanned QR, for the address it came with. */
+  let scanned: { host: string; secure: Secure } | null = null;
 
   function defaultName(): string {
     const ua = navigator.userAgent;
@@ -39,10 +46,11 @@
 
   async function submit() {
     if (busy || code.length !== 6) return;
+    const prevHost = getHost();
     if (app && !useAddress()) return;
     busy = true;
     error = null;
-    const r = await pair(code, name.trim() || 'Device');
+    const r = app ? await pairApp(prevHost, name.trim() || 'Device') : await pair(code, name.trim() || 'Device');
     busy = false;
     if ('token' in r) {
       localStorage.setItem(NAME_KEY, name.trim() || 'Device');
@@ -54,6 +62,48 @@
       await tick();
       input?.focus();
     }
+  }
+
+  /**
+   * App: pair over the pinned-TLS relay when the pin is known (QR, or already stored for this
+   * same PC); else over plain HTTP, then pin the key in the PC's answer. USB stays plain.
+   */
+  async function pairApp(prevHost: string, deviceName: string): Promise<{ token: string } | { error: string }> {
+    const host = getHost();
+    const secureFail = { error: "Couldn't start the secure connection. Try again." };
+    if (host === USB_HOST) {
+      await stopRelay();
+      setSecure(null);
+      return pair(code, deviceName);
+    }
+    const stored = host === prevHost ? getSecure() : null;
+    const known = scanned?.host === host ? scanned.secure : stored?.fp ? stored : null;
+    if (known) {
+      setSecure(known); // requests now go only through the relay, never plain
+      try {
+        await startRelay(host, known);
+      } catch {
+        return secureFail;
+      }
+    } else {
+      await stopRelay();
+      setSecure(null);
+    }
+    const r = await pair(code, deviceName);
+    if (!('token' in r)) return r;
+    if (known) {
+      // Answered over TLS with the pinned key, so a different fp here means a confused host.
+      if (r.secure && r.secure.fp !== known.fp) return { error: 'Security check failed: the PC key changed. Scan the QR again.' };
+      setSecure({ ...known, id: known.id ?? r.secure?.id ?? null });
+    } else if (r.secure) {
+      setSecure(r.secure);
+      try {
+        await startRelay(host, r.secure);
+      } catch {
+        return secureFail;
+      }
+    }
+    return r;
   }
 
   /** App: store the typed address as the host; on a bad one say so and focus it. */
@@ -80,7 +130,7 @@
     if (scanning || busy) return;
     scanning = true;
     error = null;
-    let found: { host: string; code: string } | null = null;
+    let found: { host: string; code: string; secure?: Secure } | null = null;
     try {
       const bs = await import('@tauri-apps/plugin-barcode-scanner');
       let perm = await bs.checkPermissions();
@@ -101,6 +151,7 @@
       scanning = false;
     }
     if (!found) return;
+    scanned = found.secure ? { host: found.host, secure: found.secure } : null;
     address = displayHost(found.host);
     code = found.code;
     void submit();

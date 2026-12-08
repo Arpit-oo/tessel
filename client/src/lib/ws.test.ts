@@ -106,7 +106,11 @@ describe('pair', () => {
   it('maps host answers to messages', async () => {
     vi.stubGlobal('window', {});
     respond(200, { token: 'abc' });
-    expect(await pair('123456', 'Tab')).toEqual({ token: 'abc' });
+    expect(await pair('123456', 'Tab')).toEqual({ token: 'abc', secure: null });
+    respond(200, { token: 'abc', fp: 'C'.repeat(43), id: 'host-id_123', tls_port: 7443 });
+    expect(await pair('123456', 'Tab')).toEqual({ token: 'abc', secure: { fp: 'C'.repeat(43), id: 'host-id_123', tlsPort: 7443 } });
+    respond(200, { token: 'abc', fp: 'short' });
+    expect(await pair('123456', 'Tab')).toHaveProperty('error');
     respond(403);
     expect(await pair('123456', 'Tab')).toEqual({ error: 'Wrong or expired code.' });
     respond(429);
@@ -117,7 +121,7 @@ describe('pair', () => {
 
   it('posts to the stored host in the app and names it when unreachable', async () => {
     vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
-    vi.stubGlobal('localStorage', { getItem: () => 'http://192.168.1.5:7420' });
+    vi.stubGlobal('localStorage', { getItem: (k: string) => (k === 'tessel.host' ? 'http://192.168.1.5:7420' : null) });
     const f = vi.fn(async (_url: string, _init: RequestInit) => { throw new TypeError('Failed to fetch'); });
     vi.stubGlobal('fetch', f);
     expect(await pair('123456', 'Tab')).toEqual({ error: "Can't reach 192.168.1.5:7420. Same Wi-Fi? Is Tessel running?" });

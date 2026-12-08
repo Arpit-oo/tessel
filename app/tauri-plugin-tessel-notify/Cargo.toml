@@ -8,6 +8,7 @@ links = "tauri-plugin-tessel-notify"
 
 [dependencies]
 tauri = { version = "2", default-features = false }
+serde_json = "1"
 
 [build-dependencies]
 tauri-plugin = { version = "2", features = ["build"] }

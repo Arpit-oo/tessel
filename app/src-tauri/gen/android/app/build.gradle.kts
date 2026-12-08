@@ -26,7 +26,7 @@ android {
     compileSdk = 37
     namespace = "dev.tessel.deck"
     defaultConfig {
-        manifestPlaceholders["usesCleartextTraffic"] = "true" // LAN HTTP to the Tessel host until TLS (M2c)
+        manifestPlaceholders["usesCleartextTraffic"] = "true" // webview -> 127.0.0.1 TLS relay (M2c); pre-M2c plain pairings and USB
         applicationId = "dev.tessel.deck"
         minSdk = 24
         targetSdk = 37

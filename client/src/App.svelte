@@ -31,6 +31,7 @@
   import { endingReply, sheetSort, type Ending, type ProcRow, type ProcSort } from './lib/procs';
   import { connectDeck, TOKEN_KEY, type ConnStatus, type DeckSocket } from './lib/ws';
   import { startNotify, stopNotify, takeOpenRequest } from './lib/notify';
+  import { ensureRelay, onRelayMoved, stopRelay } from './lib/relay';
 
   const TOAST_MS = 6000;
   const VIEWPORT_SETTLE_MS = 800;
@@ -43,6 +44,17 @@
   }
 
   let token = $state<string | null>(savedToken());
+  /** App with a pinned PC (M2c): the TLS relay is up, so requests can go out. Until then the deck
+   * does not connect at all (nothing may leave over plain HTTP). */
+  let relayReady = $state(false);
+  void ensureRelay().then((ok) => {
+    relayReady = ok;
+    if (!ok) pairNotice = "Couldn't start the secure connection. Restart Tessel, or Switch PC and pair again.";
+  });
+  // The relay found the PC at a new address (mDNS): point the background service there too.
+  onRelayMoved(() => {
+    if (token) void startNotify(token);
+  });
   let pairNotice = $state<string | null>(null);
   let settingsOpen = $state(false);
   let customiseOpen = $state(false);
@@ -140,7 +152,7 @@
 
   $effect(() => {
     const tk = token;
-    if (!tk) return;
+    if (!tk || !relayReady) return;
     const s = connectDeck(tk, {
       onMessage,
       onBinary: ingestBinary,
@@ -369,7 +381,10 @@
     void stopNotify();
     localStorage.removeItem(TOKEN_KEY);
     editing = false;
-    if (forgetHost) clearHost();
+    if (forgetHost) {
+      clearHost();
+      void stopRelay();
+    }
     settingsOpen = false;
     snap = null;
     pairNotice = notice;
@@ -377,6 +392,7 @@
   }
 
   function onPaired(tk: string) {
+    relayReady = true; // Pair started the relay if this pairing uses TLS
     localStorage.setItem(TOKEN_KEY, tk);
     pairNotice = null;
     token = tk;

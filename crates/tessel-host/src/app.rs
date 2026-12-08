@@ -188,6 +188,9 @@ pub struct AppState {
     /// Exe of the most recent foreground window, so a device that connects later starts on its
     /// context profile.
     pub foreground: Mutex<Option<String>>,
+    /// The TLS listener's key fingerprint, instance id and port, once it is up (M2c). Sent in the
+    /// pair QR and pair response; absent = no TLS (the app stays on plain HTTP).
+    pub secure: std::sync::OnceLock<crate::tls::Secure>,
     next_session: AtomicU64,
     handler: RwLock<Arc<dyn ClientHandler>>,
 }
@@ -212,6 +215,7 @@ impl AppState {
             lyrics: crate::lyrics::Lyrics::default(),
             art: Default::default(),
             foreground: Mutex::new(None),
+            secure: std::sync::OnceLock::new(),
         });
         st.widgets.bind(&st);
         let weak = Arc::downgrade(&st);

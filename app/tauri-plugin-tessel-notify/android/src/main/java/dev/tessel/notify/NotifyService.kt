@@ -59,15 +59,33 @@ private data class Card(
  */
 class NotifyService : Service() {
     private val main = Handler(Looper.getMainLooper())
-    private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+    private var clientCache: Pair<String, OkHttpClient>? = null
+
+    /**
+     * The HTTP client for the current pin: with one (M2c, `wss://`) it trusts only the PC's key
+     * ([PinnedTrustManager]); without one (paired before M2c, or USB) it is plain `ws://` as before.
+     */
+    private fun client(): OkHttpClient? {
+        val p = pin ?: ""
+        clientCache?.let { (cached, c) -> if (cached == p) return c }
+        val b = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS) // handshake; OkHttp clears it once the socket is open
             .pingInterval(25, TimeUnit.SECONDS) // under the host's 45 s silence window
-            .build()
+        if (p.isNotEmpty()) {
+            val key = PinnedTrustManager.decodePin(p) ?: return null
+            val tm = PinnedTrustManager(key)
+            // The pin is the identity; the PC's address is not in its (self-signed) certificate.
+            b.sslSocketFactory(PinnedTrustManager.socketFactory(tm), tm).hostnameVerifier { _, _ -> true }
+        }
+        val c = b.build()
+        clientCache = p to c
+        return c
     }
     private var host: String? = null
     private var token: String? = null
+    /** base64url SHA-256 of the PC's key; set ⇔ the host is `https://`. */
+    private var pin: String? = null
     private var socket: WebSocket? = null
     private var open = false
     private var backoffMs = MIN_BACKOFF_MS
@@ -112,13 +130,15 @@ class NotifyService : Service() {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val h = prefs.getString(KEY_HOST, null)
         val t = prefs.getString(KEY_TOKEN, null)
-        if (h == null || t == null) {
+        val p = prefs.getString(KEY_PIN, null)?.takeIf { it.isNotEmpty() }
+        if (h == null || t == null || !transportOk(h, p)) {
             stopEverything()
             return START_NOT_STICKY
         }
-        if (h != host || t != token) {
+        if (h != host || t != token || p != pin) {
             host = h
             token = t
+            pin = p
             reconnectNow()
         } else if (socket == null) {
             reconnectNow()
@@ -156,6 +176,7 @@ class NotifyService : Service() {
     private fun wsUrl(): String? {
         val h = host ?: return null
         val t = token ?: return null
+        if (!transportOk(h, pin)) return null
         val base = when {
             h.startsWith("https://") -> "wss://" + h.removePrefix("https://")
             h.startsWith("http://") -> "ws://" + h.removePrefix("http://")
@@ -272,9 +293,10 @@ class NotifyService : Service() {
 
     private fun connect() {
         val url = wsUrl() ?: return
+        val c = client() ?: return
         updateOngoing(false)
         val req = Request.Builder().url(url).build()
-        socket = client.newWebSocket(req, Listener())
+        socket = c.newWebSocket(req, Listener())
     }
 
     private inner class Listener : WebSocketListener() {
@@ -552,6 +574,7 @@ class NotifyService : Service() {
         private const val PREFS = "tessel.notify"
         private const val KEY_HOST = "host"
         private const val KEY_TOKEN = "token"
+        private const val KEY_PIN = "pin"
         const val CHANNEL_SERVICE = "tessel.service"
         const val CHANNEL_REQUESTS = "tessel.requests"
         const val ACTION_DECIDE = "dev.tessel.notify.DECIDE"
@@ -596,9 +619,18 @@ class NotifyService : Service() {
             )
         }
 
-        fun start(ctx: Context, host: String, token: String) {
+        /**
+         * A pinned host must be `https://` and an `https://` host must be pinned: a pinned pairing
+         * never connects in plain text, and TLS without the pin is never trusted.
+         */
+        fun transportOk(host: String, pin: String?): Boolean =
+            if (pin.isNullOrEmpty()) host.startsWith("http://")
+            else host.startsWith("https://") && PinnedTrustManager.decodePin(pin) != null
+
+        fun start(ctx: Context, host: String, token: String, pin: String?) {
             ctx.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString(KEY_HOST, host).putString(KEY_TOKEN, token).apply()
+                .putString(KEY_HOST, host).putString(KEY_TOKEN, token)
+                .putString(KEY_PIN, pin?.takeIf { it.isNotEmpty() }).apply()
             ContextCompat.startForegroundService(ctx, Intent(ctx, NotifyService::class.java))
         }
 

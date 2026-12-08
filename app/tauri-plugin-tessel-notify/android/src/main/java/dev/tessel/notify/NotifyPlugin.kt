@@ -2,7 +2,9 @@ package dev.tessel.notify
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.webkit.WebView
 import androidx.core.app.NotificationManagerCompat
@@ -22,6 +24,13 @@ class StartArgs {
     var host: String = ""
     /** This device's token. */
     var token: String = ""
+    /** M2c: base64url SHA-256 of the PC's key; then `host` is `https://<ip>:<tls port>`. */
+    var pin: String = ""
+}
+
+@InvokeArg
+class MulticastArgs {
+    var on: Boolean = false
 }
 
 private const val ALIAS = "notifications"
@@ -65,13 +74,39 @@ class NotifyPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("host and token required")
             return
         }
+        val pin = args.pin.trim()
+        if (!NotifyService.transportOk(host, pin)) {
+            invoke.reject("a pinned host must be https:// with a valid pin, and https:// needs a pin")
+            return
+        }
         try {
-            NotifyService.start(activity.applicationContext, host, args.token)
+            NotifyService.start(activity.applicationContext, host, args.token, pin)
             invoke.resolve()
         } catch (e: Exception) {
             invoke.reject("could not start the notify service: ${e.message}")
         }
     }
+
+    /**
+     * Rust only (the app's relay): hold the Wi-Fi MulticastLock while it browses mDNS for the PC,
+     * release it after. Android drops multicast replies without it.
+     */
+    @Command
+    fun multicast(invoke: Invoke) {
+        val args = invoke.parseArgs(MulticastArgs::class.java)
+        try {
+            val lock = multicastLock ?: (activity.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+                .createMulticastLock("tessel-mdns")
+                .apply { setReferenceCounted(false) }
+                .also { multicastLock = it }
+            if (args.on) lock.acquire() else if (lock.isHeld) lock.release()
+            invoke.resolve()
+        } catch (e: Exception) {
+            invoke.reject("multicast lock: ${e.message}")
+        }
+    }
+
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     @Command
     fun stop(invoke: Invoke) {

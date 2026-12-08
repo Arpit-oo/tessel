@@ -1,6 +1,6 @@
 /** Deck WebSocket: connect with the device token, reconnect with backoff, detect revoked tokens. */
 import { localWsUrl } from './desktop';
-import { apiUrl, displayHost, getHost, USB_HOST, wsUrl } from './host';
+import { apiUrl, displayHost, getHost, toSecure, USB_HOST, wsUrl, type Secure } from './host';
 import type { ClientMsg, ServerMsg } from './protocol';
 
 export const TOKEN_KEY = 'tessel.token';
@@ -143,7 +143,8 @@ function connect(url: () => string, h: DeckHandlers, rejected: (() => Promise<bo
 /** An unreachable LAN address can hang for minutes before the connect fails; give up sooner. */
 const PAIR_TIMEOUT_MS = 8000;
 
-export async function pair(code: string, name: string): Promise<{ token: string } | { error: string }> {
+/** Pair with `code`. `secure`: the host's pin, id and TLS port from its answer (M2c hosts). */
+export async function pair(code: string, name: string): Promise<{ token: string; secure: Secure | null } | { error: string }> {
   const base = getHost();
   let r: Response;
   try {
@@ -162,7 +163,16 @@ export async function pair(code: string, name: string): Promise<{ token: string 
           : `Can't reach ${displayHost(base)}. Same Wi-Fi? Is Tessel running?`,
     };
   }
-  if (r.ok) return { token: (await r.json()).token };
+  if (r.ok) {
+    const j = await r.json();
+    let secure: Secure | null = null;
+    try {
+      secure = toSecure(j.fp, j.id, j.tls_port);
+    } catch {
+      return { error: 'Your PC sent a damaged security key. Update Tessel on the PC and pair again.' };
+    }
+    return { token: j.token, secure };
+  }
   if (r.status === 429) return { error: 'Too many tries. Wait a minute.' };
   if (r.status === 403) return { error: 'Wrong or expired code.' };
   return { error: `Pairing failed (${r.status}).` };

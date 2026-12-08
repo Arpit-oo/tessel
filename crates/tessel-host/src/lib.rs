@@ -17,6 +17,7 @@ pub mod procs;
 pub mod protocol;
 pub mod reload;
 pub mod server;
+pub mod tls;
 pub mod tray;
 pub mod widgets;
 pub mod ws;

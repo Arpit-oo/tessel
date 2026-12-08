@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/tessel-core", "crates/tessel-host", "crates/tessel-hook"]
+members = ["crates/tessel-core", "crates/tessel-host", "crates/tessel-hook", "crates/tessel-relay"]
 
 [workspace.package]
 version = "0.1.0"
