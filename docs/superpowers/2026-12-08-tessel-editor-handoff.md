@@ -236,7 +236,7 @@ when it unfreezes it carries on from the same spot rather than jumping back to t
 - No WebGL context-loss recovery for live wallpapers. The app falls back to the still image until
   reload.
 
-Full lists: `.superpowers/sdd/2026-12-08-tessel-editor/task-*-review.md` and `progress.md`.
+Smaller review notes not listed here were judged cosmetic and left for later.
 
 ## Rebuild / reinstall
 
