@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'svelte/compiler';
 import { render } from 'svelte/server';
 import HotkeyBuilder from './HotkeyBuilder.svelte';
+import src from './HotkeyBuilder.svelte?raw';
 
 type Node = { type?: string; [k: string]: unknown };
 
@@ -30,7 +30,6 @@ describe('HotkeyBuilder', () => {
   it('chips_are_keyed_by_index_not_text', () => {
     // Keyed by chip text, a repeated key throws each_key_duplicate in the browser and the Actions
     // tab dies. The DOM-less test env can't mount it, so check the key expression itself.
-    const src = readFileSync(new URL('./HotkeyBuilder.svelte', import.meta.url), 'utf8');
     const chips = eachBlocks(src).find((b) => (b.expression as Node).type === 'Identifier' && (b.expression as { name: string }).name === 'chips');
     expect(chips).toBeDefined();
     const key = chips!.key as { type: string; name?: string } | null;
