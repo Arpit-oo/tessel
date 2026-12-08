@@ -173,3 +173,9 @@ Exact op JSON shape, `toml_edit` details, shader code, preset colour values, ico
 - The card shows the top process under the gauge: `chrome.exe · 38%` (PID in small type).
 - Tapping a gauge (outside edit mode) opens a big **Processes** sheet: top 8 by that metric, columns name, PID, CPU %, RAM, GPU %, sortable, updates every second. Each row has a **hold-to-confirm End task**.
 - End task (`kill {pid}`) is refused for PIDs 0 and 4, core Windows processes (System, smss, csrss, wininit, winlogon, services, lsass, svchost, dwm, explorer is allowed), and Tessel itself; access-denied (elevated/other user) is shown as a banner. Only paired devices (and the PC editor) can send it; every kill is logged.
+
+## 14. Dot-matrix clock + timer (added by Arpit 2026-12-08: "flip clock doesn't look that good — go for a dot matrix clock, add a timer")
+
+- The clock widget gets `style = "dot_matrix" | "flip"`; **dot_matrix is the new default** (new installs and the screensaver); flip stays as a choice in the card editor and TOML (existing `flip_clock` tiles keep working; `kind = "clock"` is the new name, `flip_clock` an alias).
+- Dot matrix look: LED/LCD dot grid (5×7 glyphs), lit dots in the accent (or `text`) colour with a soft glow, unlit dots faintly visible; seconds as a thin dot bar or optional digits; date line optional; digit changes animate dot-by-dot (short ease-out fade, no bounce). Rendered on a canvas, redrawn only when a digit changes.
+- Timer: the existing `timer` widget is restyled in the same dot-matrix look, and gains **countdown presets (1/5/10/25 min + custom)** and a **stopwatch mode**; tap = start/pause, long-press = reset; finish = vibration + flashing dots. The clock card can also flip to a timer view with a swipe-free toggle button (small icon), so one card does both.

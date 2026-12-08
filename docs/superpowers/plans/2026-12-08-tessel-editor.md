@@ -209,6 +209,17 @@
 
 **Execution order:** Tasks 1–8, then 10, 11, then 9 (device verification covers everything).
 
+### Task 12: Dot-matrix clock and timer
+
+**Files:**
+- Create: `client/src/widgets/DotMatrix.ts` (5×7 glyph table + canvas renderer), `client/src/widgets/DotClock.svelte`, `client/src/widgets/DotTimer.svelte`
+- Modify: `crates/tessel-core/src/config.rs` (`WidgetKind::Clock { style: ClockStyle (dot_matrix default | flip), seconds, h24, date }`, `flip_clock` accepted as alias → `Clock { style: Flip }`; `Timer { minutes, mode: countdown|stopwatch }`), `crates/tessel-host/src/defaults.rs` (new installs use clock dot_matrix), `crates/tessel-host/src/widgets/timer.rs` (stopwatch + presets), `client/src/widgets/` slot mapping, `client/src/screens/Screensaver.svelte` (dot clock), card editor widget options (style, presets)
+- Test: core `flip_clock_alias_loads`, `clock_default_is_dot_matrix`; host timer `stopwatch_counts_up`, `preset_sets_minutes`; client `glyphs_cover_digits_colon_letters`, `redraw_only_on_change`
+
+- [ ] Step 1: failing tests. Step 2: FAIL. Step 3: implement (canvas, dot pitch from tile size, lit = accent with glow, unlit = 8% text colour; dot-by-dot ease-out transition ≤ 250 ms; finish = haptic `finish` + dots flash). Step 4: green + screenshots (landscape/portrait, 3 presets). Commit "Dot-matrix clock and timer".
+
+**Execution order (updated):** 1–8, 10, 11, 12, then 9.
+
 ### Task 9: On-device verification and polish (Tab A8)
 
 **Files:** whatever fixes the device run requires; `docs/superpowers/2026-12-08-tessel-editor-handoff.md`.
