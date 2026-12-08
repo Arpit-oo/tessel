@@ -1,21 +1,56 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Banner from './components/Banner.svelte';
   import TopBar from './components/TopBar.svelte';
   import Agents from './screens/Agents.svelte';
   import Deck from './screens/Deck.svelte';
+  import EditDeck from './screens/EditDeck.svelte';
   import Pair from './screens/Pair.svelte';
+  import Settings from './screens/Settings.svelte';
+  import Customise from './sheets/Customise.svelte';
+  import Processes from './sheets/Processes.svelte';
   import Screensaver from './screens/Screensaver.svelte';
+  import Wallpaper from './components/Wallpaper.svelte';
+  import { emptyOverlay, type LookOverlay } from './lib/customise';
+  import { Editor } from './lib/edit';
+  import { isTyping } from './lib/desktop';
+  import { clockFaces } from './lib/faces.svelte';
   import { buzz } from './lib/haptics';
+  import { clearHost, getHost, isApp, mediaUrl } from './lib/host';
   import { createIdleTimer } from './lib/idle';
   import { hostClock, ingestBinary, live } from './lib/live.svelte';
-  import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, Theme } from './lib/protocol';
+  import { layoutFor, levelTiles, orientationOf } from './lib/layout';
+  import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, Theme, TileView, Wallpaper as WallpaperT } from './lib/protocol';
+  import { loadPerfMode, QualityGovernor, type PerfMode, type Tier } from './lib/quality';
+  import { keepEqual } from './lib/stable';
+  import { applyTheme, pickAccent, resolveAccent } from './lib/theme';
   import { keepAwake } from './lib/wake';
+  import { CLOCK_FACE, NOW_PLAYING_FEED, visibleWidgets, type GaugeMetric } from './lib/widgets';
+  import { endingReply, sheetSort, type Ending, type ProcRow, type ProcSort } from './lib/procs';
   import { connectDeck, TOKEN_KEY, type ConnStatus, type DeckSocket } from './lib/ws';
 
   const TOAST_MS = 6000;
+  const VIEWPORT_SETTLE_MS = 800;
 
-  let token = $state<string | null>(/[#&]pair=\d{6}/.test(location.hash) ? null : localStorage.getItem(TOKEN_KEY));
+  /** A `#pair=` link pairs again; in the app a token is useless without the host it belongs to. */
+  function savedToken(): string | null {
+    if (/[#&]pair=\d{6}/.test(location.hash)) return null;
+    if (isApp() && !getHost()) return null;
+    return localStorage.getItem(TOKEN_KEY);
+  }
+
+  let token = $state<string | null>(savedToken());
   let pairNotice = $state<string | null>(null);
+  let settingsOpen = $state(false);
+  let customiseOpen = $state(false);
+  /** Processes sheet: the gauge tile it was opened from, its order, and the latest rows. */
+  let procsTile = $state<string | null>(null);
+  let procsSort = $state<ProcSort>('cpu');
+  let procRows = $state<ProcRow[] | null>(null);
+  /** Rows with End task in flight (see Processes.svelte). */
+  let procEnding = $state<Ending>({});
+  /** Customise: the unsaved look laid over the snapshot's (instant preview while saving). */
+  let lookOverlay = $state<LookOverlay>(emptyOverlay());
   let snap = $state<Snapshot | null>(null);
   let sessions = $state<AgentSession[]>([]);
   let pending = $state<Pending[]>([]);
@@ -26,8 +61,28 @@
   let toastSeq = 0;
 
   let sock: DeckSocket | null = null;
-  const send = (m: ClientMsg) => sock?.send(m);
+  const send = (m: ClientMsg) => sock?.send(m) ?? false;
   const nav = (cmd: NavCmd) => send({ t: 'nav', cmd });
+
+  function toast(level: string, text: string) {
+    const id = ++toastSeq;
+    toasts = [...toasts, { id, level, text }].slice(-3);
+    setTimeout(() => (toasts = toasts.filter((x) => x.id !== id)), TOAST_MS);
+  }
+
+  // ── Edit mode (pencil in the top bar; Done leaves). ──
+  let editing = $state(false);
+  const editor = new Editor({ send, onError: (msg) => toast('error', msg) });
+  const editState = () => ({ canUndo: editor.canUndo, canRedo: editor.canRedo, ready: editor.ready });
+  let edit = $state(editState());
+  editor.onchange = () => (edit = editState());
+
+  function stopEditing() {
+    editing = false;
+    editor.clearRedo();
+  }
+  // The host can take the deck away (agents screen): edit mode ends rather than coming back.
+  $effect(() => { if (editing && snap && snap.screen !== 'deck') stopEditing(); });
 
   function onMessage(m: ServerMsg) {
     switch (m.t) {
@@ -35,26 +90,43 @@
         const { t: _, ...s } = m;
         offset = s.server_time_ms - Date.now();
         hostClock.offset = offset;
-        live.retain(s.tiles.filter((t) => t.widget).map((t) => t.id));
+        // A clock card's timer face keeps its data too (the host doesn't resend it after a snapshot).
+        live.retain([
+          ...levelTiles(s).flatMap((t) => (t.widget?.kind === 'clock' ? [t.id, t.id + CLOCK_FACE] : t.widget ? [t.id] : [])),
+          NOW_PLAYING_FEED,
+        ]);
         snap = s;
+        editor.onSnapshot(s.rev, s.can_undo);
+        break;
+      }
+      case 'edit_result': {
+        const { t: _, ...r } = m;
+        editor.onResult(r);
         break;
       }
       case 'agents':
         sessions = m.sessions;
         pending = m.pending;
         break;
-      case 'banner': {
-        const id = ++toastSeq;
-        toasts = [...toasts, { id, level: m.level, text: m.text }].slice(-3);
-        setTimeout(() => (toasts = toasts.filter((x) => x.id !== id)), TOAST_MS);
+      case 'banner':
+        toast(m.level, m.text);
         break;
-      }
+      case 'processes':
+        if (procsTile) procRows = m.rows;
+        break;
+      case 'kill_result':
+        procEnding = endingReply(procEnding, m.pid, m.ok);
+        break;
       case 'haptic':
         buzz(m.pattern);
         if (m.pattern === 'finish') wake(); // a timer finished: show it
         break;
       case 'widget':
-        live.ingest(m.tile, snap?.tiles.find((t) => t.id === m.tile)?.widget?.kind, m.data);
+        live.ingest(
+          m.tile,
+          m.tile === NOW_PLAYING_FEED ? 'now_playing' : snap ? levelTiles(snap).find((t) => t.id === m.tile)?.widget?.kind : undefined,
+          m.data,
+        );
         break;
     }
   }
@@ -65,10 +137,17 @@
     const s = connectDeck(tk, {
       onMessage,
       onBinary: ingestBinary,
-      onStatus: (st) => (status = st),
+      onStatus: (st) => {
+        // A new or lost connection: nothing sent before will be answered, and a restarted host
+        // (or another PC) counts revisions from 1 again.
+        editor.disconnected();
+        status = st;
+      },
+      // Drop the token only: in the app the host stays, so pairing again needs just a new code.
       onUnauthorized: () => {
         localStorage.removeItem(TOKEN_KEY);
         snap = null;
+        editing = false;
         pairNotice = 'This device is no longer paired. Enter a new code.';
         token = null;
       },
@@ -82,16 +161,88 @@
 
   $effect(() => keepAwake());
 
-  // Theme → CSS variables.
-  const DEFAULT_ACCENT = '#7c5cff';
-  function applyTheme(th: Theme) {
-    const root = document.documentElement.style;
-    root.setProperty('--accent', CSS.supports('color', th.accent) ? th.accent : DEFAULT_ACCENT);
-    root.setProperty('--radius', `${Math.max(0, th.radius)}px`);
-    root.setProperty('--gap', `${Math.max(0, th.gap)}px`);
-    root.setProperty('--font', th.font ? `"${th.font.replace(/["\\]/g, '')}"` : "'Plus Jakarta Sans'");
-  }
-  $effect(() => { if (snap) applyTheme(snap.theme); });
+  // ── Look: viewport orientation, wallpaper, accent, quality tier → theme on :root. ──
+
+  let viewport = $state({ width: window.innerWidth, height: window.innerHeight });
+  $effect(() => {
+    const on = () => (viewport = { width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  });
+  const orientation = $derived(orientationOf(viewport));
+
+  // Tell the host this screen's size (on connect and after a resize settles), so the PC editor
+  // can preview this device. Not while typing: the on-screen keyboard shrinks the window.
+  $effect(() => {
+    if (status !== 'open') return;
+    const { width, height } = viewport;
+    const t = setTimeout(() => {
+      if (isTyping(document.activeElement)) return;
+      send({ t: 'viewport', w: Math.round(width), h: Math.round(height), dpr: window.devicePixelRatio || 1 });
+    }, VIEWPORT_SETTLE_MS);
+    return () => clearTimeout(t);
+  });
+
+  /** Before the first snapshot (pairing, connecting): today's look. */
+  const NO_WALLPAPER: WallpaperT = {
+    kind: 'none', live: 'aurora', color: '#0b0b10', gradient: [], angle: 155, image: null,
+    dim: 0, blur: 0, saturation: 1, parallax: false,
+  };
+  // Every snapshot is a new object tree: keep the wallpaper's identity while its value is the
+  // same, so nothing downstream (shader, picture bake, accent sampling) restarts on navigation.
+  const sameWallpaper = keepEqual<WallpaperT>();
+  const wallpaper = $derived(sameWallpaper(
+    snap ? { ...$state.snapshot(snap.wallpaper[orientation]), ...$state.snapshot(lookOverlay.wallpaper[orientation]) } : NO_WALLPAPER,
+  ));
+  /** The snapshot's resolved theme with Customise's preview over it. */
+  const theme = $derived<Theme | null>(snap ? { ...snap.theme, ...lookOverlay.theme } : null);
+
+  let tier = $state<Tier>(1);
+  /** Customise → Performance (stored per device, localStorage["tessel.quality"]). */
+  const startMode = loadPerfMode();
+  let perfMode = $state<PerfMode>(startMode);
+  const governor = new QualityGovernor((t) => (tier = t), startMode);
+  tier = governor.tier;
+  // A new mode starts from its own tier; a different wallpaper (for this orientation) starts
+  // again from the top: the old tier measured a different load.
+  $effect(() => governor.setMode(perfMode));
+  $effect(() => {
+    void wallpaper;
+    untrack(() => governor.reset());
+  });
+
+  // Accent from the wallpaper image: sampled once per picture.
+  let imageAccent = $state<string | null>(null);
+  const accentImage = $derived(
+    theme?.accent_from === 'wallpaper' && wallpaper.kind === 'image' ? wallpaper.image : null,
+  );
+  $effect(() => {
+    const file = accentImage;
+    imageAccent = null;
+    if (!file) return;
+    let current = true;
+    pickAccent(mediaUrl(file)).then((c) => current && (imageAccent = c));
+    return () => (current = false);
+  });
+  const accent = $derived(
+    theme ? resolveAccent(theme, { wallpaper, albumPalette: live.nowPlaying?.palette, imageAccent }) : '#7c5cff',
+  );
+
+  $effect(() => {
+    const root = document.documentElement;
+    if (theme) applyTheme({ ...theme, accent }, root);
+    root.setAttribute('data-tier', String(tier));
+    root.setAttribute('data-wall', wallpaper.kind);
+  });
+
+  /**
+   * Album art drives the look (wallpaper in either orientation, so it's ready on rotation, or
+   * the accent): keep now-playing data coming.
+   */
+  const needsArt = $derived(
+    !!snap && (snap.wallpaper.landscape.kind === 'album_art' || snap.wallpaper.portrait.kind === 'album_art'
+      || theme?.accent_from === 'album_art'),
+  );
 
   // ── Screensaver: after theme.idle_minutes without a touch; never while a permission card waits.
   let asleep = $state(false);
@@ -102,7 +253,8 @@
   }
   const cardsWaiting = $derived(pending.some((p) => p.state === 'pending'));
   $effect(() => idle.setMinutes(snap?.theme.idle_minutes ?? 5));
-  $effect(() => idle.setPaused(!snap || cardsWaiting));
+  // Never fall asleep in the middle of editing.
+  $effect(() => idle.setPaused(!snap || cardsWaiting || editing));
   // A permission prompt must never sit behind the screensaver.
   $effect(() => { if (cardsWaiting) asleep = false; });
   $effect(() => {
@@ -118,8 +270,8 @@
     };
   });
   const saverClock = $derived.by(() => {
-    const w = snap?.tiles.find((t) => t.widget?.kind === 'flip_clock')?.widget;
-    return w?.kind === 'flip_clock' ? { seconds: w.seconds, h24: w.h24 } : { seconds: false, h24: true };
+    const w = snap?.tiles.find((t) => t.widget?.kind === 'clock')?.widget;
+    return w?.kind === 'clock' ? { seconds: w.seconds, h24: w.h24 } : { seconds: false, h24: true };
   });
 
   let pageHidden = $state(document.hidden);
@@ -132,14 +284,31 @@
   /*
    * Tell the host which widgets are on screen (it only streams data for those). Sent after every
    * snapshot, because the host resolves the ids against the session's level when this arrives.
-   * Hidden page or agents screen: none. Screensaver: only now playing (its strip shows it).
+   * Hidden page or agents screen: no cards. Screensaver: only now playing (its strip shows it).
+   * Ids are those of the layout on screen (portrait has its own). An album-art look adds the
+   * now-playing feed when no now-playing card brings the art.
    */
   $effect(() => {
     if (status !== 'open' || !snap) return;
-    let tiles = snap.screen === 'deck' && !pageHidden ? snap.tiles.filter((t) => t.widget) : [];
-    if (asleep) tiles = tiles.filter((t) => t.widget?.kind === 'now_playing');
-    send({ t: 'visible', widgets: tiles.map((t) => t.id) });
+    const widgets = visibleWidgets({
+      shown: layoutFor(snap, viewport).tiles,
+      onDeck: snap.screen === 'deck',
+      hidden: pageHidden,
+      asleep,
+      needsArt,
+      timerFaces: clockFaces.timer,
+    });
+    send({ t: 'visible', widgets });
   });
+
+  function openProcesses(tile: TileView, metric: GaugeMetric) {
+    procRows = null;
+    procEnding = {};
+    procsSort = sheetSort(metric);
+    procsTile = tile.id;
+  }
+  // The deck went away (agents screen, edit mode, lost pairing): the sheet goes with it.
+  $effect(() => { if (procsTile && (!snap || snap.screen !== 'deck' || editing)) procsTile = null; });
 
   function goHome() {
     if (!snap) return;
@@ -154,6 +323,17 @@
     nav({ open_screen: snap?.screen === 'agents' ? 'deck' : 'agents' });
   }
 
+  /** Forget the token here (after Unpair, or Switch PC); the Pair screen takes over. */
+  function leave(notice: string | null, forgetHost: boolean) {
+    localStorage.removeItem(TOKEN_KEY);
+    editing = false;
+    if (forgetHost) clearHost();
+    settingsOpen = false;
+    snap = null;
+    pairNotice = notice;
+    token = null;
+  }
+
   function onPaired(tk: string) {
     localStorage.setItem(TOKEN_KEY, tk);
     pairNotice = null;
@@ -161,7 +341,14 @@
   }
 </script>
 
-<div class="backdrop" aria-hidden="true"></div>
+<Wallpaper
+  {wallpaper}
+  albumArt={live.nowPlaying?.artUrl ?? null}
+  {tier}
+  {accent}
+  paused={asleep || pageHidden}
+  onframe={(dt) => governor.frame(dt)}
+/>
 
 <div class="shell">
   {#if !token}
@@ -176,6 +363,8 @@
       </svg>
       <p>{status === 'reconnecting' ? 'Waiting for your PC…' : 'Connecting…'}</p>
     </div>
+  {:else if editing && snap.screen === 'deck'}
+    <EditDeck {snap} {viewport} {editor} {edit} {send} oncustomise={() => (customiseOpen = true)} ondone={stopEditing} />
   {:else}
     <TopBar
       profileName={snap.profile_name}
@@ -187,14 +376,56 @@
       onhome={goHome}
       onlock={() => nav('toggle_lock')}
       onagents={toggleAgents}
+      oncustomise={() => (customiseOpen = true)}
+      onedit={() => (editing = true)}
+      onsettings={() => (settingsOpen = true)}
       oncrumb={toCrumb}
     />
     {#if snap.screen === 'agents'}
       <Agents {sessions} {pending} {offset} {send} onclose={() => nav({ open_screen: 'deck' })} />
     {:else if !asleep}
       <!-- Unmounted while the screensaver covers it: nothing animates behind the opaque layer. -->
-      <Deck {snap} {send} />
+      <Deck {snap} {send} {viewport} onprocesses={openProcesses} />
     {/if}
+  {/if}
+
+  {#if token && snap}
+    <Settings
+      open={settingsOpen}
+      onclose={() => (settingsOpen = false)}
+      onswitch={() => leave(null, true)}
+      onunpaired={() => leave('Unpaired. Enter a new code to pair again.', false)}
+    />
+  {/if}
+
+  {#if token && snap}
+    <Customise
+      open={customiseOpen}
+      onclose={() => (customiseOpen = false)}
+      {snap}
+      {editor}
+      ready={edit.ready}
+      {orientation}
+      {accent}
+      albumArt={live.nowPlaying?.artUrl ?? null}
+      {perfMode}
+      {tier}
+      onperf={(m) => (perfMode = m)}
+      onpreview={(o) => (lookOverlay = o)}
+    />
+  {/if}
+
+  {#if token && snap}
+    <Processes
+      open={procsTile !== null}
+      bind:sort={procsSort}
+      bind:ending={procEnding}
+      rows={procRows}
+      gauge={procsTile ? (live.tiles.get(procsTile) as Record<string, unknown> | undefined) : undefined}
+      live={status === 'open' && !pageHidden && !asleep}
+      {send}
+      onclose={() => (procsTile = null)}
+    />
   {/if}
 
   {#if asleep && token && snap}

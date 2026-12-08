@@ -17,7 +17,7 @@ usage:
 options for running:
   --config-dir <path>         config folder (default %APPDATA%\\Tessel)
   --lan-port <n>              phone port (default 7420)
-  --loopback-port <n>         hooks/pair-page port (default 7421; tessel-hook reads
+  --loopback-port <n>         hooks/pair-page/settings port (default 7421; tessel-hook reads
                               TESSEL_LOOPBACK_PORT)
 
 env: RUST_LOG (default warn,tessel=info), TESSEL_CLIENT_DIR (serve the client from disk)";
@@ -189,6 +189,7 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
     }
     let (config, err) = tessel_host::reload::load_initial(&dir);
     let state = AppState::new(dir.clone(), config, tessel_host::embed::client_dir_override())?;
+    let config_ok = err.is_none();
     *state.last_error.lock().unwrap() = err;
     if let Some(d) = &state.client_dir {
         tracing::info!("serving the client from {}", d.display());
@@ -197,6 +198,10 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().thread_name("tessel-rt").build()?;
     let reload_watch = {
         let _rt = rt.enter();
+        if config_ok {
+            // Timers of tiles removed while the host was off (never against the empty stand-in).
+            state.widgets.prune_timers(&state.config.load().config);
+        }
         tessel_host::actions::ActionRunner::install(&state, Arc::new(tessel_host::actions::RealBackend::new()?));
         tessel_host::widgets::install_real(&state);
         tessel_host::context_watch::spawn(state.clone());
@@ -209,6 +214,7 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
     }
     let ip = ip.unwrap_or(std::net::Ipv4Addr::LOCALHOST);
     let (code, _) = state.pairing.current();
+    tracing::info!("settings http://127.0.0.1:{}/settings", o.loopback_port);
     tracing::info!("pair page {pair_url} — or open http://{ip}:{}/ on the phone and enter {code}", o.lan_port);
 
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
@@ -230,7 +236,8 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
         if state.devices.is_empty() {
             let _ = tessel_host::actions::system::open_url(&pair_url);
         }
-        let tray_result = tray::run(tray::TrayConfig { pair_url, config_dir: dir }, quit);
+        let settings_url = format!("http://127.0.0.1:{}/settings", o.loopback_port);
+        let tray_result = tray::run(tray::TrayConfig { settings_url, pair_url, config_dir: dir }, quit);
         tracing::info!("quitting");
         state.shutdown();
         let _ = stop_tx.send(true);

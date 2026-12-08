@@ -1,7 +1,16 @@
-<!-- Pair this device: 6-digit code from the PC tray. `#pair=<code>` in the URL submits on load. -->
+<!--
+  Pair this device: 6-digit code from the PC tray. `#pair=<code>` in the URL submits on load.
+  In the Tessel app the client is not served by the host, so this also picks the host: scan the
+  pair QR, type the PC's address, or USB (`adb reverse`).
+-->
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { pair } from '../lib/ws';
+  import Icon from '../components/Icon.svelte';
+  import ScanOverlay from '../components/ScanOverlay.svelte';
+  import { displayHost, getHost, isApp, normalizeHost, parsePairUrl, setHost, USB_HOST } from '../lib/host';
+  import { ui } from '../lib/icons';
+  import type { ScanHandle } from '../lib/scan';
+  import { NAME_KEY, pair } from '../lib/ws';
 
   let { onpaired, notice = null }: { onpaired: (token: string) => void; notice?: string | null } = $props();
 
@@ -11,6 +20,13 @@
   let error = $state<string | null>(null);
   let shake = $state(0);
   let input: HTMLInputElement | undefined = $state();
+
+  const app = isApp();
+  let address = $state(displayHost(getHost()));
+  let addressInput: HTMLInputElement | undefined = $state();
+  let scanning = $state(false);
+  let scan: ScanHandle | null = $state(null);
+  const usb = $derived(normalizeHost(address) === USB_HOST);
 
   function defaultName(): string {
     const ua = navigator.userAgent;
@@ -23,11 +39,13 @@
 
   async function submit() {
     if (busy || code.length !== 6) return;
+    if (app && !useAddress()) return;
     busy = true;
     error = null;
     const r = await pair(code, name.trim() || 'Device');
     busy = false;
     if ('token' in r) {
+      localStorage.setItem(NAME_KEY, name.trim() || 'Device');
       onpaired(r.token);
     } else {
       error = r.error;
@@ -36,6 +54,56 @@
       await tick();
       input?.focus();
     }
+  }
+
+  /** App: store the typed address as the host; on a bad one say so and focus it. */
+  function useAddress(): boolean {
+    const h = setHost(address);
+    if (h) {
+      address = displayHost(h);
+      return true;
+    }
+    error = address.trim() ? "That doesn't look like an address. Try 192.168.1.5" : "Enter your PC's address first.";
+    addressInput?.focus();
+    return false;
+  }
+
+  function useUsb() {
+    address = displayHost(USB_HOST);
+    error = null;
+    if (code.length === 6) void submit();
+    else input?.focus();
+  }
+
+  /** App: scan the pair page's QR (`http://<ip>:7420/#pair=<code>`) and pair at once. */
+  async function scanQr() {
+    if (scanning || busy) return;
+    scanning = true;
+    error = null;
+    let found: { host: string; code: string } | null = null;
+    try {
+      const bs = await import('@tauri-apps/plugin-barcode-scanner');
+      let perm = await bs.checkPermissions();
+      if (perm !== 'granted') perm = await bs.requestPermissions();
+      if (perm !== 'granted') {
+        error = 'Camera access is off. Allow it in Settings, or type the address and code.';
+        return;
+      }
+      const { scanFlow } = await import('../lib/scan');
+      scan = scanFlow({ scan: bs.scan, cancel: bs.cancel, qrFormat: bs.Format.QRCode });
+      const r = await scan.result;
+      if ('host' in r) found = r;
+      else if ('invalid' in r) error = "That isn't a Tessel QR code. Scan the one in Tessel's tray window.";
+    } catch {
+      error = "Couldn't open the camera. Type the address and code instead.";
+    } finally {
+      scan = null;
+      scanning = false;
+    }
+    if (!found) return;
+    address = displayHost(found.host);
+    code = found.code;
+    void submit();
   }
 
   function onInput(e: Event) {
@@ -57,6 +125,10 @@
   }
 
   onMount(() => {
+    if (app) {
+      if (address) input?.focus();
+      return;
+    }
     if (!fromHash()) input?.focus();
     // A QR link opened in this tab while it already shows Pair only changes the hash.
     const onHash = () => void fromHash();
@@ -65,10 +137,49 @@
   });
 </script>
 
-<main class="pair">
+{#snippet codeCells()}
+  <label class="code" class:busy class:err={!!error}>
+    <span class="sr">Pairing code</span>
+    <input
+      bind:this={input}
+      value={code}
+      oninput={onInput}
+      inputmode="numeric"
+      autocomplete="one-time-code"
+      pattern="[0-9]*"
+      maxlength="6"
+      disabled={busy}
+      aria-invalid={!!error}
+    />
+    {#key shake}
+      <div class="cells" class:shake={shake > 0} aria-hidden="true">
+        {#each Array(6) as _, i (i)}
+          <div class="cell" class:filled={i < code.length} class:caret={i === code.length && !busy}>
+            {code[i] ?? ''}
+          </div>
+        {/each}
+      </div>
+    {/key}
+  </label>
+{/snippet}
+
+{#snippet statusLine()}
+  <p class="status" role={error ? 'alert' : 'status'}>
+    {#if busy}<span class="spin"></span>Pairing…{:else if error}<span class="e">{error}</span>{:else if notice}{notice}{:else}&nbsp;{/if}
+  </p>
+{/snippet}
+
+{#snippet nameField()}
+  <label class="name">
+    <span>Device name</span>
+    <input bind:value={name} maxlength="64" autocomplete="off" spellcheck="false" />
+  </label>
+{/snippet}
+
+<main class="pair" class:scanning={!!scan}>
   <div class="tess" aria-hidden="true"></div>
 
-  <div class="panel">
+  <div class="panel" class:app>
     <div class="brand">
       <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
         <rect x="2" y="2" width="12.5" height="12.5" rx="3.5" class="m1" />
@@ -79,43 +190,68 @@
       <span class="word">Tessel</span>
     </div>
 
-    <h1>Pair with your PC</h1>
-    <p class="lede">Open Tessel from the system tray on your PC and enter the 6-digit code, or scan its QR code.</p>
+    {#if app}
+      <h1>Connect to your PC</h1>
+      <p class="lede">Open Tessel from the system tray on your PC. Scan its QR code, or type its address and the 6-digit code.</p>
 
-    <label class="code" class:busy class:err={!!error}>
-      <span class="sr">Pairing code</span>
-      <input
-        bind:this={input}
-        value={code}
-        oninput={onInput}
-        inputmode="numeric"
-        autocomplete="one-time-code"
-        pattern="[0-9]*"
-        maxlength="6"
-        disabled={busy}
-        aria-invalid={!!error}
-      />
-      {#key shake}
-        <div class="cells" class:shake={shake > 0} aria-hidden="true">
-          {#each Array(6) as _, i (i)}
-            <div class="cell" class:filled={i < code.length} class:caret={i === code.length && !busy}>
-              {code[i] ?? ''}
+      <div class="ways">
+        <button class="scan" onclick={scanQr} disabled={scanning || busy}>
+          <span class="scan-ico"><Icon node={ui.ScanQrCode} size={44} stroke={1.75} /></span>
+          <span class="scan-t">{scanning ? 'Opening camera…' : 'Scan QR code'}</span>
+          <span class="scan-s">Point the camera at the code on your PC</span>
+        </button>
+
+        <div class="or" aria-hidden="true"><span>or</span></div>
+
+        <div class="manual">
+          <div class="field">
+            <span class="lbl" id="addr-lbl">PC address</span>
+            <div class="addr-row">
+              <label class="addr">
+                <Icon node={ui.Monitor} size={20} />
+                <input
+                  bind:this={addressInput}
+                  bind:value={address}
+                  aria-labelledby="addr-lbl"
+                  placeholder="192.168.1.5"
+                  inputmode="url"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  disabled={busy}
+                  onkeydown={(e) => { if (e.key === 'Enter') { if (code.length === 6) void submit(); else input?.focus(); } }}
+                />
+              </label>
+              <button class="usb" class:on={usb} onclick={useUsb} disabled={busy} aria-pressed={usb}>
+                <Icon node={ui.Usb} size={20} />USB
+              </button>
             </div>
-          {/each}
+            {#if usb}
+              <p class="hint">USB cable: run <code>adb reverse tcp:7420 tcp:7420</code> on your PC.</p>
+            {/if}
+          </div>
+
+          <div class="field">
+            <span class="lbl">Pairing code</span>
+            {@render codeCells()}
+          </div>
         </div>
-      {/key}
-    </label>
+      </div>
 
-    <p class="status" role={error ? 'alert' : 'status'}>
-      {#if busy}<span class="spin"></span>Pairing…{:else if error}<span class="e">{error}</span>{:else if notice}{notice}{:else}&nbsp;{/if}
-    </p>
+      {@render statusLine()}
+      {@render nameField()}
+    {:else}
+      <h1>Pair with your PC</h1>
+      <p class="lede">Open Tessel from the system tray on your PC and enter the 6-digit code, or scan its QR code.</p>
 
-    <label class="name">
-      <span>Device name</span>
-      <input bind:value={name} maxlength="64" autocomplete="off" spellcheck="false" />
-    </label>
+      {@render codeCells()}
+      {@render statusLine()}
+      {@render nameField()}
+    {/if}
   </div>
 </main>
+
+{#if scan}<ScanOverlay oncancel={() => scan?.cancel()} />{/if}
 
 <style>
   .pair {
@@ -232,6 +368,130 @@
     -webkit-user-select: text;
     user-select: text;
   }
+  /* App mode: scan + manual side by side on a landscape tablet, stacked when narrow. */
+  .panel.app { width: min(960px, 100%); }
+  .ways {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 22px;
+    align-items: stretch;
+  }
+  @media (min-width: 820px) {
+    .ways { grid-template-columns: 1fr auto 1.15fr; gap: 28px; }
+    .or { flex-direction: column; }
+    .or::before, .or::after { width: 1px; height: auto; }
+  }
+  .scan {
+    font: inherit;
+    color: var(--text);
+    min-height: 200px;
+    padding: 28px 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    border-radius: 24px;
+    background:
+      radial-gradient(120% 90% at 50% 0%, color-mix(in oklab, var(--accent) 26%, transparent), transparent 70%),
+      var(--surface);
+    border: 1px solid color-mix(in oklab, var(--accent) 45%, transparent);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 18px 50px -24px var(--accent-glow);
+    cursor: pointer;
+    transition: transform 160ms var(--ease-out), background-color 160ms var(--ease-out);
+  }
+  .scan:active:not(:disabled) { transform: scale(0.98); }
+  .scan:disabled { opacity: 0.6; cursor: default; }
+  .scan-ico {
+    width: 84px;
+    height: 84px;
+    display: grid;
+    place-items: center;
+    border-radius: 22px;
+    color: var(--accent-ink);
+    background: var(--accent-soft);
+    margin-bottom: 6px;
+  }
+  .scan-t { font-size: 21px; font-weight: 800; letter-spacing: -0.02em; }
+  .scan-s { font-size: 13.5px; color: var(--muted); }
+
+  .or { display: flex; align-items: center; gap: 12px; color: var(--faint); font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
+  .or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line-2); }
+
+  /* The whole form column is centred: address row and pairing code share one centred axis. */
+  .manual { display: flex; flex-direction: column; gap: 24px; justify-content: center; width: 100%; max-width: 34rem; margin-inline: auto; }
+  .field { display: flex; flex-direction: column; gap: 10px; align-items: center; text-align: center; }
+  .lbl { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
+  .addr-row { display: flex; gap: 10px; width: 100%; }
+  .addr {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 14px;
+    min-height: 56px;
+    border-radius: 15px;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--line-2);
+  }
+  .addr:focus-within { border-color: color-mix(in oklab, var(--accent) 60%, transparent); }
+  .addr input {
+    flex: 1;
+    min-width: 0;
+    font: inherit;
+    font-size: 17px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: none;
+    border: 0;
+    outline: none;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  .addr input::placeholder { color: var(--faint); font-weight: 600; }
+  .usb {
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--muted);
+    min-height: 56px;
+    padding: 0 18px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-radius: 15px;
+    background: var(--surface);
+    border: 1px solid var(--line-2);
+    cursor: pointer;
+    transition: transform 160ms var(--ease-out), color 160ms var(--ease-out);
+  }
+  .usb:active:not(:disabled) { transform: scale(0.97); }
+  .usb.on {
+    color: var(--accent-ink);
+    background: var(--accent-soft);
+    border-color: color-mix(in oklab, var(--accent) 50%, transparent);
+  }
+  .hint { margin: 2px 0 0; text-align: center; font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .hint code {
+    font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+    font-size: 12.5px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    color: var(--text);
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  .app .lede { max-width: 56ch; }
+  .app .status { justify-content: center; text-align: center; }
+
+  .pair.scanning .panel,
+  .pair.scanning .tess { visibility: hidden; }
+
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
   @keyframes rise { from { opacity: 0; transform: translateY(16px); } }

@@ -1,0 +1,147 @@
+//! Wallpaper and card images: uploaded by a paired device, stored by content hash under
+//! `<config>/wallpapers`, served back only with a valid token. The PC editor uses the same
+//! handlers on the loopback listener, where the loopback guard stands in for the token.
+use crate::app::AppState;
+use axum::{
+    body::Body,
+    extract::{Path, Query, Request, State},
+    http::{header, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
+
+type Shared = Arc<AppState>;
+
+/// Largest accepted upload.
+pub const MAX_UPLOAD: usize = 15 * 1024 * 1024;
+
+#[derive(Deserialize)]
+pub struct TokenQuery {
+    token: Option<String>,
+}
+
+#[derive(Serialize)]
+struct UploadResp {
+    file: String,
+}
+
+/// File extension for JPEG, PNG or WebP by magic bytes.
+fn sniff(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if b.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("png")
+    } else if b.len() >= 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+/// `<64 lowercase hex>.(jpg|png|webp)` and nothing else; returns the extension.
+fn valid_name(name: &str) -> Option<&str> {
+    let (stem, ext) = name.split_once('.')?;
+    let hex_ok = stem.len() == 64 && stem.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c));
+    (hex_ok && matches!(ext, "jpg" | "png" | "webp")).then_some(ext)
+}
+
+fn authorized(st: &AppState, q: &TokenQuery) -> bool {
+    q.token.as_deref().and_then(|t| st.devices.verify(t)).is_some()
+}
+
+/// Read the body up to [`MAX_UPLOAD`]. `None` if it is larger. The rest of an oversized body is read
+/// and dropped (up to a hard cap) so the client gets the 413 instead of a connection reset.
+async fn read_limited(body: Body) -> Option<Vec<u8>> {
+    use futures_util::StreamExt;
+    let mut stream = body.into_data_stream();
+    let mut buf = Vec::new();
+    let mut seen = 0usize;
+    while let Some(chunk) = stream.next().await {
+        let Ok(chunk) = chunk else { return None };
+        seen += chunk.len();
+        if seen > MAX_UPLOAD * 2 {
+            return None;
+        }
+        if seen <= MAX_UPLOAD {
+            buf.extend_from_slice(&chunk);
+        }
+    }
+    (seen <= MAX_UPLOAD).then_some(buf)
+}
+
+/// `POST /api/media?token=`: raw image bytes in, `{"file": "<sha256>.<ext>"}` out.
+pub async fn upload(State(st): State<Shared>, Query(q): Query<TokenQuery>, req: Request) -> Response {
+    if !authorized(&st, &q) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    store(st, req).await
+}
+
+/// `POST /api/media` on the loopback listener (PC editor): as [`upload`], no token.
+pub async fn upload_local(State(st): State<Shared>, req: Request) -> Response {
+    store(st, req).await
+}
+
+async fn store(st: Shared, req: Request) -> Response {
+    let Some(bytes) = read_limited(req.into_body()).await else {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    };
+    let Some(ext) = sniff(&bytes) else {
+        return (StatusCode::UNSUPPORTED_MEDIA_TYPE, "only JPEG, PNG or WebP images").into_response();
+    };
+    let file = format!("{}.{ext}", hex::encode(Sha256::digest(&bytes)));
+    let dir = st.config_dir.join("wallpapers");
+    let path = dir.join(&file);
+    let stored = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        if path.exists() {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&dir)?;
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, &bytes)?;
+        std::fs::rename(&tmp, &path)
+    })
+    .await;
+    match stored {
+        Ok(Ok(())) => Json(UploadResp { file }).into_response(),
+        other => {
+            tracing::error!("could not store media: {other:?}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// `GET /media/<sha256>.<ext>?token=`
+pub async fn serve(State(st): State<Shared>, Path(name): Path<String>, Query(q): Query<TokenQuery>) -> Response {
+    if !authorized(&st, &q) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    send_file(&st, &name).await
+}
+
+/// `GET /media/<sha256>.<ext>` on the loopback listener (PC editor): as [`serve`], no token.
+pub async fn serve_local(State(st): State<Shared>, Path(name): Path<String>) -> Response {
+    send_file(&st, &name).await
+}
+
+async fn send_file(st: &AppState, name: &str) -> Response {
+    let Some(ext) = valid_name(name) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mime = match ext {
+        "jpg" => "image/jpeg",
+        "png" => "image/png",
+        _ => "image/webp",
+    };
+    match tokio::fs::read(st.config_dir.join("wallpapers").join(name)).await {
+        Ok(bytes) => Response::builder()
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::CACHE_CONTROL, "private, max-age=31536000, immutable")
+            .body(Body::from(bytes))
+            .unwrap(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}

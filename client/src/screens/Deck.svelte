@@ -4,40 +4,35 @@
   import Tile from '../components/Tile.svelte';
   import { createPressTracker, type GestureEvent } from '../lib/gesture';
   import { buzz } from '../lib/haptics';
-  import { layoutFor } from '../lib/layout';
-  import type { ClientMsg, Snapshot } from '../lib/protocol';
-  import { splitSub, widgetHas } from '../lib/widgets';
+  import { cellSize, layoutFor, type Viewport } from '../lib/layout';
+  import type { ClientMsg, Snapshot, TileView } from '../lib/protocol';
+  import { clockFaces } from '../lib/faces.svelte';
+  import { FACE_SWITCH, pressHas, type GaugeMetric } from '../lib/widgets';
 
   const HOLD_MS = 800;
 
-  let { snap, send }: { snap: Snapshot; send: (m: ClientMsg) => void } = $props();
+  let { snap, send, viewport, onprocesses }: {
+    snap: Snapshot;
+    send: (m: ClientMsg) => void;
+    /** A gauge card without a tap action of its own was tapped: open the Processes sheet. */
+    onprocesses: (tile: TileView, metric: GaugeMetric) => void;
+    /** The window: decides the orientation (and so which layout), same as App's wallpaper. */
+    viewport: Viewport;
+  } = $props();
 
   let stageW = $state(0);
   let stageH = $state(0);
   let activeTile = $state<string | null>(null);
   let flashes = $state<Record<string, number>>({});
 
-  /** Display layout: a wide grid on a portrait stage is drawn transposed (ids unchanged). */
-  const layout = $derived(layoutFor(snap.grid, snap.tiles, { width: stageW, height: stageH }));
+  /** Display layout: the host's portrait layout, or a wide grid transposed (ids unchanged). */
+  const layout = $derived(layoutFor(snap, viewport));
   const cols = $derived(Math.max(1, layout.grid.cols));
   const rows = $derived(Math.max(1, layout.grid.rows));
   const gap = $derived(snap.theme.gap);
 
-  /*
-   * Cells fill the stage. Landscape keeps them near square (h ≤ 1.15w, w ≤ 1.6h); portrait lets
-   * rows stretch to use the height, up to h = 1.6w, and centres what is left.
-   */
-  const MAX_TALL_LANDSCAPE = 1.15;
-  const MAX_TALL_PORTRAIT = 1.6;
-  const MAX_WIDE = 1.6;
-  const cell = $derived.by(() => {
-    let w = (stageW - gap * (cols - 1)) / cols;
-    let h = (stageH - gap * (rows - 1)) / rows;
-    const maxTall = stageH > stageW ? MAX_TALL_PORTRAIT : MAX_TALL_LANDSCAPE;
-    if (h > w * maxTall) h = w * maxTall;
-    if (w > h * MAX_WIDE) w = h * MAX_WIDE;
-    return { w: Math.max(0, Math.floor(w)), h: Math.max(0, Math.floor(h)) };
-  });
+  /** Cells fill the stage (shared with edit mode, so cards keep their size between modes). */
+  const cell = $derived(cellSize(stageW, stageH, { cols, rows }, gap));
 
   /** Grid cells not covered by any tile: drawn as faint sockets. */
   const emptyCells = $derived.by(() => {
@@ -52,7 +47,7 @@
 
   const levelKey = $derived(`${snap.profile}/${snap.path.join('/')}`);
 
-  const byId = $derived(new Map(snap.tiles.map((t) => [t.id, t])));
+  const byId = $derived(new Map(layout.tiles.map((t) => [t.id, t])));
 
   function onGesture(e: GestureEvent) {
     if ('swipe' in e) {
@@ -60,16 +55,27 @@
       if (e.swipe === 'right' && snap.path.length > 0) send({ t: 'nav', cmd: 'back' });
       return;
     }
+    if (e.tile.endsWith(FACE_SWITCH)) {
+      // A clock card's clock/timer switch: this screen only, nothing goes to the host.
+      buzz('press');
+      clockFaces.toggle(e.tile.slice(0, -FACE_SWITCH.length));
+      return;
+    }
+    const t = byId.get(e.tile);
+    if (e.kind === 'tap' && t?.widget?.kind === 'gauge' && !t.has.tap) {
+      buzz('press');
+      flashes[e.tile] = (flashes[e.tile] ?? 0) + 1;
+      onprocesses(t, t.widget.metric);
+      return;
+    }
     send({ t: 'press', tile: e.tile, kind: e.kind });
     buzz('press');
     flashes[e.tile] = (flashes[e.tile] ?? 0) + 1;
   }
 
-  /** Triggers for a press id: a tile, or a widget sub-target `"<tile>#next"` (tap only). */
+  /** Triggers for a press id: a tile, a widget sub-target `"<tile>#next"`, a clock's timer face. */
   function hasFor(id: string) {
-    const [tileId, sub] = splitSub(id);
-    const t = byId.get(tileId);
-    return t ? widgetHas(t, sub) : undefined;
+    return pressHas(id, (tileId) => byId.get(tileId));
   }
 
   const tracker = createPressTracker({
@@ -149,11 +155,12 @@
           {flashes}
           holdMs={HOLD_MS}
           {send}
+          deck
         />
       {/each}
     </div>
   {/key}
-  {#if snap.tiles.length === 0}
+  {#if layout.tiles.length === 0}
     <div class="empty">
       <p class="empty-title">Nothing here yet</p>
       <p class="empty-sub">Add tiles to <span class="mono">profiles/{snap.profile || '…'}.toml</span> on your PC.</p>
@@ -173,12 +180,13 @@
   .grid {
     display: grid;
     gap: var(--gap);
+    /* Transform only: fading an ancestor would cut the glass tiles off from the wallpaper. */
     animation: level-in 360ms var(--ease-out) backwards;
   }
   .socket {
     border-radius: var(--radius);
-    border: 1px dashed rgb(255 255 255 / 0.05);
-    background: rgb(255 255 255 / 0.012);
+    border: 1px dashed color-mix(in oklab, var(--line) 70%, transparent);
+    background: color-mix(in oklab, var(--surface) 30%, transparent);
   }
   .empty {
     position: absolute;
@@ -188,6 +196,6 @@
   .empty-title { margin: 0 0 6px; font-weight: 700; font-size: 17px; }
   .empty-sub { margin: 0; color: var(--muted); font-size: 13.5px; }
   @keyframes level-in {
-    from { opacity: 0; transform: scale(0.985); }
+    from { transform: scale(0.985); }
   }
 </style>

@@ -1,0 +1,7 @@
+# Tessel global settings
+[theme]
+accent = "#ff0000"   # red, for now
+radius = 30
+
+[devices.default]
+start_profile = "home"

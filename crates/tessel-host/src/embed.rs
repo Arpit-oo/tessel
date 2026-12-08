@@ -39,6 +39,20 @@ pub fn file(path: &str) -> Option<Response> {
     Dist::get(path).map(|f| respond(path, f))
 }
 
+/// A client file by path (no leading slash): from `dir` when given, else embedded. Same cache
+/// rules either way.
+pub async fn client_file(dir: Option<&PathBuf>, path: &str) -> Option<Response> {
+    let Some(dir) = dir else { return file(path) };
+    // Only plain relative paths under `dir`.
+    if path.split('/').any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.contains(['\\', ':'])) {
+        return None;
+    }
+    let bytes = tokio::fs::read(dir.join(path)).await.ok()?;
+    let mime = mime_guess::from_path(path).first_or_octet_stream().to_string();
+    let cache = if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
+    Some(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, cache.to_string())], bytes).into_response())
+}
+
 /// Embedded file names (for finding hashed asset names).
 pub fn names() -> impl Iterator<Item = String> {
     Dist::iter().map(|n| n.into_owned())

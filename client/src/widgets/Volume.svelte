@@ -149,7 +149,7 @@
     text-align: center;
     pointer-events: none;
     font-variant-numeric: tabular-nums;
-    text-shadow: 0 1px 8px rgb(0 0 0 / 0.5);
+    text-shadow: var(--text-shadow);
   }
   .num { font-size: clamp(16px, 22cqmin, 38px); font-weight: 800; letter-spacing: -0.03em; }
   .pc { font-size: clamp(10px, 10cqmin, 16px); font-weight: 700; opacity: 0.7; margin-left: 1px; }
@@ -162,13 +162,14 @@
     padding: clamp(7px, 7cqmin, 12px);
     transform: translateX(-50%);
     border-radius: 50%;
-    background: rgb(10 10 14 / 0.45);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 4px 14px -4px rgb(0 0 0 / 0.7);
+    color: var(--text);
+    background: var(--float-bg);
+    box-shadow: inset 0 1px 0 var(--sheen), 0 4px 14px -4px var(--shadow-soft);
     backdrop-filter: blur(6px);
     -webkit-backdrop-filter: blur(6px);
     transition: transform 160ms var(--ease-out), background-color 160ms;
   }
-  .mute.active { transform: translateX(-50%) scale(0.86); background: color-mix(in oklab, var(--accent) 40%, black); }
+  .mute.active { transform: translateX(-50%) scale(0.86); background: color-mix(in oklab, var(--accent) 40%, var(--float-bg)); }
   .muted .mute { color: var(--danger); }
 
   /* Wide: fill from the left, mute on the left, number on the right. */

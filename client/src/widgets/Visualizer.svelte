@@ -10,7 +10,11 @@
   import { BANDS } from '../lib/widgets';
 
   type Style = 'bars' | 'mirror' | 'radial';
-  let { style = 'bars' }: { style?: Style } = $props();
+  let { style = 'bars', frames = onFrame }: {
+    style?: Style;
+    /** Where band frames come from (the host stream; the widget gallery passes sample frames). */
+    frames?: typeof onFrame;
+  } = $props();
 
   const ATTACK_MS = 34;
   const RELEASE_MS = 120;
@@ -285,7 +289,7 @@
     resize();
     const ro = new ResizeObserver(resize);
     ro.observe(wrap);
-    const off = onFrame((f) => {
+    const off = frames((f) => {
       target.set(f);
       loop.frame();
     });

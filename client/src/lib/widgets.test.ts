@@ -7,7 +7,10 @@ import {
   gaugeReading,
   mergeNowPlaying,
   pickTint,
+  NOW_PLAYING_FEED,
+  pressHas,
   splitSub,
+  visibleWidgets,
   widgetHas,
 } from './widgets';
 
@@ -15,11 +18,14 @@ const tile = (w: TileView['widget'], has: Partial<TileView['has']> = {}): TileVi
   id: 'home/0,0',
   pos: [0, 0],
   span: [1, 1],
+  key: null,
   label: null,
   icon: null,
   style: null,
   widget: w,
   has: { tap: false, long: false, double: false, hold: false, ...has },
+  on: {},
+  folder: false,
 });
 
 describe('widget press targets', () => {
@@ -34,7 +40,34 @@ describe('widget press targets', () => {
   });
 
   it('timer_tile_has_tap_and_long', () => {
-    expect(widgetHas(tile({ kind: 'timer', minutes: 25 }), null)).toEqual({ tap: true, long: true, double: false, hold: false });
+    expect(widgetHas(tile({ kind: 'timer', minutes: 25, mode: 'countdown' }), null)).toEqual({ tap: true, long: true, double: false, hold: false });
+    // Its chips are tap targets.
+    expect(widgetHas(tile({ kind: 'timer', minutes: 25, mode: 'countdown' }), 'm5')).toEqual({ tap: true, long: false, double: false, hold: false });
+    expect(widgetHas(tile({ kind: 'timer', minutes: 25, mode: 'countdown' }), 'sw')?.tap).toBe(true);
+  });
+
+  it('clock_face_targets', () => {
+    const clock = tile({ kind: 'clock', style: 'dot_matrix', seconds: false, h24: true, date: false });
+    const np = { ...tile({ kind: 'now_playing' }), id: 'home/2,0' };
+    const of = (id: string) => [clock, np].find((t) => t.id === id);
+    const TAP = { tap: true, long: false, double: false, hold: false };
+    // The face switch and the timer face (tap = start/pause, long = reset) and its chips.
+    expect(pressHas('home/0,0#view', of)).toEqual(TAP);
+    expect(pressHas('home/0,0#timer', of)).toEqual({ tap: true, long: true, double: false, hold: false });
+    expect(pressHas('home/0,0#timer#m25', of)).toEqual(TAP);
+    expect(pressHas('home/0,0#timer#mute', of)).toBeUndefined();
+    // Only clock cards have them.
+    expect(pressHas('home/2,0#view', of)).toBeUndefined();
+    expect(pressHas('home/2,0#timer', of)).toBeUndefined();
+    // Everything else as before.
+    expect(pressHas('home/2,0#next', of)).toEqual(TAP);
+    expect(pressHas('home/0,0', of)).toEqual(clock.has);
+    expect(pressHas('nope', of)).toBeUndefined();
+  });
+
+  it('gauge_tile_taps', () => {
+    expect(widgetHas(tile({ kind: 'gauge', metric: 'gpu' }), null)).toEqual({ tap: true, long: false, double: false, hold: false });
+    expect(widgetHas(tile({ kind: 'gauge', metric: 'cpu' }), 'next')).toBeUndefined();
   });
 
   it('split_sub_only_known_suffixes', () => {
@@ -123,5 +156,38 @@ describe('gauges', () => {
     expect(formatRate(900)).toEqual(['900', 'B/s']);
     expect(formatRate(15_360)).toEqual(['15', 'KB/s']);
     expect(formatRate(1_572_864)).toEqual(['1.5', 'MB/s']);
+  });
+});
+
+describe('visible widgets', () => {
+  const gauge = { ...tile({ kind: 'gauge', metric: 'cpu' }), id: 'g' };
+  const np = { ...tile({ kind: 'now_playing' }), id: 'np' };
+  const plain = { ...tile(null), id: 'p' };
+  const base = { onDeck: true, hidden: false, asleep: false, needsArt: false };
+
+  it('album_art_look_subscribes_to_the_feed_without_a_card', () => {
+    expect(visibleWidgets({ ...base, shown: [gauge, plain] })).toEqual(['g']);
+    expect(visibleWidgets({ ...base, shown: [gauge, plain], needsArt: true })).toEqual(['g', NOW_PLAYING_FEED]);
+    // A now-playing card on screen already brings the art.
+    expect(visibleWidgets({ ...base, shown: [gauge, np], needsArt: true })).toEqual(['g', 'np']);
+    // Agents screen: no cards, but the wallpaper behind it still wants the art.
+    expect(visibleWidgets({ ...base, shown: [gauge, np], onDeck: false, needsArt: true })).toEqual([NOW_PLAYING_FEED]);
+    // Screensaver: only now playing.
+    expect(visibleWidgets({ ...base, shown: [gauge, np], asleep: true })).toEqual(['np']);
+    expect(visibleWidgets({ ...base, shown: [gauge], asleep: true, needsArt: true })).toEqual([NOW_PLAYING_FEED]);
+    // Hidden page: nothing at all.
+    expect(visibleWidgets({ ...base, shown: [gauge, np], hidden: true, needsArt: true })).toEqual([]);
+  });
+
+  it('clock_on_its_timer_face_shows_the_face', () => {
+    const clock = { ...tile({ kind: 'clock', style: 'dot_matrix', seconds: false, h24: true, date: false }), id: 'c' };
+    expect(visibleWidgets({ ...base, shown: [clock, gauge] })).toEqual(['c', 'g']);
+    expect(visibleWidgets({ ...base, shown: [clock, gauge], timerFaces: new Set(['c', 'g']) })).toEqual(['c#timer', 'g']);
+    // Keyed by the card's id, not its place: moved to another cell it still shows its face.
+    const keyed = { ...clock, id: 'home/clock', key: 'clock', pos: [0, 0] as [number, number] };
+    const moved = { ...keyed, pos: [3, 1] as [number, number] };
+    const faces = new Set(['home/clock']);
+    expect(visibleWidgets({ ...base, shown: [keyed], timerFaces: faces })).toEqual(['home/clock#timer']);
+    expect(visibleWidgets({ ...base, shown: [moved], timerFaces: faces })).toEqual(['home/clock#timer']);
   });
 });

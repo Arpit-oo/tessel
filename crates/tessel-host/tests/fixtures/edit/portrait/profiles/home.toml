@@ -1,0 +1,14 @@
+name = "Home"
+grid = { cols = 3, rows = 1 }
+
+[portrait]
+grid = { cols = 1, rows = 3 }
+place = [
+  { id = "build", pos = [0, 0] },
+]
+
+[[tile]]
+id = "build"
+pos = [0, 0]
+label = "Build"
+on.tap = { hotkey = "ctrl+b" }

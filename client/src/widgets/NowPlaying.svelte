@@ -112,7 +112,7 @@
     inset: -20%;
     background-size: cover;
     background-position: center;
-    filter: blur(28px) saturate(1.5) brightness(0.75);
+    filter: blur(28px) saturate(1.5) brightness(var(--wash-bright));
     transform: scale(1.1);
     opacity: 0.85;
     animation: wash-in 700ms var(--ease-out) both;
@@ -121,8 +121,8 @@
     position: absolute;
     inset: 0;
     background:
-      linear-gradient(180deg, rgb(8 8 12 / 0.15), rgb(8 8 12 / 0.55) 70%, rgb(8 8 12 / 0.75)),
-      radial-gradient(120% 90% at 0% 0%, transparent, rgb(0 0 0 / 0.35));
+      linear-gradient(180deg, rgb(var(--veil) / var(--veil-0)), rgb(var(--veil) / var(--veil-1)) 70%, rgb(var(--veil) / var(--veil-2))),
+      radial-gradient(120% 90% at 0% 0%, transparent, rgb(var(--veil) / calc(var(--veil-0) + 0.2)));
   }
   .empty .scrim { background: none; }
 
@@ -143,10 +143,10 @@
     max-width: 44cqw;
     border-radius: calc(var(--radius) * 0.7);
     overflow: hidden;
-    background: rgb(255 255 255 / 0.05);
+    background: var(--surface);
     box-shadow:
-      0 12px 28px -10px rgb(0 0 0 / 0.9),
-      0 0 0 1px rgb(255 255 255 / 0.08);
+      0 12px 28px -10px var(--shadow-deep),
+      0 0 0 1px var(--line);
     transition: transform 500ms var(--ease-out);
   }
   .np:not(.playing) .art { transform: scale(0.94); }
@@ -165,7 +165,7 @@
     color: var(--faint);
     background:
       radial-gradient(80% 80% at 30% 20%, var(--accent-soft), transparent 70%),
-      rgb(255 255 255 / 0.03);
+      var(--surface);
   }
   .info {
     flex: 1;
@@ -186,7 +186,7 @@
   .meta :global(.artist) {
     font-size: clamp(11px, 9.5cqh, 16px);
     font-weight: 500;
-    color: rgb(243 243 246 / 0.7);
+    color: color-mix(in oklab, var(--text) 72%, transparent);
   }
   .title.idle { color: var(--muted); }
   .empty .artist { color: var(--faint); }
@@ -195,7 +195,7 @@
   .track {
     height: 4px;
     border-radius: 2px;
-    background: rgb(255 255 255 / 0.14);
+    background: var(--track);
     overflow: hidden;
   }
   .fill {
@@ -204,7 +204,9 @@
     transform-origin: 0 50%;
     background: var(--accent-ink);
     box-shadow: 0 0 10px var(--accent-glow);
-    transition: transform 1s linear;
+    /* Steps once a second, no gliding transition: a bar that is always animating makes the WebView
+       repaint every frame, and with glass cards that halves the frame rate on the Tab A8. On a
+       song the step is a pixel or two. */
   }
   .times {
     display: flex;
@@ -212,7 +214,7 @@
     font-size: clamp(9px, 7cqh, 11.5px);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    color: rgb(243 243 246 / 0.55);
+    color: var(--muted);
   }
 
   .controls {
@@ -235,8 +237,8 @@
   .zone.play svg { width: clamp(22px, 19cqh, 34px); }
   .zone.play {
     flex: 1.3;
-    background: rgb(255 255 255 / 0.1);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1);
+    background: var(--chip-bg);
+    box-shadow: inset 0 1px 0 var(--sheen);
   }
   .zone.active {
     transform: scale(0.88);

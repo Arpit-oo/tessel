@@ -5,15 +5,36 @@ import type { TileView, WidgetKind } from './protocol';
 // ── Press targets ────────────────────────────────────────────────────────────
 
 /** Sub-targets the host accepts as `"<tile>#<sub>"` (crates/tessel-host widgets::SUB_TARGETS). */
-export const SUB_TARGETS = ['prev', 'play', 'next', 'mute'] as const;
+export const SUB_TARGETS = ['prev', 'play', 'next', 'mute', 'm1', 'm5', 'm10', 'm25', 'sw'] as const;
 export type SubTarget = (typeof SUB_TARGETS)[number];
+
+/** A timer's chips: countdown lengths and the stopwatch (host timer::Preset). */
+export const TIMER_PRESETS: readonly { sub: SubTarget; minutes: number | null; label: string }[] = [
+  { sub: 'm1', minutes: 1, label: '1' },
+  { sub: 'm5', minutes: 5, label: '5' },
+  { sub: 'm10', minutes: 10, label: '10' },
+  { sub: 'm25', minutes: 25, label: '25' },
+  { sub: 'sw', minutes: null, label: 'Stopwatch' },
+];
 
 const SUBS_OF: Partial<Record<WidgetKind['kind'], readonly SubTarget[]>> = {
   now_playing: ['prev', 'play', 'next'],
   volume: ['mute'],
+  timer: TIMER_PRESETS.map((p) => p.sub),
 };
 
+/**
+ * A clock card's timer face (host widgets::CLOCK_FACE): `"<clock tile>#timer"` is shown, pressed
+ * and fed like a timer tile, starting as a 5-minute countdown.
+ */
+export const CLOCK_FACE = '#timer';
+/** What a clock card's timer face counts before a chip is picked (host timer::CLOCK_FACE_TIMER). */
+export const CLOCK_FACE_TIMER = { kind: 'timer', minutes: 5, mode: 'countdown' } as const satisfies WidgetKind;
+/** The clock card's clock/timer switch: handled here, never sent to the host. */
+export const FACE_SWITCH = '#view';
+
 const TAP: Has = { tap: true, long: false, double: false, hold: false };
+const NONE: Has = { tap: false, long: false, double: false, hold: false };
 
 /** `"home/0,0#next"` → `["home/0,0", "next"]`; anything else is a plain tile id. */
 export function splitSub(id: string): [string, SubTarget | null] {
@@ -31,7 +52,57 @@ export function widgetHas(tile: TileView, sub: SubTarget | null): Has | undefine
   const w = tile.widget;
   if (sub) return w && SUBS_OF[w.kind]?.includes(sub) ? TAP : undefined;
   if (w?.kind === 'timer') return { ...tile.has, tap: true, long: true };
+  // Tapping a gauge opens the Processes sheet (unless the card has its own tap action).
+  if (w?.kind === 'gauge') return { ...tile.has, tap: true };
   return tile.has;
+}
+
+/**
+ * Triggers for any press id on the deck: a tile, a widget sub-target, a clock card's timer face
+ * (`"<tile>#timer"`, and its chips `"<tile>#timer#m5"`) or its face switch (`"<tile>#view"`).
+ */
+export function pressHas(id: string, tileOf: (id: string) => TileView | undefined): Has | undefined {
+  if (id.endsWith(FACE_SWITCH)) {
+    return tileOf(id.slice(0, -FACE_SWITCH.length))?.widget?.kind === 'clock' ? TAP : undefined;
+  }
+  const [target, sub] = splitSub(id);
+  if (target.endsWith(CLOCK_FACE)) {
+    const t = tileOf(target.slice(0, -CLOCK_FACE.length));
+    return t?.widget?.kind === 'clock' ? widgetHas({ ...t, has: NONE, widget: CLOCK_FACE_TIMER }, sub) : undefined;
+  }
+  const t = tileOf(target);
+  return t ? widgetHas(t, sub) : undefined;
+}
+
+// ── Visible widgets ──────────────────────────────────────────────────────────
+
+/**
+ * Reserved `visible` entry (host widgets::NOW_PLAYING_FEED): now-playing data with no
+ * now-playing card on screen, for the album-art wallpaper and accent. Arrives as a `widget`
+ * message for this id.
+ */
+export const NOW_PLAYING_FEED = '@now_playing';
+
+/**
+ * The `visible` list: widget tiles on screen (none while the page is hidden or the agents screen
+ * is up; only now playing under the screensaver), plus the now-playing feed when the look needs
+ * album art and no now-playing card already brings it.
+ */
+export function visibleWidgets(o: {
+  shown: readonly TileView[];
+  onDeck: boolean;
+  hidden: boolean;
+  asleep: boolean;
+  needsArt: boolean;
+  /** Clock cards turned to their timer face: their `#timer` face is what's on screen. */
+  timerFaces?: ReadonlySet<string>;
+}): string[] {
+  if (o.hidden) return [];
+  let tiles = o.onDeck ? o.shown.filter((t) => t.widget) : [];
+  if (o.asleep) tiles = tiles.filter((t) => t.widget?.kind === 'now_playing');
+  const ids = tiles.map((t) => (t.widget?.kind === 'clock' && o.timerFaces?.has(t.id) ? t.id + CLOCK_FACE : t.id));
+  if (o.needsArt && !tiles.some((t) => t.widget?.kind === 'now_playing')) ids.push(NOW_PLAYING_FEED);
+  return ids;
 }
 
 // ── Visualizer frames ────────────────────────────────────────────────────────

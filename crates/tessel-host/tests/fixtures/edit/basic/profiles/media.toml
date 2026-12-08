@@ -1,0 +1,2 @@
+name = "Media"
+grid = { cols = 2, rows = 1 }

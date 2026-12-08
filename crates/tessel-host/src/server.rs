@@ -46,6 +46,7 @@ async fn pair(State(st): State<Shared>, Json(req): Json<PairReq>) -> Response {
             match st.devices.add(&name) {
                 Ok((_, token)) => {
                     tracing::info!("paired device {name:?}");
+                    st.refresh_pc_editors(); // their device picker
                     Json(PairResp { token }).into_response()
                 }
                 Err(e) => {
@@ -85,6 +86,24 @@ async fn whoami(State(st): State<Shared>, Query(q): Query<WsQuery>) -> StatusCod
     }
 }
 
+/// Unpair this device: revoke its token and close its live sessions. 204, or 401 for an unknown
+/// token. The device's config sections are left alone.
+async fn unpair(State(st): State<Shared>, Query(q): Query<WsQuery>) -> StatusCode {
+    let Some(id) = q.token.as_deref().and_then(|t| st.devices.verify(t)) else {
+        return StatusCode::UNAUTHORIZED;
+    };
+    match st.unpair(&id) {
+        Ok(_) => {
+            tracing::info!("device {} unpaired", id.0);
+            StatusCode::NO_CONTENT
+        }
+        Err(e) => {
+            tracing::error!("could not unpair: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct PairCodeResp {
     code: String,
@@ -97,7 +116,9 @@ async fn pair_code(State(st): State<Shared>) -> Json<PairCodeResp> {
 }
 
 /// Peer must be loopback, and (against DNS rebinding) Host must name loopback with our port and any
-/// Origin must be our own loopback origin.
+/// Origin must be our own loopback origin. Every answer forbids framing: a frame's navigation
+/// carries no Origin, so without this another page could load `/settings` or `/pair` in a frame
+/// and trick clicks into it (clickjacking).
 async fn loopback_only(
     State(port): State<u16>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -113,11 +134,15 @@ async fn loopback_only(
         o.to_str()
             .is_ok_and(|o| o == format!("http://127.0.0.1:{port}") || o == format!("http://localhost:{port}"))
     });
-    if peer.ip().is_loopback() && host_ok && origin_ok {
+    let mut res = if peer.ip().is_loopback() && host_ok && origin_ok {
         next.run(req).await
     } else {
         StatusCode::FORBIDDEN.into_response()
-    }
+    };
+    let h = res.headers_mut();
+    h.insert(header::X_FRAME_OPTIONS, header::HeaderValue::from_static("DENY"));
+    h.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static("frame-ancestors 'none'"));
+    res
 }
 
 /// The pair page (QR + code) for a phone on the LAN listener at `lan_port`.
@@ -128,21 +153,63 @@ async fn pair_page(st: Shared, lan_port: u16) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response()
 }
 
-/// Embedded static files on loopback (the pair page's font).
-async fn loopback_asset(axum::extract::Path(path): axum::extract::Path<String>) -> Response {
-    crate::embed::file(&format!("assets/{path}")).unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+/// Client assets on loopback (the pair page's font, the settings window's scripts and styles).
+async fn loopback_asset(State(st): State<Shared>, axum::extract::Path(path): axum::extract::Path<String>) -> Response {
+    crate::embed::client_file(st.client_dir.as_ref(), &format!("assets/{path}"))
+        .await
+        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+}
+
+/// The PC settings window: the client's `index.html` (it routes `/settings` to the desktop editor).
+async fn settings_page(State(st): State<Shared>) -> Response {
+    crate::embed::client_file(st.client_dir.as_ref(), "index.html")
+        .await
+        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+}
+
+/// The PC editor's WebSocket. No token: the loopback guard (peer, Host, Origin) is the gate.
+async fn ws_local(
+    State(st): State<Shared>,
+    ws: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
+) -> Response {
+    match ws {
+        Ok(ws) => ws.on_upgrade(move |sock| crate::ws::run_pc_editor_session(st, sock)),
+        Err(rej) => rej.into_response(),
+    }
+}
+
+/// Origins of the Tessel Android app's webview (Tauri v2: `http://tauri.localhost` with
+/// `useHttpsScheme` off, `https://` with it on, `tauri://localhost` on other platforms).
+pub const APP_ORIGINS: [&str; 3] = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"];
+
+/// CORS for the app, which loads the client from its own origin and calls the LAN host by absolute
+/// URL. Not a security boundary: every API still needs the device token (or the pairing code).
+fn app_cors() -> tower_http::cors::CorsLayer {
+    use axum::http::{HeaderValue, Method};
+    tower_http::cors::CorsLayer::new()
+        .allow_origin(APP_ORIGINS.map(HeaderValue::from_static))
+        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+        .allow_headers([header::CONTENT_TYPE])
 }
 
 pub fn lan_router(st: Shared) -> Router {
     let r = Router::new()
         .route("/api/pair", post(pair))
         .route("/api/whoami", get(whoami))
+        .route("/api/unpair", post(unpair))
         .route("/ws", get(ws_handler))
+        // The 15 MB upload limit is enforced inside the handler, so no other route is affected.
+        .route("/api/media", post(crate::media::upload))
+        .route("/media/{name}", get(crate::media::serve))
         // Unknown API paths are 404, not the client's SPA fallback.
         .route("/api/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
         .route("/hooks/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
+        // The settings window and its socket exist on loopback only.
+        .route("/settings", any(|| async { StatusCode::NOT_FOUND }))
+        .route("/settings/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
+        .route("/ws-local", any(|| async { StatusCode::NOT_FOUND }))
         .with_state(st.clone());
-    crate::embed::with_client(r, st.client_dir.as_ref())
+    crate::embed::with_client(r, st.client_dir.as_ref()).layer(app_cors())
 }
 
 /// Status hook: update the session store. Fire-and-forget for the hook.
@@ -170,7 +237,8 @@ async fn hook_permission(State(st): State<Shared>, body: Bytes) -> Response {
     Json(DecisionResp { decision }).into_response()
 }
 
-/// Loopback-only routes on `port`; `lan_port` is the LAN listener's port (for the pair URL).
+/// Loopback-only routes on `port`; `lan_port` is the LAN listener's port (for the pair URL). Every
+/// route sits behind [`loopback_only`].
 pub fn loopback_router(st: Shared, port: u16, lan_port: u16) -> Router {
     Router::new()
         .route("/pair", get(move |State(st): State<Shared>| pair_page(st, lan_port)))
@@ -178,6 +246,10 @@ pub fn loopback_router(st: Shared, port: u16, lan_port: u16) -> Router {
         .route("/api/pair-code", get(pair_code))
         .route("/hooks/status", post(hook_status))
         .route("/hooks/permission", post(hook_permission))
+        .route("/settings", get(settings_page))
+        .route("/ws-local", get(ws_local))
+        .route("/api/media", post(crate::media::upload_local))
+        .route("/media/{name}", get(crate::media::serve_local))
         .with_state(st)
         .layer(middleware::from_fn_with_state(port, loopback_only))
 }

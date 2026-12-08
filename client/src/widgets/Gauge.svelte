@@ -1,6 +1,7 @@
 <!--
   One system metric: a 270° ring (amber ≥ 70, red ≥ 90) with the value, a label, and a sparkline
-  of recent values. Wide tiles put the sparkline beside the ring.
+  of recent values. Wide tiles put the sparkline beside the ring. Under it, the process using the
+  most of it (`chrome.exe · 38%`, PID in small type); tapping the card opens the Processes sheet.
 -->
 <script module lang="ts">
   /** Recent values per tile, kept across re-mounts (navigation) for the sparkline. */
@@ -15,6 +16,7 @@
   import Icon from '../components/Icon.svelte';
   import { ui, type IconNode } from '../lib/icons';
   import { live } from '../lib/live.svelte';
+  import { formatMb, gaugeTop, topLine, type GpuInfo } from '../lib/procs';
   import { formatRate, gaugeReading, sparkPoints, type GaugeMetric } from '../lib/widgets';
 
   let { id, metric }: { id: string; metric: GaugeMetric } = $props();
@@ -30,6 +32,11 @@
   const data = $derived(live.tiles.get(id) as Record<string, unknown> | undefined);
   const r = $derived(data ? gaugeReading(metric, data) : null);
   const up = $derived(metric === 'net' && typeof data?.net_up === 'number' ? formatRate(data.net_up as number) : null);
+  const top = $derived(data ? topLine(metric, gaugeTop(metric, data)) : null);
+  const vram = $derived.by(() => {
+    const g = (metric === 'gpu' || metric === 'gpu_temp') ? (data?.gpu_info as GpuInfo | undefined) : undefined;
+    return g && g.vram_total_mb > 0 ? `VRAM ${formatMb(g.vram_used_mb)} / ${formatMb(g.vram_total_mb)}` : null;
+  });
 
   let history = $state<number[]>(untrack(() => histories.get(id) ?? []));
   $effect(() => {
@@ -74,6 +81,8 @@
   <div class="side">
     <div class="side-label">{META[metric].label}</div>
     {#if up}<div class="sub">↑ {up[0]} {up[1]}</div>{/if}
+    {#if vram}<div class="sub">{vram}</div>{/if}
+    {#if top}{@render topProc(top, 'beside')}{/if}
     <svg class="spark" viewBox="0 0 {SW} {SH}" preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
@@ -87,7 +96,12 @@
       {/if}
     </svg>
   </div>
+  {#if top}{@render topProc(top, 'under')}{/if}
 </div>
+
+{#snippet topProc(t: { text: string; pid: number }, where: 'beside' | 'under')}
+  <div class="top {where}" title="{t.text} (PID {t.pid})"><span class="tname">{t.text}</span><span class="pid">{t.pid}</span></div>
+{/snippet}
 
 <style>
   .gauge {
@@ -121,11 +135,13 @@
     overflow: visible;
   }
   circle { fill: none; stroke-width: 7; stroke-linecap: round; }
-  .track { stroke: rgb(255 255 255 / 0.08); stroke-dasharray: 75 100; }
+  .track { stroke: var(--track); stroke-dasharray: 75 100; }
   .arc {
     stroke: var(--c);
     filter: drop-shadow(0 0 4px var(--glow));
-    transition: stroke-dasharray 700ms var(--ease-out), stroke 400ms;
+    /* The arc steps with each 1 s sample, no 700 ms glide: three gauges gliding in turn kept the
+       WebView repainting (and re-blurring every glass card) most of the time, ~33 fps on the Tab A8. */
+    transition: stroke 400ms var(--ease-out);
   }
   .value {
     position: relative;
@@ -178,4 +194,25 @@
   }
   .sub { font-size: clamp(9px, 8cqmin, 12px); font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
   .na .dial svg { opacity: 0.5; }
+
+  .top {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 0.4em;
+    min-width: 0;
+    font-size: clamp(9px, 8cqmin, 12.5px);
+    font-weight: 650;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .tname { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .pid { flex: none; font-size: 0.82em; font-weight: 600; color: var(--muted); }
+  .top.under { flex: none; }
+  .top.beside { display: none; }
+  @container (aspect-ratio > 1.45) {
+    .top.under { display: none; }
+    .top.beside { display: flex; justify-content: flex-start; font-size: clamp(10px, 10cqh, 14px); }
+  }
 </style>

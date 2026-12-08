@@ -83,3 +83,26 @@ async fn new_device_follows_current_foreground() {
     let mut ws = connect(&h, "late").await;
     assert_eq!(snapshot(&mut ws, 3).await.unwrap()["profile"], "coding");
 }
+
+/// A rule naming one device's device-only page moves only that device; the others stay put.
+#[tokio::test]
+async fn device_only_context_page_moves_only_its_device() {
+    let (d, h) = host().await;
+    std::fs::create_dir_all(d.path().join("devices/Tab/profiles")).unwrap();
+    std::fs::write(d.path().join("devices/Tab/profiles/paint.toml"), PROFILE).unwrap();
+    std::fs::write(
+        d.path().join("tessel.toml"),
+        format!("{GLOBAL}\n[[context]]\napp = \"mspaint.exe\"\nprofile = \"paint\"\n"),
+    )
+    .unwrap();
+    tessel_host::reload::reload_now(&h.state);
+    let mut tab = connect(&h, "Tab").await;
+    let mut other = connect(&h, "other").await;
+    snapshot(&mut tab, 3).await.unwrap();
+    snapshot(&mut other, 3).await.unwrap();
+    other.send(Message::Text(json!({"t":"nav","cmd":{"profile":"coding"}}).to_string().into())).await.unwrap();
+    assert_eq!(snapshot(&mut other, 3).await.unwrap()["profile"], "coding");
+    assert_eq!(apply_foreground(&h.state, "mspaint.exe"), 1);
+    assert_eq!(snapshot(&mut tab, 3).await.unwrap()["profile"], "paint");
+    assert!(snapshot(&mut other, 1).await.is_none(), "other device must stay on its page");
+}

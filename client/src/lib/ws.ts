@@ -1,7 +1,11 @@
 /** Deck WebSocket: connect with the device token, reconnect with backoff, detect revoked tokens. */
+import { localWsUrl } from './desktop';
+import { apiUrl, displayHost, getHost, USB_HOST, wsUrl } from './host';
 import type { ClientMsg, ServerMsg } from './protocol';
 
 export const TOKEN_KEY = 'tessel.token';
+/** Name this device was paired under (shown in Settings). */
+export const NAME_KEY = 'tessel.deviceName';
 export const BACKOFF_MIN_MS = 500;
 export const BACKOFF_MAX_MS = 5000;
 
@@ -22,13 +26,9 @@ export interface DeckHandlers {
 }
 
 export interface DeckSocket {
-  send(msg: ClientMsg): void;
+  /** `false` when the socket is not open and the message was dropped. */
+  send(msg: ClientMsg): boolean;
   close(): void;
-}
-
-function wsUrl(token: string): string {
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${location.host}/ws?token=${encodeURIComponent(token)}`;
 }
 
 /**
@@ -37,7 +37,7 @@ function wsUrl(token: string): string {
  */
 async function tokenRejected(token: string): Promise<boolean> {
   try {
-    const r = await fetch(`/api/whoami?token=${encodeURIComponent(token)}`, { cache: 'no-store' });
+    const r = await fetch(apiUrl(`/api/whoami?token=${encodeURIComponent(token)}`), { cache: 'no-store' });
     return r.status === 401;
   } catch {
     return false; // host unreachable: keep the token and retry
@@ -45,6 +45,15 @@ async function tokenRejected(token: string): Promise<boolean> {
 }
 
 export function connectDeck(token: string, h: DeckHandlers): DeckSocket {
+  return connect(() => wsUrl(token), h, () => tokenRejected(token));
+}
+
+/** The PC editor's socket (loopback, no token: never "unauthorized"). */
+export function connectPcEditor(h: Omit<DeckHandlers, 'onUnauthorized'>): DeckSocket {
+  return connect(localWsUrl, { ...h, onUnauthorized: () => {} }, null);
+}
+
+function connect(url: () => string, h: DeckHandlers, rejected: (() => Promise<boolean>) | null): DeckSocket {
   let ws: WebSocket | null = null;
   let attempt = 0;
   let closed = false;
@@ -57,7 +66,7 @@ export function connectDeck(token: string, h: DeckHandlers): DeckSocket {
     if (closed) return;
     if (!quiet) h.onStatus(attempt === 0 ? 'connecting' : 'reconnecting');
     let opened = false;
-    const sock = new WebSocket(wsUrl(token));
+    const sock = new WebSocket(url());
     sock.binaryType = 'arraybuffer';
     ws = sock;
     sock.onopen = () => { opened = true; attempt = 0; h.onStatus('open'); };
@@ -74,7 +83,7 @@ export function connectDeck(token: string, h: DeckHandlers): DeckSocket {
       if (ws === sock) ws = null;
       if (closed || intentional.has(sock)) return; // no pill, no backoff for our own close
       h.onStatus('reconnecting');
-      if (!opened && (await tokenRejected(token))) {
+      if (!opened && rejected && (await rejected())) {
         if (!closed) { closed = true; h.onUnauthorized(); }
         return;
       }
@@ -115,7 +124,9 @@ export function connectDeck(token: string, h: DeckHandlers): DeckSocket {
 
   return {
     send(msg) {
-      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+      if (ws?.readyState !== WebSocket.OPEN) return false;
+      ws.send(JSON.stringify(msg));
+      return true;
     },
     close() {
       closed = true;
@@ -129,19 +140,41 @@ export function connectDeck(token: string, h: DeckHandlers): DeckSocket {
   };
 }
 
+/** An unreachable LAN address can hang for minutes before the connect fails; give up sooner. */
+const PAIR_TIMEOUT_MS = 8000;
+
 export async function pair(code: string, name: string): Promise<{ token: string } | { error: string }> {
+  const base = getHost();
   let r: Response;
   try {
-    r = await fetch('/api/pair', {
+    r = await fetch(apiUrl('/api/pair'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code, name }),
+      ...(base ? { signal: AbortSignal.timeout(PAIR_TIMEOUT_MS) } : {}),
     });
   } catch {
-    return { error: "Can't reach your PC. Is Tessel running?" };
+    return {
+      error: !base
+        ? "Can't reach your PC. Is Tessel running?"
+        : base === USB_HOST
+          ? "Can't reach your PC over USB. Is the cable in and adb reverse running?"
+          : `Can't reach ${displayHost(base)}. Same Wi-Fi? Is Tessel running?`,
+    };
   }
   if (r.ok) return { token: (await r.json()).token };
   if (r.status === 429) return { error: 'Too many tries. Wait a minute.' };
   if (r.status === 403) return { error: 'Wrong or expired code.' };
   return { error: `Pairing failed (${r.status}).` };
+}
+
+/** Tell the host to forget this device (revokes the token, closes its sockets). A 401 means it already has. */
+export async function unpair(): Promise<void> {
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (!token) return;
+  const r = await fetch(apiUrl(`/api/unpair?token=${encodeURIComponent(token)}`), {
+    method: 'POST',
+    ...(getHost() ? { signal: AbortSignal.timeout(PAIR_TIMEOUT_MS) } : {}),
+  });
+  if (!r.ok && r.status !== 401) throw new Error(`Unpair failed (${r.status})`);
 }

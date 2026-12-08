@@ -15,9 +15,10 @@ use tessel_host::protocol::{Out, PressKind};
 use tessel_host::server::spawn_test;
 use tessel_host::widgets::gauges::threshold_colour;
 use tessel_host::widgets::now_playing::{MediaInfo, MediaSource, NowPlaying};
-use tessel_host::widgets::timer::Timers;
+use tessel_core::config::TimerMode;
+use tessel_host::widgets::timer::{Preset, TimerCfg, TimerState, Timers};
 use tessel_host::widgets::volume::{VolumeControl, VolumeState};
-use tessel_host::widgets::{palette_from_image, BoxFut, WidgetPress, WidgetSource};
+use tessel_host::widgets::{palette_from_image, BoxFut, WidgetPress, WidgetSource, NOW_PLAYING_FEED};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::Message;
@@ -49,6 +50,10 @@ widget = "visualizer"
 pos = [0, 1]
 label = "Plain"
 on.tap = { text = "hi" }
+
+[[tile]]
+pos = [2, 1]
+widget = "clock"
 "#;
 
 fn write_config(dir: &std::path::Path) {
@@ -146,6 +151,28 @@ fn timer_survives_restart() {
 }
 
 #[test]
+fn pre_stopwatch_timers_file_loads() {
+    // timers.toml as written before the stopwatch: only total/remaining/ends_at.
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("timers.toml");
+    std::fs::write(&path, "[\"home/a\"]
+total_s = 300
+remaining_s = 120
+
+[\"home/b\"]
+total_s = 60
+remaining_s = 60
+ends_at_ms = 1030000
+").unwrap();
+    let t = Timers::load(&path);
+    let a = t.state("home/a", 5, 0);
+    assert_eq!((a.remaining_s, a.total_s, a.running, a.mode), (120, 300, false, TimerMode::Countdown));
+    let b = t.state("home/b", 1, 1_000_000);
+    assert_eq!((b.remaining_s, b.running), (30, true));
+    assert!(t.any_running());
+}
+
+#[test]
 fn timer_finishes_and_resets() {
     let d = tempfile::tempdir().unwrap();
     let mut t = Timers::load(&d.path().join("timers.toml"));
@@ -157,10 +184,67 @@ fn timer_finishes_and_resets() {
     assert_eq!((s.remaining_s, s.running), (0, false));
     t.toggle("a", 1, 70_000); // tap on a finished timer starts it again from full
     assert_eq!(t.state("a", 1, 70_000).remaining_s, 60);
-    t.reset("a");
+    t.reset("a", 1);
     let s = t.state("a", 1, 80_000);
     assert_eq!((s.remaining_s, s.running), (60, false));
     assert!(!t.any_running());
+}
+
+fn stopwatch() -> TimerCfg {
+    TimerCfg { minutes: 0, mode: TimerMode::Stopwatch }
+}
+
+#[test]
+fn stopwatch_counts_up() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("timers.toml");
+    let mut t = Timers::load(&path);
+    let s = t.state("sw", stopwatch(), 0);
+    assert_eq!((s.mode, s.elapsed_s, s.running), (TimerMode::Stopwatch, 0, false), "idle at zero");
+    t.toggle("sw", stopwatch(), 1_000);
+    assert!(t.any_running());
+    assert_eq!(t.state("sw", stopwatch(), 62_500).elapsed_s, 61, "whole seconds since start");
+    t.toggle("sw", stopwatch(), 11_000); // pause after 10 s
+    assert!(!t.any_running());
+    let s = t.state("sw", stopwatch(), 500_000);
+    assert_eq!((s.elapsed_s, s.running), (10, false), "paused stays put");
+    assert!(t.tick(10_000_000).is_empty(), "a stopwatch never finishes");
+    t.toggle("sw", stopwatch(), 20_000); // resume: counts on from 10 s
+    drop(t);
+    let mut t = Timers::load(&path);
+    let s = t.state("sw", stopwatch(), 25_000);
+    assert_eq!((s.elapsed_s, s.running), (15, true), "survives a restart");
+    t.reset("sw", stopwatch());
+    let s = t.state("sw", stopwatch(), 30_000);
+    assert_eq!((s.elapsed_s, s.running), (0, false));
+}
+
+#[test]
+fn preset_sets_minutes() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("timers.toml");
+    let mut t = Timers::load(&path);
+    // Config says 25; the card's "5" chip makes it a 5-minute timer, kept across a restart.
+    assert!(t.preset("a", 25, Preset::Minutes(5)));
+    assert_eq!(t.state("a", 25, 0), TimerState { remaining_s: 300, total_s: 300, running: false, mode: TimerMode::Countdown, elapsed_s: 0 });
+    drop(t);
+    let mut t = Timers::load(&path);
+    t.toggle("a", 25, 0);
+    assert!(!t.preset("a", 25, Preset::Minutes(10)), "no switching while it runs");
+    assert_eq!(t.tick(300_000), vec!["a".to_string()], "finishes after the picked 5 minutes");
+    // Reset goes back to the picked length, not the config's.
+    t.reset("a", 25);
+    assert_eq!(t.state("a", 25, 400_000).remaining_s, 300);
+    // The stopwatch chip turns it into a stopwatch.
+    assert!(t.preset("a", 25, Preset::Stopwatch));
+    assert_eq!(t.state("a", 25, 400_000).mode, TimerMode::Stopwatch);
+    // Changing the length in config starts over with the config's timer.
+    let s = t.state("a", 10, 400_000);
+    assert_eq!((s.mode, s.total_s), (TimerMode::Countdown, 600));
+    // Presets are the card's chips; anything else is refused.
+    assert_eq!(Preset::from_sub("m25"), Some(Preset::Minutes(25)));
+    assert_eq!(Preset::from_sub("sw"), Some(Preset::Stopwatch));
+    assert_eq!(Preset::from_sub("m7"), None);
 }
 
 // ---------------------------------------------------------------- manager: visibility
@@ -331,6 +415,52 @@ async fn now_playing_art_sent_once_per_session() {
     assert_eq!(got[1]["pos_ms"], 1000);
 }
 
+/// The album-art wallpaper/accent needs now-playing data with no now-playing card on screen: the
+/// client lists the reserved feed id in `Visible` and gets the data under that id.
+#[tokio::test(start_paused = true)]
+async fn now_playing_feed_without_a_tile() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let media = Arc::new(FakeMedia {
+        info: Mutex::new(Some(track(0, Some(png(&[[200, 40, 40]]))))),
+        changed: Arc::default(),
+    });
+    st.widgets.add_source(Box::new(NowPlaying::new(media.clone())));
+    let (a, mut rx_a) = session(&st);
+    let (b, mut rx_b) = session(&st);
+    // `b` shows only a gauge: it must not get the feed.
+    st.widgets.visible(&b, &["home/3,0".into()]);
+    st.widgets.visible(&a, &[NOW_PLAYING_FEED.into()]);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let got = widgets_for(&drain(&mut rx_a), NOW_PLAYING_FEED);
+    assert!(!got.is_empty(), "feed subscriber gets now-playing data");
+    assert_eq!(got[0]["title"], "Song");
+    assert!(got[0]["art"].is_string(), "art comes with the first frame");
+    assert!(got[0]["palette"].is_array());
+    assert!(widgets_for(&drain(&mut rx_b), NOW_PLAYING_FEED).is_empty());
+
+    // Alongside a real now-playing tile, both ids get the data (each tracks its own art).
+    st.widgets.visible(&a, &["home/0,0".into(), NOW_PLAYING_FEED.into()]);
+    *media.info.lock().unwrap() = Some(track(5000, Some(png(&[[200, 40, 40]]))));
+    media.changed.notify_one();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let msgs = drain(&mut rx_a);
+    assert!(!widgets_for(&msgs, "home/0,0").is_empty());
+    assert!(!widgets_for(&msgs, NOW_PLAYING_FEED).is_empty());
+
+    // Dropped from `Visible`: the source stops once nobody wants it.
+    st.widgets.visible(&a, &[]);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    drain(&mut rx_a);
+    *media.info.lock().unwrap() = Some(track(9000, None));
+    media.changed.notify_one();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(widgets_for(&drain(&mut rx_a), NOW_PLAYING_FEED).is_empty());
+
+    // The feed id is not a tile: pressing it does nothing.
+    assert_eq!(st.widgets.press(&a, NOW_PLAYING_FEED, Some("play"), PressKind::Tap), WidgetPress::Ignored);
+}
+
 async fn ws_host(dir: &std::path::Path) -> (tessel_host::server::TestHost, Ws) {
     write_config(dir);
     let h = spawn_test(dir).await;
@@ -374,6 +504,25 @@ async fn now_playing_subtarget_sends_media() {
     assert_eq!(wait_calls(&b, 4).await[3], Call::Text("hi".into()));
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(b.calls().len(), 4);
+}
+
+#[tokio::test]
+async fn clock_face_preset_over_the_wire() {
+    use futures_util::StreamExt;
+    let d = tempfile::tempdir().unwrap();
+    let (_h, mut ws) = ws_host(d.path()).await;
+    ws.send(Message::Text(json!({"t":"visible","widgets":["home/2,1#timer"]}).to_string().into())).await.unwrap();
+    // `#timer#m1` is the face's "1 min" chip: the face becomes a one-minute timer.
+    press(&mut ws, "home/2,1#timer#m1", "tap").await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let msg = tokio::time::timeout_at(deadline, ws.next()).await.expect("face update").unwrap().unwrap();
+        let Message::Text(t) = msg else { continue };
+        let v: Value = serde_json::from_str(t.as_str()).unwrap();
+        if v["t"] == "widget" && v["tile"] == "home/2,1#timer" && v["data"]["total_s"] == 60 {
+            break;
+        }
+    }
 }
 
 // ---------------------------------------------------------------- volume
@@ -445,10 +594,10 @@ async fn timer_tap_runs_and_finish_alerts_everyone() {
     let (a, mut rx_a) = session(&st);
     let (_b, mut rx_b) = session(&st);
     st.widgets.visible(&a, &["home/1,0".into()]);
-    assert_eq!(widgets_for(&drain(&mut rx_a), "home/1,0"), vec![json!({"remaining_s":60,"total_s":60,"running":false})]);
+    assert_eq!(widgets_for(&drain(&mut rx_a), "home/1,0"), vec![json!({"remaining_s":60,"total_s":60,"running":false,"mode":"countdown","elapsed_s":0})]);
 
     assert_eq!(st.widgets.press(&a, "home/1,0", None, PressKind::Tap), WidgetPress::Handled);
-    assert_eq!(widgets_for(&drain(&mut rx_a), "home/1,0"), vec![json!({"remaining_s":60,"total_s":60,"running":true})]);
+    assert_eq!(widgets_for(&drain(&mut rx_a), "home/1,0"), vec![json!({"remaining_s":60,"total_s":60,"running":true,"mode":"countdown","elapsed_s":0})]);
 
     // Hidden: it keeps running and still finishes.
     st.widgets.visible(&a, &[]);
@@ -464,8 +613,135 @@ async fn timer_tap_runs_and_finish_alerts_everyone() {
     st.widgets.visible(&a, &["home/1,0".into()]);
     st.widgets.press(&a, "home/1,0", None, PressKind::Long);
     let last = widgets_for(&drain(&mut rx_a), "home/1,0").pop().unwrap();
-    assert_eq!(last, json!({"remaining_s":60,"total_s":60,"running":false}));
+    assert_eq!(last, json!({"remaining_s":60,"total_s":60,"running":false,"mode":"countdown","elapsed_s":0}));
     assert!(d.path().join("timers.toml").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn clock_card_timer_face() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let clock = Arc::new(AtomicU64::new(1_000_000));
+    let c = clock.clone();
+    st.widgets.set_clock(Arc::new(move || c.load(Ordering::SeqCst)));
+    let (a, mut rx) = session(&st);
+    let face = "home/2,1#timer";
+    st.widgets.visible(&a, &[face.into()]);
+    let first = widgets_for(&drain(&mut rx), face);
+    assert_eq!(first, vec![json!({"remaining_s":300,"total_s":300,"running":false,"mode":"countdown","elapsed_s":0})], "a clock's timer face starts as 5 minutes");
+
+    // A preset chip, then tap to start: the face's own timer runs.
+    assert_eq!(st.widgets.press(&a, face, Some("m1"), PressKind::Tap), WidgetPress::Handled);
+    assert_eq!(st.widgets.press(&a, face, None, PressKind::Tap), WidgetPress::Handled);
+    let got = widgets_for(&drain(&mut rx), face);
+    assert_eq!(got.last().unwrap(), &json!({"remaining_s":60,"total_s":60,"running":true,"mode":"countdown","elapsed_s":0}), "{got:?}");
+
+    // Stopwatch chip on a stopped face; the stopwatch ticks up while shown.
+    st.widgets.press(&a, face, None, PressKind::Long);
+    assert_eq!(st.widgets.press(&a, face, Some("sw"), PressKind::Tap), WidgetPress::Handled);
+    st.widgets.press(&a, face, None, PressKind::Tap);
+    clock.fetch_add(3_000, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let got = widgets_for(&drain(&mut rx), face);
+    assert_eq!(got.last().unwrap()["elapsed_s"], 3, "{got:?}");
+    assert_eq!(got.last().unwrap()["mode"], "stopwatch");
+
+    // Not a clock: no face. A preset on a non-timer widget is ignored.
+    assert_eq!(st.widgets.press(&a, "home/0,0#timer", None, PressKind::Tap), WidgetPress::Ignored);
+    assert_eq!(st.widgets.press(&a, "home/2,0", Some("m5"), PressKind::Tap), WidgetPress::Ignored);
+    // The clock tile itself stays a plain tile.
+    assert_eq!(st.widgets.press(&a, "home/2,1", None, PressKind::Tap), WidgetPress::NotWidget);
+}
+
+#[tokio::test(start_paused = true)]
+async fn timer_tick_runs_only_while_a_timer_runs() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let clock = Arc::new(AtomicU64::new(1_000_000));
+    let c = clock.clone();
+    st.widgets.set_clock(Arc::new(move || c.load(Ordering::SeqCst)));
+    let (a, mut rx) = session(&st);
+    let (tile, face) = ("home/1,0", "home/2,1#timer");
+
+    // Shown but idle: sent once, no 1 Hz task.
+    st.widgets.visible(&a, &[tile.into(), face.into()]);
+    assert!(!st.widgets.timers_ticking(), "an idle timer on screen must not tick");
+
+    // Running: ticks. Paused: stops.
+    st.widgets.press(&a, tile, None, PressKind::Tap);
+    assert!(st.widgets.timers_ticking());
+    st.widgets.press(&a, tile, None, PressKind::Tap);
+    assert!(!st.widgets.timers_ticking(), "paused: no tick");
+
+    // A stopwatch with no card on screen keeps time, then reset stops the tick.
+    st.widgets.press(&a, face, Some("sw"), PressKind::Tap);
+    st.widgets.press(&a, face, None, PressKind::Tap);
+    st.widgets.visible(&a, &[]);
+    assert!(st.widgets.timers_ticking(), "a running stopwatch keeps time while hidden");
+    st.widgets.visible(&a, &[face.into()]);
+    st.widgets.press(&a, face, None, PressKind::Long);
+    assert!(!st.widgets.timers_ticking(), "reset: no tick");
+
+    // A countdown that finishes stops the tick by itself.
+    st.widgets.press(&a, tile, None, PressKind::Long);
+    st.widgets.press(&a, tile, None, PressKind::Tap);
+    assert!(st.widgets.timers_ticking());
+    clock.fetch_add(61_000, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    tokio::task::yield_now().await;
+    assert!(!st.widgets.timers_ticking(), "finished: no tick");
+    assert!(drain(&mut rx).iter().any(|m| m["t"] == "haptic" && m["pattern"] == "finish"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn orphaned_timers_are_pruned_on_reload() {
+    let d = tempfile::tempdir().unwrap();
+    let st = state(d.path());
+    let clock = Arc::new(AtomicU64::new(1_000_000));
+    let c = clock.clone();
+    st.widgets.set_clock(Arc::new(move || c.load(Ordering::SeqCst)));
+    let (a, _rx) = session(&st);
+    // A running stopwatch on the clock face, a running countdown on the timer tile.
+    let face = "home/2,1#timer";
+    st.widgets.visible(&a, &[face.into(), "home/1,0".into()]);
+    st.widgets.press(&a, face, Some("sw"), PressKind::Tap);
+    st.widgets.press(&a, face, None, PressKind::Tap);
+    st.widgets.press(&a, "home/1,0", None, PressKind::Tap);
+    assert!(st.widgets.timers_ticking());
+
+    // The clock moves (it has no id, so its key changes) and the timer tile is deleted.
+    let moved = HOME.replace("pos = [2, 1]
+widget = \"clock\"", "pos = [3, 1]
+widget = \"clock\"")
+        .replace("[[tile]]
+pos = [1, 0]
+widget = { kind = \"timer\", minutes = 1 }
+
+", "");
+    assert_ne!(moved, HOME);
+    std::fs::write(d.path().join("profiles/home.toml"), &moved).unwrap();
+    tessel_host::reload::reload_now(&st);
+    assert!(!st.widgets.timers_ticking(), "orphans can't keep the tick alive");
+    let left = Timers::load(&d.path().join("timers.toml"));
+    assert_eq!(left.keys().count(), 0, "orphans are gone from timers.toml too");
+
+    // A tile with an id keeps its timer when it moves.
+    let keyed = moved.replace("pos = [3, 1]
+widget = \"clock\"", "id = \"clk\"
+pos = [3, 1]
+widget = \"clock\"");
+    std::fs::write(d.path().join("profiles/home.toml"), &keyed).unwrap();
+    tessel_host::reload::reload_now(&st);
+    st.widgets.visible(&a, &["home/clk#timer".into()]);
+    st.widgets.press(&a, "home/clk#timer", None, PressKind::Tap);
+    let at_new_pos = keyed.replace("pos = [3, 1]
+widget = \"clock\"", "pos = [2, 1]
+widget = \"clock\"");
+    std::fs::write(d.path().join("profiles/home.toml"), &at_new_pos).unwrap();
+    tessel_host::reload::reload_now(&st);
+    assert!(st.widgets.timers_ticking(), "a keyed card keeps its running timer when moved");
+    let left = Timers::load(&d.path().join("timers.toml"));
+    assert_eq!(left.keys().collect::<Vec<_>>(), vec!["home/clk#timer"]);
 }
 
 // ---------------------------------------------------------------- real OS (read-only)
@@ -480,6 +756,15 @@ async fn real_gauges_shape() {
     }
     assert_eq!(v["history"]["cpu"].as_array().unwrap().len(), 2);
     assert!(v["levels"]["cpu"].is_string());
+    for k in ["cpu", "ram", "gpu"] {
+        assert!(v["top"][k].is_array(), "top.{k} in {}", v["top"]);
+    }
+    let ram = v["top"]["ram"].as_array().unwrap();
+    assert_eq!(ram.len(), 3, "some process always uses memory");
+    assert!(ram[0]["name"].is_string() && ram[0]["pid"].is_u64() && ram[0]["value"].as_f64().unwrap() > 0.0);
+    if v["gpu"].is_number() {
+        assert!(v["gpu_info"]["vram_total_mb"].as_u64().unwrap() > 0, "{}", v["gpu_info"]);
+    }
 }
 
 /// Reads the real media session and master volume (no changes). Run by hand:

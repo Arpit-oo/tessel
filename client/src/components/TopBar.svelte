@@ -1,4 +1,4 @@
-<!-- Minimal top bar: Home (tap = deck root, long-press = toggle profile lock), location, agents. -->
+<!-- Minimal top bar: Home (tap = deck root, long-press = toggle profile lock), location, agents, customise, edit, settings. -->
 <script lang="ts">
   import { ui } from '../lib/icons';
   import { pressable } from '../lib/press';
@@ -6,7 +6,7 @@
   import type { ConnStatus } from '../lib/ws';
   import Icon from './Icon.svelte';
 
-  let { profileName, path, locked, screen, badge, status, onhome, onlock, onagents, oncrumb }: {
+  let { profileName, path, locked, screen, badge, status, onhome, onlock, onagents, oncustomise, onedit, onsettings, oncrumb }: {
     profileName: string;
     path: string[];
     locked: boolean;
@@ -16,6 +16,11 @@
     onhome: () => void;
     onlock: () => void;
     onagents: () => void;
+    /** Open the Customise sheet (theme, wallpaper, performance). */
+    oncustomise: () => void;
+    /** Enter edit mode (the only way in). */
+    onedit: () => void;
+    onsettings: () => void;
     /** Go back to crumb `depth` (0 = profile root). */
     oncrumb: (depth: number) => void;
   } = $props();
@@ -71,6 +76,20 @@
     <Icon node={ui.Bot} size={20} />
     {#if badge > 0}<span class="badge">{badge > 9 ? '9+' : badge}</span>{/if}
   </button>
+
+  <button class="gear" aria-label="Customise" onclick={() => { buzz('press'); oncustomise(); }}>
+    <Icon node={ui.Palette} size={20} />
+  </button>
+
+  {#if screen === 'deck'}
+    <button class="gear" aria-label="Edit this page" onclick={() => { buzz('press'); onedit(); }}>
+      <Icon node={ui.Pencil} size={19} />
+    </button>
+  {/if}
+
+  <button class="gear" aria-label="Settings" onclick={() => { buzz('press'); onsettings(); }}>
+    <Icon node={ui.Settings} size={20} />
+  </button>
 </header>
 
 <style>
@@ -82,7 +101,8 @@
     flex: none;
   }
   .home,
-  .agents {
+  .agents,
+  .gear {
     position: relative;
     width: 44px;
     height: 44px;
@@ -90,10 +110,15 @@
     place-items: center;
     border-radius: 14px;
     color: var(--muted);
-    background: var(--surface);
+    /* Chrome floats over the wallpaper: a small glass chip (cheap: three 44 px squares). */
+    background: var(--chrome-bg);
+    -webkit-backdrop-filter: blur(12px) saturate(1.3);
+    backdrop-filter: blur(12px) saturate(1.3);
     border: 1px solid var(--line);
+    box-shadow: inset 0 1px 0 var(--sheen);
     transition: transform 280ms var(--ease-out);
   }
+  .gear:active { transform: scale(0.92); transition-duration: 100ms; color: var(--text); }
   .home.active,
   .agents.active { transform: scale(0.92); transition-duration: 100ms; color: var(--text); }
   .home.locked {
@@ -120,7 +145,7 @@
     padding: 0 5px;
     border-radius: 99px;
     background: var(--accent);
-    color: white;
+    color: var(--on-accent);
     font-size: 11px;
     font-weight: 800;
     line-height: 19px;

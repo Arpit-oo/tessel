@@ -256,14 +256,14 @@
     border-radius: calc(var(--radius) + 2px);
     background:
       linear-gradient(180deg, color-mix(in oklab, var(--accent) 9%, transparent), transparent 55%),
-      rgb(18 18 24 / 0.82);
+      var(--card);
     border: 1px solid color-mix(in oklab, var(--accent) 32%, var(--line));
-    box-shadow: 0 18px 40px -18px color-mix(in oklab, var(--accent) 45%, black), inset 0 1px 0 rgb(255 255 255 / 0.06);
+    box-shadow: 0 18px 40px -18px color-mix(in oklab, var(--accent) 45%, var(--shadow-deep)), inset 0 1px 0 var(--sheen);
     animation: card-in 420ms var(--ease-out) backwards;
   }
   .card.urgent { border-color: color-mix(in oklab, var(--warn) 55%, transparent); }
   .card.timed-out {
-    background: rgb(18 18 22 / 0.6);
+    background: var(--card-2);
     border-color: var(--line);
     box-shadow: none;
     opacity: 0.55;
@@ -281,7 +281,7 @@
   }
   .countdown { position: absolute; inset: 0; transform: rotate(-90deg); }
   .countdown circle { fill: none; stroke-width: 3.5; }
-  .cd-track { stroke: rgb(255 255 255 / 0.08); }
+  .cd-track { stroke: var(--track); }
   .cd-fill {
     stroke: var(--accent);
     stroke-linecap: round;
@@ -309,9 +309,9 @@
     touch-action: pan-y;
     overflow: auto;
     border-radius: 12px;
-    background: rgb(0 0 0 / 0.42);
+    background: var(--well);
     border: 1px solid var(--line);
-    color: rgb(243 243 246 / 0.88);
+    color: color-mix(in oklab, var(--text) 90%, transparent);
     font-size: 12.5px;
     line-height: 1.5;
     white-space: pre-wrap;
@@ -336,19 +336,20 @@
   }
   .btn.active { transform: scale(0.965); transition-duration: 100ms; }
   .btn:disabled { opacity: 0.5; }
-  .allow.blocked { background: rgb(255 255 255 / 0.06); border: 1px solid var(--line); box-shadow: none; color: var(--muted); font-size: 13.5px; }
+  .allow.blocked { background: var(--surface-2); border: 1px solid var(--line); box-shadow: none; color: var(--muted); font-size: 13.5px; }
   .deny {
-    color: #ffd5da;
+    color: var(--danger-ink);
     background: color-mix(in oklab, var(--danger) 14%, transparent);
     border: 1px solid color-mix(in oklab, var(--danger) 35%, transparent);
   }
   .allow {
-    color: white;
+    color: var(--on-accent);
     background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 100%, white 12%), var(--accent));
     box-shadow: 0 8px 24px -8px var(--accent-glow), inset 0 1px 0 rgb(255 255 255 / 0.25);
   }
   .allow.hold {
-    background: color-mix(in oklab, var(--accent) 22%, rgb(20 20 26));
+    color: var(--text);
+    background: color-mix(in oklab, var(--accent) 22%, var(--card));
     border: 1px solid color-mix(in oklab, var(--accent) 55%, transparent);
     box-shadow: none;
   }
@@ -363,8 +364,10 @@
   }
   /* !important beats the reduced-motion override: the bar must track the real hold time. */
   .allow.hold.active .fill { transform: scaleX(1); transition: transform var(--hold-ms) linear !important; }
+  /* While held, the accent fill runs under the label: switch to the on-accent ink. */
+  .allow.hold.active { color: var(--on-accent); }
   .ring, .btn-label { position: relative; }
-  .ring :global(.fill) { stroke: white; }
+  .ring :global(.fill) { stroke: var(--on-accent); }
 
   /* Sessions */
   .session {

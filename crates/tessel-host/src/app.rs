@@ -11,10 +11,19 @@ use std::time::{Duration, Instant};
 use tessel_core::{Banner, Config, NavState};
 use tokio::sync::{mpsc, Notify};
 
+/// Device id the PC editor's sessions use (its edit history and undo).
+pub const PC_EDITOR: &str = "pc-editor";
+
 /// One WebSocket connection. Two connections from the same device are two independent sessions.
 pub struct Session {
     pub id: u64,
     pub device: DeviceId,
+    /// The PC settings window (loopback `/ws-local`): edits as [`PC_EDITOR`], never runs tile
+    /// actions, is not a device that can answer permission cards.
+    pub pc_editor: bool,
+    /// PC editor: the paired device whose view it shows and edits; `None` = the shared view (no
+    /// device layer). Always `None` for a device's own session.
+    pub view_as: Mutex<Option<String>>,
     pub nav: Mutex<NavState>,
     /// Tile ids of widgets currently on screen (from the client's `Visible` message).
     pub visible: Mutex<Vec<String>>,
@@ -26,6 +35,8 @@ pub struct Session {
     /// client never has more than one pending.
     frame: Mutex<Option<Vec<u8>>>,
     frame_ready: Notify,
+    /// Set when the device was unpaired: the session loop ends and closes the socket.
+    kick: Notify,
 }
 
 impl Session {
@@ -56,6 +67,15 @@ impl Session {
     /// Whether the client sent anything within `stale_after`.
     pub fn is_live(&self, stale_after: Duration) -> bool {
         self.last_seen.lock().unwrap().elapsed() <= stale_after
+    }
+
+    /// End this session's WebSocket (the device was unpaired).
+    pub fn close(&self) {
+        self.kick.notify_one(); // keeps a permit if the loop is not waiting right now
+    }
+
+    pub(crate) async fn closed(&self) {
+        self.kick.notified().await;
     }
 
     /// Ask the session loop to rebuild and (if changed) push a snapshot.
@@ -94,11 +114,29 @@ impl Default for Liveness {
     }
 }
 
+/// The live config together with its revision. Stored as one value in [`AppState::config`], so
+/// every reader sees a matching pair: a snapshot can never carry a `rev` for a config other than
+/// the one it was built from. Derefs to [`Config`].
+#[derive(Debug)]
+pub struct RevConfig {
+    pub config: Config,
+    /// Bumped every time a new config is swapped in (see [`AppState::store_config`]).
+    pub rev: u64,
+}
+
+impl std::ops::Deref for RevConfig {
+    type Target = Config;
+    fn deref(&self) -> &Config {
+        &self.config
+    }
+}
+
 struct LogOnly;
 impl ClientHandler for LogOnly {}
 
 pub struct AppState {
-    pub config: ArcSwap<Config>,
+    /// Live config and its revision, swapped atomically as one unit.
+    pub config: ArcSwap<RevConfig>,
     pub config_dir: PathBuf,
     pub devices: Devices,
     pub pairing: Pairing,
@@ -114,6 +152,8 @@ pub struct AppState {
     pub liveness: RwLock<Liveness>,
     /// Live widget data (now playing, volume, gauges, timers).
     pub widgets: crate::widgets::Manager,
+    /// Processes sheets streaming to sessions.
+    pub procs: crate::procs::Streams,
     /// Exe of the most recent foreground window, so a device that connects later starts on its
     /// context profile.
     pub foreground: Mutex<Option<String>>,
@@ -125,7 +165,7 @@ impl AppState {
     pub fn new(config_dir: PathBuf, config: Config, client_dir: Option<PathBuf>) -> anyhow::Result<Arc<Self>> {
         let devices = Devices::load(&config_dir)?;
         let st = Arc::new(Self {
-            config: ArcSwap::from_pointee(config),
+            config: ArcSwap::from_pointee(RevConfig { config, rev: 1 }),
             config_dir,
             devices,
             pairing: Pairing::new(),
@@ -137,26 +177,27 @@ impl AppState {
             agents: Agents::new(),
             liveness: RwLock::new(Liveness::default()),
             widgets: crate::widgets::Manager::new(),
+            procs: crate::procs::Streams::default(),
             foreground: Mutex::new(None),
         });
         st.widgets.bind(&st);
         let weak = Arc::downgrade(&st);
         st.agents.set_listener(move |change| {
             let Some(st) = weak.upgrade() else { return };
-            st.broadcast(st.agents.message());
+            st.send_to_devices(st.agents.message());
             if change == Change::NewRequest {
-                st.broadcast(ServerMsg::Haptic { pattern: "attention".into() });
+                st.send_to_devices(ServerMsg::Haptic { pattern: "attention".into() });
             }
             st.refresh_all(); // agents_badge
         });
         Ok(st)
     }
 
-    /// Sessions (any device) that sent a frame within the liveness window; a half-open socket
-    /// from a sleeping phone does not count.
+    /// Device sessions that sent a frame within the liveness window; a half-open socket from a
+    /// sleeping phone does not count, and neither does the PC editor (it shows no permission cards).
     pub fn live_session_count(&self) -> usize {
         let stale_after = self.liveness.read().unwrap().stale_after;
-        self.all_sessions().iter().filter(|s| s.is_live(stale_after)).count()
+        self.all_sessions().iter().filter(|s| !s.pc_editor && s.is_live(stale_after)).count()
     }
 
     pub fn set_handler(&self, h: Arc<dyn ClientHandler>) {
@@ -167,35 +208,87 @@ impl AppState {
         self.handler.read().unwrap().clone()
     }
 
-    /// Profile a new session of `device` starts on: its `[devices.<name>]` entry, else
-    /// `[devices.default]`, else `home`, else the first profile.
+    /// The device's name (the key of its `[devices."<name>"]` table and `devices/<name>/`
+    /// folder); empty if it is not registered.
+    pub fn device_name(&self, device: &DeviceId) -> String {
+        self.devices.name_of(device).unwrap_or_default()
+    }
+
+    /// The device name a session builds its view for and edits as: its own device's, or for the
+    /// PC editor the device it views as (`""` = shared).
+    pub fn session_device_name(&self, sess: &Session) -> String {
+        if sess.pc_editor {
+            sess.view_as.lock().unwrap().clone().unwrap_or_default()
+        } else {
+            self.device_name(&sess.device)
+        }
+    }
+
+    /// Current config revision. To pair it with a config, read both from one
+    /// `self.config.load()` instead.
+    pub fn rev(&self) -> u64 {
+        self.config.load().rev
+    }
+
+    /// Swap in `config` with the next revision, as one atomic store. Returns the new revision.
+    pub fn store_config(&self, config: Config) -> u64 {
+        let prev = self.config.rcu(|cur| RevConfig { config: config.clone(), rev: cur.rev + 1 });
+        prev.rev + 1
+    }
+
+    /// Profile a new session of `device` starts on: the `start_profile` of its
+    /// `[devices."<name>"]` entry, else of `[devices.default]`, else `home`, else the first
+    /// profile. Device-only pages count for that device.
     pub fn start_profile(&self, device: &DeviceId) -> String {
+        self.start_profile_for(&self.device_name(device))
+    }
+
+    /// [`AppState::start_profile`] for a device name (`""` = the shared view).
+    pub fn start_profile_for(&self, name: &str) -> String {
         let cfg = self.config.load();
         let devs = &cfg.global.devices;
-        let configured = self
-            .devices
-            .name_of(device)
-            .and_then(|n| devs.get(&n))
-            .or_else(|| devs.get("default"))
-            .map(|d| d.start_profile.as_str())
-            .filter(|p| !p.is_empty() && cfg.profiles.contains_key(*p));
+        let exists = |p: &str| tessel_core::profile_for(&cfg, name, p).is_some();
+        let configured = [devs.get(name), devs.get("default")]
+            .into_iter()
+            .flatten()
+            .find_map(|d| d.start_profile.as_deref().filter(|p| !p.is_empty()))
+            .filter(|p| exists(p));
         match configured {
             Some(p) => p.to_string(),
-            None if cfg.profiles.contains_key("home") => "home".into(),
-            None => cfg.profiles.keys().next().cloned().unwrap_or_default(),
+            None if exists("home") => "home".into(),
+            None => cfg
+                .profiles
+                .keys()
+                .next()
+                .or_else(|| cfg.device_profiles.get(name).and_then(|m| m.keys().next()))
+                .cloned()
+                .unwrap_or_default(),
         }
     }
 
     /// Register a new session and the receiver for its outbound frames.
     pub fn add_session(&self, device: DeviceId) -> (Arc<Session>, mpsc::UnboundedReceiver<Out>) {
-        let (tx, rx) = mpsc::unbounded_channel();
         let mut nav = NavState::new(self.start_profile(&device));
         if let Some(exe) = self.foreground.lock().unwrap().as_deref() {
-            nav.follow_context(exe, &self.config.load().global.context);
+            nav.follow_context(exe, &self.config.load(), &self.device_name(&device));
         }
+        self.insert_session(device, false, nav)
+    }
+
+    /// Register a PC editor session: starts on the shared view, and does not follow the
+    /// foreground app (that is the browser it runs in).
+    pub fn add_pc_editor_session(&self) -> (Arc<Session>, mpsc::UnboundedReceiver<Out>) {
+        let nav = NavState::new(self.start_profile_for(""));
+        self.insert_session(DeviceId(PC_EDITOR.into()), true, nav)
+    }
+
+    fn insert_session(&self, device: DeviceId, pc_editor: bool, nav: NavState) -> (Arc<Session>, mpsc::UnboundedReceiver<Out>) {
+        let (tx, rx) = mpsc::unbounded_channel();
         let s = Arc::new(Session {
             id: self.next_session.fetch_add(1, Ordering::Relaxed),
             device,
+            pc_editor,
+            view_as: Mutex::new(None),
             nav: Mutex::new(nav),
             visible: Mutex::new(vec![]),
             last_seen: Mutex::new(Instant::now()),
@@ -203,6 +296,7 @@ impl AppState {
             dirty: Notify::new(),
             frame: Mutex::new(None),
             frame_ready: Notify::new(),
+            kick: Notify::new(),
         });
         self.sessions.lock().unwrap().insert(s.id, s.clone());
         (s, rx)
@@ -215,6 +309,26 @@ impl AppState {
         }
     }
 
+    /// Revoke a device and close all its live sessions. `false` if it was not registered.
+    pub fn unpair(&self, device: &DeviceId) -> anyhow::Result<bool> {
+        let removed = self.devices.remove(device)?;
+        for s in self.all_sessions().iter().filter(|s| &s.device == device) {
+            s.close();
+        }
+        // PC editors viewing a name no paired device has any more go back to the shared view (its
+        // config stays, keyed by name, and shows again if a device pairs under that name).
+        let names = self.devices.names();
+        for s in self.all_sessions().iter().filter(|s| s.pc_editor) {
+            let mut view = s.view_as.lock().unwrap();
+            if view.as_ref().is_some_and(|n| !names.contains(n)) {
+                *view = None;
+                *s.nav.lock().unwrap() = NavState::new(self.start_profile_for(""));
+            }
+        }
+        self.refresh_pc_editors();
+        Ok(removed)
+    }
+
     fn all_sessions(&self) -> Vec<Arc<Session>> {
         self.sessions.lock().unwrap().values().cloned().collect()
     }
@@ -223,6 +337,14 @@ impl AppState {
     pub fn broadcast(&self, msg: impl Into<Out>) {
         let out: Out = msg.into();
         for s in self.all_sessions() {
+            s.send(out.clone());
+        }
+    }
+
+    /// Send to every device session (not the PC editor).
+    pub fn send_to_devices(&self, msg: impl Into<Out>) {
+        let out: Out = msg.into();
+        for s in self.all_sessions().iter().filter(|s| !s.pc_editor) {
             s.send(out.clone());
         }
     }
@@ -241,6 +363,13 @@ impl AppState {
             .into_iter()
             .filter(|s| s.visible.lock().unwrap().iter().any(|w| w == tile))
             .collect()
+    }
+
+    /// PC editor sessions rebuild their snapshot (the device list or a viewport changed).
+    pub fn refresh_pc_editors(&self) {
+        for s in self.all_sessions().iter().filter(|s| s.pc_editor) {
+            s.mark_dirty();
+        }
     }
 
     /// Every session rebuilds its snapshot (after a config change).

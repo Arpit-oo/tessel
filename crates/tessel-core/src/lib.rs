@@ -1,10 +1,21 @@
 pub mod config;
 pub mod context;
+pub mod layout;
 pub mod nav;
 pub mod snapshot;
+pub mod theme;
 pub mod validate;
+pub mod wallpaper;
 
-pub use config::{load_dir, json_schema, Config, ConfigError};
+pub use config::{
+    device_dir_name, device_name_from_dir, global_json_schema, json_schema, load_dir, profile_for, Config,
+    ConfigError, Scope,
+};
 pub use context::match_context;
+pub use layout::{tile_key, tile_key_at};
 pub use nav::{NavCmd, NavState, Screen};
-pub use snapshot::{build_snapshot, tile_by_id, Banner, Snapshot, TileView};
+pub use snapshot::{
+    build_snapshot, tile_by_id, Banner, DeviceView, LevelLayout, OrientKeys, Overrides, PageInfo, Snapshot, TileView, Unplaced, Viewport, WallpaperSet,
+};
+pub use theme::{preset, preset_wallpaper, resolve_theme, Theme, ThemeLayer, PRESETS};
+pub use wallpaper::{resolve_wallpaper, Orientation, Wallpaper, WallpaperLayer};

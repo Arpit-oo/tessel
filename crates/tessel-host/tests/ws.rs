@@ -100,6 +100,9 @@ async fn connect_gets_snapshot() {
     assert_eq!(s["tiles"].as_array().unwrap().len(), 3);
     assert_eq!(s["tiles"][0]["id"], "home/0,0");
     assert_eq!(s["theme"]["font"], "Plus Jakarta Sans");
+    assert_eq!(s["device_name"], "a");
+    assert_eq!(s["scope"], "shared");
+    assert_eq!(s["pages"].as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -224,10 +227,39 @@ grid = = 3
 async fn good_edit_pushes_snapshot_within_1s() {
     let (d, h) = host().await;
     let mut ws = connect(&h, "a").await;
-    expect(&mut ws, "snapshot", 3).await;
+    let rev = expect(&mut ws, "snapshot", 3).await["rev"].as_u64().unwrap();
     std::fs::write(d.path().join("profiles/home.toml"), home("Renamed")).unwrap();
     let s = expect(&mut ws, "snapshot", 1).await;
     assert_eq!(s["tiles"][0]["label"], "Renamed");
+    assert!(s["rev"].as_u64().unwrap() > rev, "reload bumps rev");
+}
+
+#[tokio::test]
+async fn device_only_page_and_start_profile() {
+    let (d, h) = host().await;
+    let dev = d.path().join("devices/Arpit's Tab/profiles");
+    std::fs::create_dir_all(&dev).unwrap();
+    std::fs::write(dev.join("home.toml"), "name = \"Tab Home\"
+grid = { cols = 1, rows = 1 }
+").unwrap();
+    std::fs::write(dev.join("solo.toml"), "name = \"Solo\"
+grid = { cols = 1, rows = 1 }
+").unwrap();
+    std::fs::write(d.path().join("tessel.toml"), format!("{GLOBAL}[devices.\"Arpit's Tab\"]
+start_profile = \"solo\"
+")).unwrap();
+    tessel_host::reload::reload_now(&h.state);
+    let mut tab = connect(&h, "Arpit's Tab").await;
+    let s = expect(&mut tab, "snapshot", 3).await;
+    assert_eq!((s["profile"].as_str(), s["scope"].as_str()), (Some("solo"), Some("device")));
+    say(&mut tab, json!({"t":"nav","cmd":{"profile":"home"}})).await;
+    assert_eq!(expect(&mut tab, "snapshot", 3).await["profile_name"], "Tab Home");
+    // other devices keep the shared page and the default start profile
+    let mut other = connect(&h, "other").await;
+    let s = expect(&mut other, "snapshot", 3).await;
+    assert_eq!((s["profile_name"].as_str(), s["scope"].as_str()), (Some("Home"), Some("shared")));
+    say(&mut other, json!({"t":"nav","cmd":{"profile":"solo"}})).await;
+    assert_eq!(expect(&mut other, "banner", 3).await["level"], "error");
 }
 
 #[tokio::test]
@@ -281,4 +313,32 @@ async fn host_can_push_to_one_or_all() {
             m => panic!("expected binary, got {m:?}"),
         }
     }
+}
+
+/// Config and rev are one atomic unit: a reader racing a stream of swaps always sees the rev
+/// that was stored with the config it got.
+#[tokio::test]
+async fn config_and_rev_swap_together() {
+    let (_d, h) = host().await;
+    let base = h.state.config.load().config.clone();
+    let r0 = h.state.rev();
+    let st = h.state.clone();
+    let writer = std::thread::spawn(move || {
+        for i in 1..=500u64 {
+            let mut c = base.clone();
+            c.profiles.get_mut("home").unwrap().name = format!("m{i}");
+            assert_eq!(st.store_config(c), r0 + i);
+        }
+    });
+    let mut checked = 0;
+    while !writer.is_finished() || checked == 0 {
+        let cfg = h.state.config.load();
+        let name = &cfg.profiles["home"].name;
+        if let Some(i) = name.strip_prefix('m') {
+            assert_eq!(cfg.rev, r0 + i.parse::<u64>().unwrap(), "rev must match its config");
+            checked += 1;
+        }
+    }
+    writer.join().unwrap();
+    assert_eq!(h.state.rev(), r0 + 500);
 }

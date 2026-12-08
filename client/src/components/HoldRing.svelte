@@ -16,7 +16,7 @@
 <style>
   .ring { display: block; transform: rotate(-90deg); overflow: visible; }
   circle { fill: none; }
-  .track { stroke: rgb(255 255 255 / 0.1); }
+  .track { stroke: var(--track); }
   .fill {
     stroke: var(--accent);
     stroke-linecap: round;

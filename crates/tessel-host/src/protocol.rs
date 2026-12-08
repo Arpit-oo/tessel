@@ -30,9 +30,30 @@ pub enum NavMsg {
 pub enum ClientMsg {
     Press { tile: String, kind: PressKind },
     Nav { cmd: NavMsg },
+    /// Widget tile ids on screen; may include `widgets::NOW_PLAYING_FEED` (album-art looks).
     Visible { widgets: Vec<String> },
     AgentDecision { req_id: String, allow: bool },
     Slider { tile: String, value: f32 },
+    /// Editor op, made against config revision `rev` (from the snapshot).
+    Edit { rev: u64, op: crate::edit::EditOp },
+    /// Undo this device's latest edit.
+    Undo,
+    /// The Processes sheet opened (or re-sorted: `open` again with the new `sort`) or closed.
+    Processes {
+        open: bool,
+        #[serde(default)]
+        sort: crate::procs::Sort,
+    },
+    /// End task on the process the sheet showed as `name` at `pid`. Refused for protected
+    /// processes, and when the PID now belongs to another process; answered with a banner and
+    /// a `KillResult`.
+    Kill { pid: u32, name: String },
+    /// PC editor only: build the view and edit as this paired device (`None` = shared, no device
+    /// layer). Ignored from a device.
+    AsDevice { name: Option<String> },
+    /// A device's screen size (CSS px) and pixel ratio, on connect and resize. Kept per device
+    /// name for the PC editor's preview. Ignored from the PC editor.
+    Viewport { w: u32, h: u32, dpr: f32 },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -44,6 +65,21 @@ pub enum ServerMsg {
     Agents { sessions: Vec<AgentSession>, pending: Vec<Pending> },
     Banner { level: String, text: String },
     Haptic { pattern: String },
+    /// Reply to `edit` / `undo`. `rev` (on success): the config revision after it, usable for
+    /// the next edit before the new snapshot arrives (clients keep the max of this and the
+    /// snapshot's `rev`). `can_undo`: this device has an edit it could undo.
+    EditResult {
+        ok: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        msg: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rev: Option<u64>,
+        can_undo: bool,
+    },
+    /// Top processes for an open Processes sheet, every second while it is open.
+    Processes { rows: Vec<crate::procs::ProcRow> },
+    /// Outcome of a `kill` (the banner says why): the sheet stops showing "Ending…" on a refusal.
+    KillResult { pid: u32, ok: bool },
 }
 
 impl ServerMsg {
@@ -88,6 +124,32 @@ mod tests {
         assert_eq!(m, ClientMsg::Slider { tile: "a".into(), value: 0.5 });
         let m: ClientMsg = serde_json::from_str(r#"{"t":"visible","widgets":["a"]}"#).unwrap();
         assert_eq!(m, ClientMsg::Visible { widgets: vec!["a".into()] });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"undo"}"#).unwrap();
+        assert_eq!(m, ClientMsg::Undo);
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"processes","open":true,"sort":"gpu"}"#).unwrap();
+        assert_eq!(m, ClientMsg::Processes { open: true, sort: crate::procs::Sort::Gpu });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"processes","open":false}"#).unwrap();
+        assert_eq!(m, ClientMsg::Processes { open: false, sort: crate::procs::Sort::Cpu });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"kill","pid":1234,"name":"chrome.exe"}"#).unwrap();
+        assert_eq!(m, ClientMsg::Kill { pid: 1234, name: "chrome.exe".into() });
+        assert!(serde_json::from_str::<ClientMsg>(r#"{"t":"kill","pid":1234}"#).is_err(), "the name is required");
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"as_device","name":"Tab A8"}"#).unwrap();
+        assert_eq!(m, ClientMsg::AsDevice { name: Some("Tab A8".into()) });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"as_device","name":null}"#).unwrap();
+        assert_eq!(m, ClientMsg::AsDevice { name: None });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"viewport","w":1340,"h":800,"dpr":1.5}"#).unwrap();
+        assert_eq!(m, ClientMsg::Viewport { w: 1340, h: 800, dpr: 1.5 });
+        let m: ClientMsg = serde_json::from_str(
+            r#"{"t":"edit","rev":4,"op":{"op":"move","profile":"home","orientation":"portrait","folder":["apps"],"id":"home/apps/a","pos":[1,2]}}"#,
+        )
+        .unwrap();
+        let ClientMsg::Edit { rev: 4, op: crate::edit::EditOp::Move { target, id, pos } } = m else { panic!("{m:?}") };
+        assert_eq!((target.profile.as_str(), target.folder, id.as_str(), pos), ("home", vec!["apps".to_string()], "home/apps/a", [1, 2]));
+        let m: ClientMsg = serde_json::from_str(
+            r#"{"t":"edit","rev":1,"op":{"op":"set_theme","scope":"device","preset":"moss","patch":{}}}"#,
+        )
+        .unwrap();
+        assert!(matches!(m, ClientMsg::Edit { op: crate::edit::EditOp::SetTheme { .. }, .. }));
     }
 
     #[test]
@@ -97,5 +159,17 @@ mod tests {
         assert_eq!(v["level"], "error");
         let v = serde_json::to_value(ServerMsg::Haptic { pattern: "buzz".into() }).unwrap();
         assert_eq!(v["t"], "haptic");
+        let v = serde_json::to_value(ServerMsg::EditResult { ok: false, msg: Some("x".into()), rev: None, can_undo: true }).unwrap();
+        assert_eq!(v, serde_json::json!({"t":"edit_result","ok":false,"msg":"x","can_undo":true}));
+        let v = serde_json::to_value(ServerMsg::EditResult { ok: true, msg: None, rev: Some(7), can_undo: true }).unwrap();
+        assert_eq!(v, serde_json::json!({"t":"edit_result","ok":true,"rev":7,"can_undo":true}));
+        let row = crate::procs::ProcRow { pid: 9, name: "a.exe".into(), cpu: 1.5, ram_mb: 20.0, gpu: 0.0, protected: false };
+        let v = serde_json::to_value(ServerMsg::Processes { rows: vec![row] }).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"t":"processes","rows":[{"pid":9,"name":"a.exe","cpu":1.5,"ram_mb":20.0,"gpu":0.0,"protected":false}]})
+        );
+        let v = serde_json::to_value(ServerMsg::KillResult { pid: 9, ok: false }).unwrap();
+        assert_eq!(v, serde_json::json!({"t":"kill_result","pid":9,"ok":false}));
     }
 }

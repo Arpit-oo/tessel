@@ -24,8 +24,10 @@ pub fn apply_foreground(state: &AppState, exe: &str) -> usize {
     let cfg = state.config.load();
     let sessions: Vec<_> = state.sessions.lock().unwrap().values().cloned().collect();
     let mut changed = 0;
-    for s in sessions {
-        if s.nav.lock().unwrap().follow_context(exe, &cfg.global.context) {
+    // The PC editor runs in the browser that is in the foreground: it never follows.
+    for s in sessions.into_iter().filter(|s| !s.pc_editor) {
+        let device = state.device_name(&s.device);
+        if s.nav.lock().unwrap().follow_context(exe, &cfg, &device) {
             s.mark_dirty();
             changed += 1;
         }
