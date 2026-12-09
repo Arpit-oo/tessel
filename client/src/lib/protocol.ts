@@ -59,13 +59,17 @@ export type WidgetKind =
   | { kind: 'now_playing' }
   /** `style`: dot matrix (default) or flip cards. Old configs' `flip_clock` arrive as `style: 'flip'`. */
   | { kind: 'clock'; style: ClockStyle; seconds: boolean; h24: boolean; date: boolean }
-  | { kind: 'visualizer'; style: 'bars' | 'mirror' | 'radial' }
+  /** `color` and `caps` are newer than `style`: an older host leaves them out. */
+  | { kind: 'visualizer'; style: VisStyle; color?: VisColor; caps?: boolean }
   | { kind: 'volume' }
   | { kind: 'gauge'; metric: 'cpu' | 'ram' | 'gpu' | 'gpu_temp' | 'net' }
   | { kind: 'timer'; minutes: number; mode: TimerMode }
   /** Synced lyrics of what's playing (Bountiful Lyrics, in this device's lyrics look). */
   | { kind: 'lyrics' };
 export type ClockStyle = 'dot_matrix' | 'flip';
+export type VisStyle = 'bars' | 'mirror' | 'radial' | 'wave' | 'ring' | 'led' | 'peaks' | 'orb' | 'particles' | 'terrain';
+/** Visualizer colours: the theme accent, a hue sweep across the bands, or the album art's palette. */
+export type VisColor = 'accent' | 'rainbow' | 'palette';
 export type TimerMode = 'countdown' | 'stopwatch';
 /**
  * A timer's live state (widget data of a timer tile or a clock card's `#timer` face). Countdown:
@@ -126,7 +130,25 @@ export interface Snapshot {
   lyrics: LyricsLook;
   /** PC editor only: the paired devices it can view and edit as. */
   devices?: DeviceInfo[];
+  /** Imported Omarchy themes (Customise > Imported), by preset name. */
+  themes?: ImportedTheme[];
 }
+/** An imported Omarchy theme (`themes/<slug>.toml` on the host), applied as preset `name`. */
+export interface ImportedTheme {
+  /** `imported-<slug>`. */
+  name: string;
+  label: string;
+  /** The repository it came from. */
+  source: string;
+  light: boolean;
+  theme: Theme;
+  /** Its default wallpaper (its first background, else a palette gradient). */
+  wallpaper: Wallpaper;
+  /** Its pictures (`<sha256>.<ext>` media files). */
+  backgrounds: string[];
+}
+/** Progress of this device's `theme_import` / `theme_delete`. */
+export interface ThemeStatus { state: 'working' | 'done' | 'deleted' | 'error'; text: string; name?: string }
 export type Screen = 'deck' | 'agents' | 'lyrics';
 /** Bountiful Lyrics ids (vendor/bountiful-lyrics/packages/core/src/settings.ts). */
 export type LyricStyle = 'fisheye' | 'chat' | 'constellation' | 'garden' | 'codestyle' | 'brat' | 'zine' | 'riso' | 'riot' | 'typewriter' | 'karaoke';
@@ -184,7 +206,9 @@ export type ServerMsg =
   /** Outcome of a `kill` (a banner says why). */
   | { t: 'kill_result'; pid: number; ok: boolean }
   /** Lyrics for the track `track_key` (only while this session subscribed with `lyrics_sub`). */
-  | ({ t: 'lyrics' } & LyricsMsg);
+  | ({ t: 'lyrics' } & LyricsMsg)
+  /** Progress of this session's `theme_import` / `theme_delete`. */
+  | ({ t: 'theme_status' } & ThemeStatus);
 
 /** The level a tile op works on (crates/tessel-host/src/edit/mod.rs `Target`). */
 export interface EditTarget { profile: string; orientation: Orientation; folder: string[] }
@@ -242,5 +266,9 @@ export type ClientMsg =
   | { t: 'as_device'; name: string | null }
   /** Lyrics screen or a lyrics card is up (`on`) or gone: the host sends `lyrics` while on. */
   | { t: 'lyrics_sub'; on: boolean }
+  /** Import the Omarchy theme at this git URL (the host fetches it); answered with `theme_status`. */
+  | { t: 'theme_import'; url: string }
+  /** Delete an imported theme (`imported-<slug>`); answered with `theme_status`. */
+  | { t: 'theme_delete'; name: string }
   /** This device's screen (on connect and resize), for the PC editor's preview. */
   | ({ t: 'viewport' } & DeviceViewport);

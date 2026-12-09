@@ -1,0 +1,135 @@
+name = "Code"
+grid = { cols = 6, rows = 4 }
+
+[[tile]]
+id = "agents"
+pos = [0, 0]
+span = [2, 2]
+label = "Claude agents"
+icon = "bot"
+on.tap = { open_screen = "agents" }
+
+[[tile]]
+id = "palette"
+pos = [2, 0]
+label = "Commands"
+icon = "command"
+on.tap = { hotkey = "ctrl+shift+p" }
+
+[[tile]]
+id = "quickopen"
+pos = [3, 0]
+label = "Go to file"
+icon = "file-search"
+on.tap = { hotkey = "ctrl+p" }
+
+[[tile]]
+id = "term"
+pos = [4, 0]
+label = "Terminal"
+icon = "square-terminal"
+on.tap = { hotkey = "ctrl+`" }
+
+[[tile]]
+id = "cpu"
+pos = [5, 0]
+widget = { kind = "gauge", metric = "cpu" }
+
+[[tile]]
+id = "run"
+pos = [2, 1]
+label = "Run"
+icon = "play"
+on.tap = { hotkey = "f5" }
+on.long = { hotkey = "shift+f5" }
+
+[[tile]]
+id = "build"
+pos = [3, 1]
+label = "Build"
+icon = "hammer"
+on.tap = { hotkey = "ctrl+shift+b" }
+
+[[tile]]
+id = "find"
+pos = [4, 1]
+label = "Search"
+icon = "search"
+on.tap = { hotkey = "ctrl+shift+f" }
+
+[[tile]]
+id = "ram"
+pos = [5, 1]
+widget = { kind = "gauge", metric = "ram" }
+
+[[tile]]
+id = "vis"
+pos = [0, 2]
+span = [2, 1]
+widget = { kind = "visualizer", style = "wave" }
+
+[[tile]]
+id = "git"
+pos = [2, 2]
+label = "Git"
+icon = "git-branch"
+on.tap = { hotkey = "ctrl+shift+g" }
+
+[[tile]]
+id = "format"
+pos = [3, 2]
+label = "Format"
+icon = "wand-sparkles"
+on.tap = { hotkey = "shift+alt+f" }
+
+[[tile]]
+id = "split"
+pos = [4, 2]
+label = "Split"
+icon = "columns-2"
+on.tap = { hotkey = "ctrl+\\" }
+
+[[tile]]
+id = "gpu"
+pos = [5, 2]
+widget = { kind = "gauge", metric = "gpu" }
+
+[[tile]]
+id = "claude"
+pos = [0, 3]
+label = "New Claude"
+icon = "sparkles"
+on.tap = { launch = { path = "C:/Users/<you>/AppData/Local/Microsoft/WindowsApps/wt.exe", args = ["new-tab", "claude"] } }
+
+[[tile]]
+id = "sidebar"
+pos = [1, 3]
+label = "Sidebar"
+icon = "panel-left"
+on.tap = { hotkey = "ctrl+b" }
+
+[[tile]]
+id = "saveall"
+pos = [2, 3]
+label = "Save all"
+icon = "save"
+on.tap = { multi = [{ action = { hotkey = "ctrl+k" }, delay_ms = 60 }, { action = { hotkey = "s" } }] }
+
+[[tile]]
+id = "zen"
+pos = [3, 3]
+label = "Zen mode"
+icon = "maximize"
+on.tap = { multi = [{ action = { hotkey = "ctrl+k" }, delay_ms = 60 }, { action = { hotkey = "z" } }] }
+
+[[tile]]
+id = "pomo"
+pos = [4, 3]
+widget = { kind = "timer", minutes = 25 }
+
+[[tile]]
+id = "home"
+pos = [5, 3]
+label = "Home"
+icon = "house"
+on.tap = { profile = "home" }

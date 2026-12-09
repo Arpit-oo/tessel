@@ -1,17 +1,19 @@
 <!--
   A preset as a tiny live deck: its wallpaper, a clock and six cards drawn in the preset's own
   tile style, radius, gap, font and accent (one card glows, as if pressed). Colours come from the
-  client mirror of the host's presets (lib/presets.ts). Live wallpapers drift slowly.
+  client mirror of the host's presets (lib/presets.ts). Live wallpapers drift slowly; an imported
+  Omarchy theme shows its first background.
 -->
 <script lang="ts">
   import { wallPaint } from '../lib/customise';
   import type { Preset } from '../lib/presets';
+  import { mediaUrl } from '../lib/host';
   import { ui } from '../lib/icons';
   import { CANDY, candySwatch, fontStack, inkOn, isLightColor, mixHex } from '../lib/theme';
   import { isPattern } from '../wallpapers/pattern';
   import Icon from './Icon.svelte';
 
-  let { preset, active, onpick }: { preset: Preset; active: boolean; onpick: () => void } = $props();
+  let { preset, active, onpick }: { preset: Preset<string>; active: boolean; onpick: () => void } = $props();
 
   const t = $derived(preset.theme);
   const w = $derived(preset.wallpaper);
@@ -75,6 +77,7 @@
 >
   <div class="deck" class:live={w.kind === 'live' && !pattern} style:background={paint}>
     {#if w.kind === 'live' && !pattern}<div class="drift" style:background={paint}></div>{/if}
+    {#if w.kind === 'image' && w.image}<img class="pic" src={mediaUrl(w.image)} alt="" loading="lazy" decoding="async" />{/if}
     <div class="dim" style:opacity={w.dim * 0.6}></div>
     <div class="grid" class:ink={t.tile_style === 'ink'}>
       {#snippet card(i: number, cls: string)}
@@ -137,6 +140,7 @@
     to { transform: translate3d(6%, 5%, 0) rotate(12deg); }
   }
   .dim { position: absolute; inset: 0; background: #000; z-index: -1; }
+  .pic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; }
   .grid {
     position: absolute;
     inset: 9px;

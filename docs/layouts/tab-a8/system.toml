@@ -1,0 +1,154 @@
+name = "System"
+grid = { cols = 6, rows = 4 }
+
+[[tile]]
+id = "cpu"
+pos = [0, 0]
+widget = { kind = "gauge", metric = "cpu" }
+
+[[tile]]
+id = "ram"
+pos = [1, 0]
+widget = { kind = "gauge", metric = "ram" }
+
+[[tile]]
+id = "gpu"
+pos = [2, 0]
+widget = { kind = "gauge", metric = "gpu" }
+
+[[tile]]
+id = "gput"
+pos = [3, 0]
+widget = { kind = "gauge", metric = "gpu_temp" }
+
+[[tile]]
+id = "net"
+pos = [4, 0]
+widget = { kind = "gauge", metric = "net" }
+
+[[tile]]
+id = "taskmgr"
+pos = [5, 0]
+label = "Task Manager"
+icon = "list-checks"
+on.tap = { hotkey = "ctrl+shift+escape" }
+
+[[tile]]
+id = "vis"
+pos = [0, 1]
+span = [2, 1]
+widget = { kind = "visualizer", style = "led" }
+
+[[tile]]
+id = "shot"
+pos = [2, 1]
+label = "Screenshot"
+icon = "scissors"
+on.tap = { hotkey = "win+shift+s" }
+
+[[tile]]
+id = "clip"
+pos = [3, 1]
+label = "Clipboard"
+icon = "clipboard-list"
+on.tap = { hotkey = "win+v" }
+
+[[tile]]
+id = "emoji"
+pos = [4, 1]
+label = "Emoji"
+icon = "face-grinning"
+on.tap = { hotkey = "win+." }
+
+[[tile]]
+id = "files"
+pos = [5, 1]
+label = "Files"
+icon = "folder"
+on.tap = { hotkey = "win+e" }
+
+[[tile]]
+id = "tasks"
+pos = [0, 2]
+label = "Task view"
+icon = "layout-grid"
+on.tap = { hotkey = "win+tab" }
+
+[[tile]]
+id = "deskl"
+pos = [1, 2]
+label = "Desktop \u2190"
+icon = "arrow-left"
+on.tap = { hotkey = "ctrl+win+left" }
+
+[[tile]]
+id = "deskr"
+pos = [2, 2]
+label = "Desktop \u2192"
+icon = "arrow-right"
+on.tap = { hotkey = "ctrl+win+right" }
+
+[[tile]]
+id = "showdesk"
+pos = [3, 2]
+label = "Show desktop"
+icon = "monitor"
+on.tap = { hotkey = "win+d" }
+
+[[tile]]
+id = "settings"
+pos = [4, 2]
+label = "Settings"
+icon = "settings"
+on.tap = { hotkey = "win+i" }
+
+[[tile]]
+id = "notif"
+pos = [5, 2]
+label = "Notifications"
+icon = "bell"
+on.tap = { hotkey = "win+n" }
+
+[[tile]]
+id = "lock"
+pos = [0, 3]
+label = "Lock"
+icon = "lock"
+on.tap = { power = "lock" }
+
+[[tile]]
+id = "sleep"
+pos = [1, 3]
+label = "Sleep"
+icon = "moon"
+on.hold = { power = "sleep" }
+
+[[tile]]
+id = "restart"
+pos = [2, 3]
+label = "Restart"
+icon = "rotate-ccw"
+style = { bg = "#3a1212" }
+on.hold = { power = "restart" }
+
+[[tile]]
+id = "shutdown"
+pos = [3, 3]
+label = "Shutdown"
+icon = "power"
+style = { bg = "#3a1212" }
+on.hold = { power = "shutdown" }
+
+[[tile]]
+id = "mute"
+pos = [4, 3]
+label = "Mute"
+icon = "volume-x"
+on.tap = { media = "mute" }
+
+[[tile]]
+id = "home"
+pos = [5, 3]
+label = "Home"
+icon = "house"
+on.tap = { profile = "home" }

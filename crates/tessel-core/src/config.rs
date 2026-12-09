@@ -127,9 +127,45 @@ pub struct Triggers {
     pub hold: Option<Action>,
 }
 
+/// How a visualizer card draws the spectrum.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum VisStyle { #[default] Bars, Mirror, Radial }
+pub enum VisStyle {
+    /// Bars on a floor, with falling peak caps (see `caps`).
+    #[default]
+    Bars,
+    /// Bars growing both ways from the centre line.
+    Mirror,
+    /// Spokes around the album art.
+    Radial,
+    /// Glowing oscilloscope-like curves, mirrored about the centre.
+    Wave,
+    /// Circular spectrum: bars both ways from a bass-pulsed, slowly turning ring.
+    Ring,
+    /// Dot-matrix LED columns with a falling peak dot, like the dot clock.
+    Led,
+    /// Stacked ridgelines of recent frames ("Unknown Pleasures").
+    Peaks,
+    /// A soft blob whose size and wobble follow bass, mids and treble.
+    Orb,
+    /// Particle bursts on the beat.
+    Particles,
+    /// Synthwave perspective terrain scrolling towards a glowing horizon.
+    Terrain,
+}
+
+/// Where a visualizer card takes its colours.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VisColor {
+    /// The theme accent (or the card's own accent / album tint).
+    #[default]
+    Accent,
+    /// A hue sweep across the bands.
+    Rainbow,
+    /// The playing album art's palette (falls back to the accent).
+    Palette,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -176,6 +212,11 @@ pub enum WidgetKind {
     Visualizer {
         #[serde(default)]
         style: VisStyle,
+        #[serde(default)]
+        color: VisColor,
+        /// Falling peak-hold caps (bars style).
+        #[serde(default = "d_true")]
+        caps: bool,
     },
     Volume,
     Gauge { metric: Metric },
@@ -208,7 +249,7 @@ fn de_widget<'de, D: Deserializer<'de>>(d: D) -> Result<Option<WidgetKind>, D::E
                 h24: true,
                 date: false,
             })),
-            "visualizer" => Ok(Some(WidgetKind::Visualizer { style: VisStyle::Bars })),
+            "visualizer" => Ok(Some(WidgetKind::Visualizer { style: VisStyle::Bars, color: VisColor::Accent, caps: true })),
             "volume" => Ok(Some(WidgetKind::Volume)),
             "lyrics" => Ok(Some(WidgetKind::Lyrics {})),
             "timer" => Ok(Some(WidgetKind::Timer { minutes: d_timer_minutes(), mode: TimerMode::Countdown })),
@@ -299,6 +340,45 @@ pub struct Config {
     pub profiles: BTreeMap<String, Profile>,
     /// Device-only pages by device name: `devices/<name>/profiles/<key>.toml`.
     pub device_profiles: BTreeMap<String, BTreeMap<String, Profile>>,
+    /// Imported Omarchy themes by preset name (`imported-<slug>`): `themes/<slug>.toml`.
+    pub themes: BTreeMap<String, crate::omarchy::ImportedTheme>,
+}
+
+impl Config {
+    /// A preset's full theme: built-in, bundled Omarchy, or imported into this config.
+    pub fn preset_theme(&self, name: &str) -> Option<ThemeLayer> {
+        crate::theme::preset(name).or_else(|| self.themes.get(name).map(|t| t.theme.clone()))
+    }
+
+    /// A preset's default wallpaper: built-in, bundled Omarchy, or imported into this config.
+    pub fn preset_wallpaper(&self, name: &str) -> Option<WallpaperLayer> {
+        crate::theme::preset_wallpaper(name).or_else(|| self.themes.get(name).map(|t| t.wallpaper.clone()))
+    }
+
+    /// Whether `[theme]` or any `[devices.*.theme]` uses preset `name`.
+    pub fn preset_in_use(&self, name: &str) -> bool {
+        let uses = |t: &ThemeLayer| t.preset.as_deref() == Some(name);
+        uses(&self.global.theme) || self.global.devices.values().any(|d| d.theme.as_ref().is_some_and(uses))
+    }
+}
+
+/// Imported themes: every `*.toml` in `tdir`, keyed `imported-<file stem>`.
+fn load_themes(tdir: &Path) -> Result<BTreeMap<String, crate::omarchy::ImportedTheme>, ConfigError> {
+    let mut out = BTreeMap::new();
+    if !tdir.is_dir() {
+        return Ok(out);
+    }
+    for f in list_dir(tdir)?.into_iter().filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "toml")) {
+        let stem = f.file_stem().unwrap().to_string_lossy().into_owned();
+        let err = |msg: String| ConfigError { file: f.clone(), line: None, msg };
+        if !crate::omarchy::valid_slug(&stem) {
+            return Err(err("theme file names must be lower-case letters, digits and single dashes".into()));
+        }
+        let t: crate::omarchy::ImportedTheme = parse(&f, &read(&f)?)?;
+        crate::omarchy::validate_imported(&t).map_err(err)?;
+        out.insert(format!("{}{stem}", crate::omarchy::IMPORTED_PREFIX), t);
+    }
+    Ok(out)
 }
 
 /// Where a page comes from for a device.
@@ -430,7 +510,8 @@ pub fn load_dir(dir: &Path) -> Result<Config, ConfigError> {
             }
         }
     }
-    let cfg = Config { global, profiles, device_profiles };
+    let themes = load_themes(&dir.join("themes"))?;
+    let cfg = Config { global, profiles, device_profiles, themes };
     crate::validate::validate_config(&cfg).map_err(|msg| ConfigError { file: gfile, line: None, msg })?;
     Ok(cfg)
 }

@@ -550,7 +550,7 @@ let colorProbe: CanvasRenderingContext2D | null | undefined;
  * Any CSS colour the page computed (`oklab(…)`, `color(srgb …)` from `color-mix`) as plain
  * `rgba()`, by painting one pixel. Falls back to the string itself.
  */
-function plainColor(css: string): string {
+export function plainColor(css: string): string {
   if (colorProbe === undefined) {
     const c = document.createElement('canvas');
     c.width = c.height = 1;

@@ -1,0 +1,116 @@
+name = "Home"
+grid = { cols = 6, rows = 4 }
+
+[[tile]]
+id = "clock"
+pos = [0, 0]
+span = [2, 2]
+widget = { kind = "clock", style = "dot_matrix", date = true }
+
+[[tile]]
+id = "np"
+pos = [2, 0]
+span = [2, 2]
+widget = "now_playing"
+
+[[tile]]
+id = "vis"
+pos = [4, 0]
+span = [2, 1]
+widget = { kind = "visualizer", style = "ring" }
+on.tap = { profile = "media" }
+
+[[tile]]
+id = "vol"
+pos = [4, 1]
+widget = "volume"
+
+[[tile]]
+id = "cpu"
+pos = [5, 1]
+widget = { kind = "gauge", metric = "cpu" }
+on.tap = { profile = "system" }
+
+[[tile]]
+id = "p-code"
+pos = [0, 2]
+label = "Code"
+icon = "code"
+on.tap = { profile = "coding" }
+
+[[tile]]
+id = "p-studio"
+pos = [1, 2]
+label = "Studio"
+icon = "headphones"
+on.tap = { profile = "media" }
+
+[[tile]]
+id = "p-system"
+pos = [2, 2]
+label = "System"
+icon = "activity"
+on.tap = { profile = "system" }
+
+[[tile]]
+id = "p-focus"
+pos = [3, 2]
+label = "Focus"
+icon = "brain"
+on.tap = { profile = "focus" }
+
+[[tile]]
+id = "p-apps"
+pos = [4, 2]
+label = "Launch"
+icon = "rocket"
+on.tap = { profile = "apps" }
+
+[[tile]]
+id = "agents"
+pos = [5, 2]
+label = "Agents"
+icon = "bot"
+on.tap = { open_screen = "agents" }
+
+[[tile]]
+id = "lyrics"
+pos = [0, 3]
+label = "Lyrics"
+icon = "mic-vocal"
+on.tap = { open_screen = "lyrics" }
+
+[[tile]]
+id = "spotify"
+pos = [1, 3]
+label = "Spotify"
+icon = "disc-3"
+on.tap = { launch = { path = "C:/Users/<you>/AppData/Roaming/Spotify/Spotify.exe" } }
+
+[[tile]]
+id = "vscode"
+pos = [2, 3]
+label = "VS Code"
+icon = "square-code"
+on.tap = { launch = { path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } }
+
+[[tile]]
+id = "zen"
+pos = [3, 3]
+label = "Zen"
+icon = "globe"
+on.tap = { launch = { path = "C:/Program Files/Zen Browser/zen.exe" } }
+
+[[tile]]
+id = "lock"
+pos = [4, 3]
+label = "Lock"
+icon = "lock"
+on.tap = { power = "lock" }
+
+[[tile]]
+id = "sleep"
+pos = [5, 3]
+label = "Sleep"
+icon = "moon"
+on.hold = { power = "sleep" }

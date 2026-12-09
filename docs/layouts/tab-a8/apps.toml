@@ -1,0 +1,170 @@
+name = "Launch"
+grid = { cols = 6, rows = 4 }
+
+[[tile]]
+id = "vscode"
+pos = [0, 0]
+label = "VS Code"
+icon = "square-code"
+on.tap = { launch = { path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } }
+
+[[tile]]
+id = "chrome"
+pos = [1, 0]
+label = "Chrome"
+icon = "earth"
+on.tap = { launch = { path = "C:/Program Files/Google/Chrome/Application/chrome.exe" } }
+
+[[tile]]
+id = "brave"
+pos = [2, 0]
+label = "Brave"
+icon = "shield"
+on.tap = { launch = { path = "C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe" } }
+
+[[tile]]
+id = "zen"
+pos = [3, 0]
+label = "Zen"
+icon = "globe"
+on.tap = { launch = { path = "C:/Program Files/Zen Browser/zen.exe" } }
+
+[[tile]]
+id = "spotify"
+pos = [4, 0]
+label = "Spotify"
+icon = "disc-3"
+on.tap = { launch = { path = "C:/Users/<you>/AppData/Roaming/Spotify/Spotify.exe" } }
+
+[[tile]]
+id = "discord"
+pos = [5, 0]
+label = "Discord"
+icon = "message-circle"
+on.tap = { launch = { path = "C:/Users/<you>/AppData/Local/Discord/Update.exe", args = ["--processStart", "Discord.exe"] } }
+
+[[tile]]
+id = "telegram"
+pos = [0, 1]
+label = "Telegram"
+icon = "send"
+on.tap = { launch = { path = "C:/Users/<you>/AppData/Roaming/Telegram Desktop/Telegram.exe" } }
+
+[[tile]]
+id = "signal"
+pos = [1, 1]
+label = "Signal"
+icon = "message-square-lock"
+on.tap = { launch = { path = "C:/Users/<you>/AppData/Local/Programs/signal-desktop/Signal.exe" } }
+
+[[tile]]
+id = "notion"
+pos = [2, 1]
+label = "Notion"
+icon = "notebook-pen"
+on.tap = { launch = { path = "C:/Users/<you>/AppData/Local/Programs/Notion/Notion.exe" } }
+
+[[tile]]
+id = "obsidian"
+pos = [3, 1]
+label = "Obsidian"
+icon = "gem"
+on.tap = { launch = { path = "C:/Program Files/Obsidian/Obsidian.exe" } }
+
+[[tile]]
+id = "terminal"
+pos = [4, 1]
+label = "Terminal"
+icon = "square-terminal"
+on.tap = { launch = { path = "C:/Users/<you>/AppData/Local/Microsoft/WindowsApps/wt.exe" } }
+
+[[tile]]
+id = "files"
+pos = [5, 1]
+label = "Files"
+icon = "folder"
+on.tap = { hotkey = "win+e" }
+
+[[tile]]
+id = "steam"
+pos = [0, 2]
+label = "Steam"
+icon = "gamepad-2"
+on.tap = { url = "steam://open/main" }
+
+[[tile]]
+id = "vlc"
+pos = [1, 2]
+label = "VLC"
+icon = "clapperboard"
+on.tap = { launch = { path = "C:/Program Files/VideoLAN/VLC/vlc.exe" } }
+
+[[tile]]
+id = "flameshot"
+pos = [2, 2]
+label = "Flameshot"
+icon = "flame"
+on.tap = { launch = { path = "C:/Program Files/Flameshot/bin/flameshot.exe", args = ["gui"] } }
+
+[[tile]]
+id = "ollama"
+pos = [3, 2]
+label = "Ollama"
+icon = "brain-circuit"
+on.tap = { launch = { path = "C:/Users/<you>/AppData/Local/Programs/Ollama/ollama app.exe" } }
+
+[[tile]]
+id = "claude"
+pos = [4, 2]
+label = "Claude"
+icon = "sparkles"
+on.tap = { url = "https://claude.ai" }
+
+[[tile]]
+id = "github"
+pos = [5, 2]
+label = "GitHub"
+icon = "git-fork"
+on.tap = { url = "https://github.com" }
+
+[[tile]]
+id = "youtube"
+pos = [0, 3]
+label = "YouTube"
+icon = "tv-minimal-play"
+on.tap = { url = "https://youtube.com" }
+
+[[tile]]
+id = "gmail"
+pos = [1, 3]
+label = "Gmail"
+icon = "mail"
+on.tap = { url = "https://mail.google.com" }
+
+[[tile]]
+id = "dmute"
+pos = [2, 3]
+label = "Discord mute"
+icon = "mic-off"
+on.tap = { hotkey = "ctrl+shift+m" }
+
+[[tile]]
+id = "ddeaf"
+pos = [3, 3]
+label = "Deafen"
+icon = "headphone-off"
+on.tap = { hotkey = "ctrl+shift+d" }
+
+[[tile]]
+id = "agents"
+pos = [4, 3]
+label = "Agents"
+icon = "bot"
+on.tap = { open_screen = "agents" }
+
+[[tile]]
+id = "home"
+pos = [5, 3]
+label = "Home"
+icon = "house"
+on.tap = { profile = "home" }

@@ -6,6 +6,7 @@
   import { BANDS } from '../lib/widgets';
   import { live, PREVIEW_PREFIX } from '../lib/live.svelte';
   import type { WidgetName } from '../lib/actions';
+  import { synthBands } from '../widgets/vis/dsp';
 
   /** Tile id a preview of `kind` reads its sample data from. */
   export const previewId = (kind: WidgetName) => `${PREVIEW_PREFIX}${kind}`;
@@ -33,18 +34,14 @@
   const listeners = new Set<FrameListener>();
   let timer: ReturnType<typeof setInterval> | undefined;
 
-  /** Sample visualizer frames (~30 fps) while any preview listens: a soft moving spectrum. */
+  /** Sample visualizer frames (~30 fps) while any preview listens: a synthetic song with a beat. */
   export function sampleFrames(l: FrameListener): () => void {
     listeners.add(l);
     if (!timer) {
       const bands = new Float32Array(BANDS);
+      const t0 = performance.now();
       timer = setInterval(() => {
-        const t = performance.now() / 1000;
-        for (let i = 0; i < BANDS; i++) {
-          const x = i / BANDS;
-          const v = 0.55 * Math.exp(-x * 2.2) + 0.18 * Math.sin(t * 2.1 + i * 0.45) + 0.14 * Math.sin(t * 3.7 - i * 0.21) + 0.2;
-          bands[i] = Math.min(1, Math.max(0.02, v));
-        }
+        synthBands(performance.now() - t0, bands);
         for (const f of listeners) f(bands);
       }, 33);
     }
@@ -98,7 +95,11 @@
   const METRICS = [
     ['cpu', 'CPU'], ['ram', 'RAM'], ['gpu', 'GPU'], ['gpu_temp', 'GPU temp'], ['net', 'Network'],
   ] as const;
-  const STYLES = [['bars', 'Bars'], ['mirror', 'Mirror'], ['radial', 'Radial']] as const;
+  const STYLES = [
+    ['bars', 'Bars'], ['mirror', 'Mirror'], ['radial', 'Radial'], ['wave', 'Wave'], ['ring', 'Ring'],
+    ['led', 'LED'], ['peaks', 'Peaks'], ['orb', 'Orb'], ['particles', 'Particles'], ['terrain', 'Terrain'],
+  ] as const;
+  const VIS_COLORS = [['accent', 'Accent'], ['rainbow', 'Rainbow'], ['palette', 'Album art']] as const;
   const CLOCK_STYLES = [['dot_matrix', 'Dot matrix'], ['flip', 'Flip']] as const;
   const TIMER_MODES = [['countdown', 'Countdown'], ['stopwatch', 'Stopwatch']] as const;
   /** The card's own chips (lib/widgets TIMER_PRESETS); any other length is typed in. */
@@ -126,7 +127,7 @@
         {:else if w.kind === 'now_playing'}
           <NowPlaying id={previewId('now_playing')} />
         {:else if w.kind === 'visualizer'}
-          <Visualizer style={w.style} frames={sampleFrames} />
+          <Visualizer style={w.style} color={w.color} caps={w.caps} frames={sampleFrames} />
         {:else if w.kind === 'volume'}
           <Volume id={previewId('volume')} send={noop} />
         {:else if w.kind === 'gauge'}
@@ -175,14 +176,32 @@
       </div>
       <p class="note">On the deck, the small timer icon in the card's corner turns it into a timer.</p>
     {:else if value.kind === 'visualizer'}
+      {@const vis = value}
       <div class="opt col">
         <span class="k">Style</span>
-        <div class="seg" role="radiogroup" aria-label="Visualizer style">
+        <div class="styles" role="radiogroup" aria-label="Visualizer style">
           {#each STYLES as [v, l] (v)}
-            <button role="radio" aria-checked={value.style === v} class:on={value.style === v} onclick={() => set({ style: v })}>{l}</button>
+            <button role="radio" class="vstyle" aria-checked={vis.style === v} class:on={vis.style === v} onclick={() => set({ style: v })}>
+              <span class="mini" inert><Visualizer style={v} color={vis.color ?? 'accent'} caps={vis.caps ?? true} frames={sampleFrames} /></span>
+              <span class="vname">{l}</span>
+            </button>
           {/each}
         </div>
       </div>
+      <div class="opt col">
+        <span class="k">Colour</span>
+        <div class="seg" role="radiogroup" aria-label="Visualizer colour">
+          {#each VIS_COLORS as [v, l] (v)}
+            <button role="radio" aria-checked={(vis.color ?? 'accent') === v} class:on={(vis.color ?? 'accent') === v} onclick={() => set({ color: v })}>{l}</button>
+          {/each}
+        </div>
+      </div>
+      {#if vis.style === 'bars'}
+        <div class="opt">
+          <span class="k">Peak caps</span>
+          <button class="switch" role="switch" aria-checked={vis.caps ?? true} aria-label="Falling peak caps" onclick={() => set({ caps: !(vis.caps ?? true) })}><span class="knob"></span></button>
+        </div>
+      {/if}
     {:else if value.kind === 'gauge'}
       <div class="opt col">
         <span class="k">Shows</span>
@@ -309,6 +328,35 @@
     transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out);
   }
   .seg > button.on { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+  /* Visualizer styles: each choice is its own live preview. */
+  .styles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: 10px;
+    width: 100%;
+  }
+  .vstyle {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 6px 6px 10px;
+    border-radius: 16px;
+    background: var(--surface-2);
+    border: 1px solid var(--line-2);
+    transition: border-color 160ms var(--ease-out), box-shadow 200ms var(--ease-out);
+  }
+  .vstyle.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .mini {
+    position: relative;
+    display: block;
+    height: 76px;
+    border-radius: 11px;
+    overflow: hidden;
+    background: rgb(var(--glass-rgb) / 0.75);
+    pointer-events: none;
+  }
+  .vname { font-size: 14px; font-weight: 700; padding-left: 4px; }
+  .vstyle.on .vname { color: var(--accent-ink); }
   .custom { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
   .custom input {
     width: 64px;
