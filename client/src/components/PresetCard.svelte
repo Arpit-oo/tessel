@@ -7,7 +7,8 @@
   import { wallPaint } from '../lib/customise';
   import type { Preset } from '../lib/presets';
   import { ui } from '../lib/icons';
-  import { fontStack, inkOn, isLightColor, mixHex } from '../lib/theme';
+  import { CANDY, candySwatch, fontStack, inkOn, isLightColor, mixHex } from '../lib/theme';
+  import { isPattern } from '../wallpapers/pattern';
   import Icon from './Icon.svelte';
 
   let { preset, active, onpick }: { preset: Preset; active: boolean; onpick: () => void } = $props();
@@ -18,10 +19,30 @@
   /** Thumbnail scale: the deck's px values shrink to about a third. */
   const K = 0.34;
 
+  /** Still patterns (drip, sparkle) are drawn smaller than on the deck and don't drift. */
+  const pattern = $derived(w.kind === 'live' && isPattern(w.live));
+  const paint = $derived(wallPaint(w, t.accent, w.live === 'drip' ? 0.34 : 0.24));
+
+  /** The thumbnail's cards by grid position (clock, two, the hot one; two, the wide one). */
+  const CARDS: [number, number][] = [[0, 0], [2, 0], [3, 0], [0, 1], [1, 1], [2, 1]];
+  /** Candy: each card its own colour and ink, as on the deck. */
+  const candy = (i: number) => (t.tile_style === 'candy' ? CANDY[candySwatch(CARDS[i])] : null);
+
   const tile = $derived.by(() => {
     const op = t.tile_opacity;
     const ink = t.text;
     switch (t.tile_style) {
+      case 'ink':
+        return { bg: light ? `rgb(251 248 241 / ${op})` : `rgb(22 22 30 / ${op})`, border: ink, sheen: 'transparent', bw: '1.5px', shadow: `2px 2px 0 ${ink}` };
+      case 'candy':
+        return { bg: CANDY[0].fill, border: 'transparent', sheen: 'transparent', shadow: '0 4px 8px -5px rgb(70 20 45 / 0.5)' };
+      case 'glow':
+        return {
+          bg: `color-mix(in oklab, ${t.accent} 22%, ${light ? `rgb(255 255 255 / ${Math.max(op, 0.75)})` : `rgb(20 12 14 / ${Math.max(op, 0.75)})`})`,
+          border: `color-mix(in oklab, ${t.accent} 30%, transparent)`,
+          sheen: `color-mix(in oklab, ${t.accent} 20%, transparent)`,
+          shadow: `0 0 12px -4px color-mix(in oklab, ${t.accent} 55%, transparent)`,
+        };
       case 'solid':
         return { bg: light ? `rgb(255 253 248 / ${op})` : mixHex(w.color, ink, 0.1), border: light ? 'rgb(28 35 51 / 0.12)' : 'rgb(255 255 255 / 0.06)', sheen: 'transparent' };
       case 'outline':
@@ -48,18 +69,28 @@
   style:--p-tile-bg={tile.bg}
   style:--p-tile-border={tile.border}
   style:--p-sheen={tile.sheen}
+  style:--p-tile-bw={tile.bw ?? '1px'}
+  style:--p-tile-shadow={tile.shadow ?? '0 0 #0000'}
   style:--p-font={fontStack(t.font)}
 >
-  <div class="deck" class:live={w.kind === 'live'} style:background={wallPaint(w, t.accent)}>
-    {#if w.kind === 'live'}<div class="drift" style:background={wallPaint(w, t.accent)}></div>{/if}
+  <div class="deck" class:live={w.kind === 'live' && !pattern} style:background={paint}>
+    {#if w.kind === 'live' && !pattern}<div class="drift" style:background={paint}></div>{/if}
     <div class="dim" style:opacity={w.dim * 0.6}></div>
-    <div class="grid">
-      <div class="c clock"><b>12:45</b><span>Mon 8</span></div>
-      <div class="c"><i></i></div>
-      <div class="c hot"><i></i></div>
-      <div class="c"><i></i></div>
-      <div class="c"><i></i></div>
-      <div class="c wide"><span class="bar"></span><span class="bar short"></span></div>
+    <div class="grid" class:ink={t.tile_style === 'ink'}>
+      {#snippet card(i: number, cls: string)}
+        {@const c = candy(i)}
+        <div class="c {cls}" class:candy={c != null} style:--c-bg={c?.fill} style:--c-ink={c?.ink}>
+          {#if cls === 'clock'}<b>12:45</b><span>Mon 8</span>
+          {:else if cls === 'wide'}<span class="bar"></span><span class="bar short"></span>
+          {:else}<i></i>{/if}
+        </div>
+      {/snippet}
+      {@render card(0, 'clock')}
+      {@render card(1, '')}
+      {@render card(2, 'hot')}
+      {@render card(3, '')}
+      {@render card(4, '')}
+      {@render card(5, 'wide')}
     </div>
     {#if active}<span class="tick" style:color={inkOn(t.accent)}><Icon node={ui.Check} size={14} stroke={3} /></span>{/if}
   </div>
@@ -120,9 +151,14 @@
     place-items: center;
     border-radius: var(--p-radius);
     background: var(--p-tile-bg);
-    border: 1px solid var(--p-tile-border);
-    box-shadow: inset 0 1px 0 var(--p-sheen);
+    border: var(--p-tile-bw) solid var(--p-tile-border);
+    box-shadow: inset 0 1px 0 var(--p-sheen), var(--p-tile-shadow);
   }
+  /* Candy: every card its own block colour; icons, clock and bars in that card's ink. */
+  .c.candy { background: var(--c-bg); --p-text: var(--c-ink); --p-muted: color-mix(in srgb, var(--c-ink) 70%, var(--c-bg)); --p-accent: var(--c-ink); }
+  .c.candy.hot { border-color: transparent; box-shadow: 0 0 0 1.5px var(--c-ink), var(--p-tile-shadow); }
+  /* Ink: the pressed card sinks into its shadow. */
+  .ink .c.hot { transform: translate(1.5px, 1.5px); box-shadow: 0.5px 0.5px 0 var(--p-tile-border); border-color: var(--p-tile-border); }
   .c i {
     width: 34%;
     aspect-ratio: 1;

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import themeRs from '../../../crates/tessel-core/src/theme.rs?raw';
-import { LookSaver, PresetUndo, presetOp, shadowOf, themeOp, themePatch, wallpaperOp, wallpaperPatch, type Hidden, type LookChange } from './customise';
+import { LookSaver, PresetUndo, presetOp, shadowOf, themeOp, themePatch, wallPaint, wallpaperOp, wallpaperPatch, type Hidden, type LookChange } from './customise';
 import { BUSY, LOST } from './edit';
 import { PRESETS } from './presets';
 import type { EditOp, EditResult, Overrides } from './protocol';
@@ -203,7 +203,7 @@ describe('customise', () => {
 
   it('preset_mirror_matches_the_host', () => {
     // The client copy (thumbnails and instant preview only) must match crates/tessel-core/src/theme.rs.
-    const style: Record<string, string> = { Glass: 'glass', Solid: 'solid', Outline: 'outline', Minimal: 'minimal' };
+    const style: Record<string, string> = { Glass: 'glass', Solid: 'solid', Outline: 'outline', Minimal: 'minimal', Ink: 'ink', Candy: 'candy', Glow: 'glow' };
     for (const p of PRESETS) {
       const t = new RegExp(`"${p.name}" => layer\\(\\["(#\\w+)", "(#\\w+)", "(#\\w+)"\\], (\\d+), (\\d+), "([^"]+)", (\\w+), ([\\d.]+), (\\d+)\\)`).exec(themeRs);
       expect(t, p.name).not.toBeNull();
@@ -217,7 +217,22 @@ describe('customise', () => {
       const gradient = grad ? grad.split(',').map((s) => s.trim().replace(/"/g, '')) : [];
       expect(p.wallpaper).toMatchObject({ kind: kind.toLowerCase(), color, gradient, dim: +dim, ...(live ? { live: live.toLowerCase() } : {}) });
     }
-    expect(PRESETS.map((p) => p.name)).toEqual(['ember', 'midnight', 'synth', 'paper', 'moss', 'mono']);
+    expect(PRESETS.map((p) => p.name)).toEqual(['ember', 'midnight', 'synth', 'paper', 'moss', 'mono', 'ink', 'candy', 'arcade', 'blob']);
+    // Same names, same order as the host's PRESETS list.
+    const names = /pub const PRESETS: \[&str; \d+\] = \[([^\]]*)\]/.exec(themeRs)![1];
+    expect(PRESETS.map((p) => p.name)).toEqual(names.split(',').map((s) => s.trim().replace(/"/g, '')));
+  });
+
+  it('pattern_wallpapers_paint_their_shapes_over_their_colour', () => {
+    const drip = wallPaint({ kind: 'live', live: 'drip', color: '#1d1b3a', gradient: ['#f6f1e7'] }, '#f8b48a');
+    expect(drip).toContain('data:image/svg+xml');
+    expect(drip).toContain('%23f6f1e7');
+    expect(drip.trim().endsWith('#1d1b3a')).toBe(true);
+    const sparkle = wallPaint({ kind: 'live', live: 'sparkle', color: '#f4efe4', gradient: ['#111111'] }, '#111111');
+    expect(sparkle).toContain('data:image/svg+xml');
+    expect(sparkle).toContain('%23111111');
+    // The shader kinds keep their soft gradient preview.
+    expect(wallPaint({ kind: 'live', live: 'orbs', color: '#05070f', gradient: [] }, '#4f8dff')).not.toContain('svg');
   });
 
   it('preset_preview_brings_its_wallpaper', () => {

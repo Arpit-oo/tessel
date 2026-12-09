@@ -1,5 +1,5 @@
 /**
- * The six built-in looks, mirrored from crates/tessel-core/src/theme.rs (`preset` and
+ * The ten built-in looks, mirrored from crates/tessel-core/src/theme.rs (`preset` and
  * `preset_wallpaper`) for the Customise sheet only: preset thumbnails and the instant preview
  * while a tap is saving. The host stays the authority — the resolved look always comes back in
  * the snapshot. customise.test.ts `preset_mirror_matches_the_host` reads theme.rs and fails
@@ -7,7 +7,7 @@
  */
 import type { Theme, Wallpaper } from './protocol';
 
-export type PresetName = 'ember' | 'midnight' | 'synth' | 'paper' | 'moss' | 'mono';
+export type PresetName = 'ember' | 'midnight' | 'synth' | 'paper' | 'moss' | 'mono' | 'ink' | 'candy' | 'arcade' | 'blob';
 
 export interface Preset {
   name: PresetName;
@@ -66,6 +66,34 @@ export const PRESETS: readonly Preset[] = [
     blurb: 'Pure greys, outlines',
     theme: full({ accent: '#e8e8e8', text: '#f0f0f0', muted: '#f0f0f08a', radius: 6, gap: 8, font: 'JetBrains Mono', tile_style: 'outline', tile_opacity: 0, blur: 0 }),
     wallpaper: { kind: 'color', color: '#0e0e0e', gradient: [], dim: 0 },
+  },
+  {
+    name: 'ink',
+    label: 'Ink',
+    blurb: 'Black ink on cream, sticker cards',
+    theme: full({ accent: '#111111', text: '#111111', muted: '#55504a', radius: 26, gap: 14, font: 'Space Grotesk', tile_style: 'ink', tile_opacity: 0.6, blur: 0 }),
+    wallpaper: { kind: 'live', live: 'sparkle', color: '#f4efe4', gradient: ['#111111'], dim: 0 },
+  },
+  {
+    name: 'candy',
+    label: 'Candy',
+    blurb: 'Coral, teal and sunflower blocks',
+    theme: full({ accent: '#1b6f64', text: '#22101a', muted: '#6a3a50', radius: 28, gap: 14, font: 'Plus Jakarta Sans', tile_style: 'candy', tile_opacity: 1, blur: 0 }),
+    wallpaper: { kind: 'gradient', color: '#f6d0e0', gradient: ['#fbe3ee', '#f6d0e0', '#f2c6da'], dim: 0 },
+  },
+  {
+    name: 'arcade',
+    label: 'Arcade',
+    blurb: 'Wine-dark, hot red glow',
+    theme: full({ accent: '#ff4d5e', text: '#fff1ec', muted: '#fff1eca1', radius: 22, gap: 12, font: 'DM Sans', tile_style: 'glow', tile_opacity: 0.9, blur: 0 }),
+    wallpaper: { kind: 'gradient', color: '#24080c', gradient: ['#24080c', '#3b0f16', '#5c1621'], dim: 0.1 },
+  },
+  {
+    name: 'blob',
+    label: 'Blob',
+    blurb: 'Cream drips over navy, peach',
+    theme: full({ accent: '#f8b48a', text: '#1d1b3a', muted: '#4e4b6e', radius: 24, gap: 14, font: 'DM Sans', tile_style: 'ink', tile_opacity: 1, blur: 0 }),
+    wallpaper: { kind: 'live', live: 'drip', color: '#1d1b3a', gradient: ['#f6f1e7'], dim: 0 },
   },
 ];
 
