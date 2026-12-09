@@ -127,9 +127,45 @@ pub struct Triggers {
     pub hold: Option<Action>,
 }
 
+/// How a visualizer card draws the spectrum.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum VisStyle { #[default] Bars, Mirror, Radial }
+pub enum VisStyle {
+    /// Bars on a floor, with falling peak caps (see `caps`).
+    #[default]
+    Bars,
+    /// Bars growing both ways from the centre line.
+    Mirror,
+    /// Spokes around the album art.
+    Radial,
+    /// Glowing oscilloscope-like curves, mirrored about the centre.
+    Wave,
+    /// Circular spectrum: bars both ways from a bass-pulsed, slowly turning ring.
+    Ring,
+    /// Dot-matrix LED columns with a falling peak dot, like the dot clock.
+    Led,
+    /// Stacked ridgelines of recent frames ("Unknown Pleasures").
+    Peaks,
+    /// A soft blob whose size and wobble follow bass, mids and treble.
+    Orb,
+    /// Particle bursts on the beat.
+    Particles,
+    /// Synthwave perspective terrain scrolling towards a glowing horizon.
+    Terrain,
+}
+
+/// Where a visualizer card takes its colours.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VisColor {
+    /// The theme accent (or the card's own accent / album tint).
+    #[default]
+    Accent,
+    /// A hue sweep across the bands.
+    Rainbow,
+    /// The playing album art's palette (falls back to the accent).
+    Palette,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -176,6 +212,11 @@ pub enum WidgetKind {
     Visualizer {
         #[serde(default)]
         style: VisStyle,
+        #[serde(default)]
+        color: VisColor,
+        /// Falling peak-hold caps (bars style).
+        #[serde(default = "d_true")]
+        caps: bool,
     },
     Volume,
     Gauge { metric: Metric },
@@ -208,7 +249,7 @@ fn de_widget<'de, D: Deserializer<'de>>(d: D) -> Result<Option<WidgetKind>, D::E
                 h24: true,
                 date: false,
             })),
-            "visualizer" => Ok(Some(WidgetKind::Visualizer { style: VisStyle::Bars })),
+            "visualizer" => Ok(Some(WidgetKind::Visualizer { style: VisStyle::Bars, color: VisColor::Accent, caps: true })),
             "volume" => Ok(Some(WidgetKind::Volume)),
             "lyrics" => Ok(Some(WidgetKind::Lyrics {})),
             "timer" => Ok(Some(WidgetKind::Timer { minutes: d_timer_minutes(), mode: TimerMode::Countdown })),

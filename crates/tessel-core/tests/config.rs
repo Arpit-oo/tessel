@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::Path;
-use tessel_core::config::{json_schema, load_dir, Action, ClockStyle, TimerMode, WidgetKind};
+use tessel_core::config::{json_schema, load_dir, Action, ClockStyle, TimerMode, VisColor, VisStyle, WidgetKind};
 
 const GLOBAL: &str = r##"
 [theme]
@@ -327,4 +327,103 @@ fn album_look_wallpaper_key_loads() {
     assert_eq!(c.global.wallpaper.unwrap().album_look, Some(tessel_core::AlbumLook::Grain));
     write(d.path(), "[wallpaper]\nalbum_look = \"blurry\"\n", &[("p", &profile(""))]);
     assert!(load_dir(d.path()).unwrap_err().msg.contains("blurry"));
+}
+
+const VIS_STYLES: [(&str, VisStyle); 10] = [
+    ("bars", VisStyle::Bars),
+    ("mirror", VisStyle::Mirror),
+    ("radial", VisStyle::Radial),
+    ("wave", VisStyle::Wave),
+    ("ring", VisStyle::Ring),
+    ("led", VisStyle::Led),
+    ("peaks", VisStyle::Peaks),
+    ("orb", VisStyle::Orb),
+    ("particles", VisStyle::Particles),
+    ("terrain", VisStyle::Terrain),
+];
+
+#[test]
+fn every_visualizer_style_loads_and_round_trips() {
+    let d = tempfile::tempdir().unwrap();
+    let body: String = VIS_STYLES
+        .iter()
+        .enumerate()
+        .map(|(i, (n, _))| format!("[[tile]]
+pos = [{}, {}]
+widget = {{ kind = \"visualizer\", style = \"{n}\" }}
+", i % 5, i / 5))
+        .collect();
+    write(d.path(), "", &[("p", &format!("name = \"P\"
+grid = {{ cols = 5, rows = 2 }}
+{body}"))]);
+    let c = load_dir(d.path()).unwrap();
+    let t = &c.profiles["p"].tiles;
+    for (i, (name, style)) in VIS_STYLES.iter().enumerate() {
+        let w = t[i].widget.clone().unwrap();
+        assert_eq!(w, WidgetKind::Visualizer { style: *style, color: VisColor::Accent, caps: true });
+        // JSON (the snapshot the client reads) and back.
+        let json = serde_json::to_value(&w).unwrap();
+        assert_eq!(json, serde_json::json!({ "kind": "visualizer", "style": name, "color": "accent", "caps": true }));
+        assert_eq!(serde_json::from_value::<WidgetKind>(json).unwrap(), w);
+        // TOML (what the editor writes) and back.
+        let toml_text = toml::to_string(&w).unwrap();
+        assert_eq!(toml::from_str::<WidgetKind>(&toml_text).unwrap(), w);
+    }
+}
+
+#[test]
+fn visualizer_color_and_caps_options() {
+    let d = tempfile::tempdir().unwrap();
+    let body = r#"
+[[tile]]
+pos = [0, 0]
+widget = { kind = "visualizer", style = "bars", caps = false }
+[[tile]]
+pos = [1, 0]
+widget = { kind = "visualizer", style = "wave", color = "rainbow" }
+[[tile]]
+pos = [2, 0]
+widget = { kind = "visualizer", color = "palette" }
+[[tile]]
+pos = [0, 1]
+widget = "visualizer"
+"#;
+    write(d.path(), "", &[("p", &profile(body))]);
+    let c = load_dir(d.path()).unwrap();
+    let t = &c.profiles["p"].tiles;
+    assert_eq!(t[0].widget, Some(WidgetKind::Visualizer { style: VisStyle::Bars, color: VisColor::Accent, caps: false }));
+    assert_eq!(t[1].widget, Some(WidgetKind::Visualizer { style: VisStyle::Wave, color: VisColor::Rainbow, caps: true }));
+    assert_eq!(t[2].widget, Some(WidgetKind::Visualizer { style: VisStyle::Bars, color: VisColor::Palette, caps: true }));
+    assert_eq!(t[3].widget, Some(WidgetKind::Visualizer { style: VisStyle::Bars, color: VisColor::Accent, caps: true }));
+}
+
+#[test]
+fn unknown_visualizer_style_or_color_is_rejected() {
+    let e = load_err("[[tile]]
+pos=[0,0]
+widget = { kind = \"visualizer\", style = \"lasers\" }
+");
+    assert!(e.msg.contains("lasers"), "{}", e.msg);
+    let e = load_err("[[tile]]
+pos=[0,0]
+widget = { kind = \"visualizer\", color = \"plaid\" }
+");
+    assert!(e.msg.contains("plaid"), "{}", e.msg);
+    let e = load_err("[[tile]]
+pos=[0,0]
+widget = { kind = \"visualizer\", glow = true }
+");
+    assert!(e.msg.contains("glow"), "{}", e.msg);
+}
+
+#[test]
+fn schema_lists_every_visualizer_style_and_color() {
+    let s = json_schema();
+    for (name, _) in VIS_STYLES {
+        assert!(s.contains(&format!("\"{name}\"")), "schema lacks {name}");
+    }
+    for c in ["accent", "rainbow", "palette"] {
+        assert!(s.contains(&format!("\"{c}\"")), "schema lacks {c}");
+    }
+    assert!(s.contains("\"caps\""));
 }
