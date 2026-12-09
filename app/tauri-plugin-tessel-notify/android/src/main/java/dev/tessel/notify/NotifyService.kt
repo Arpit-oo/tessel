@@ -592,7 +592,11 @@ class NotifyService : Service() {
         val now = SystemClock.elapsedRealtime()
         if (lastRefindAt != 0L && now - lastRefindAt < REFIND_INTERVAL_MS) return
         lastRefindAt = now
-        refinding = Refind(id, t).also { it.start() }
+        // Assign before start(): a synchronous failure in start() calls finish(), which clears
+        // `refinding` only if it is this instance.
+        val r = Refind(id, t)
+        refinding = r
+        r.start()
     }
 
     /** The PC answered at `url` with the pinned key: use it from now on. */
