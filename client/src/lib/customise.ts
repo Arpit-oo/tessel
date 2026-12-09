@@ -13,7 +13,8 @@
 import { BUSY, LOST } from './edit';
 import { presetByName } from './presets';
 import type { EditOp, EditResult, Orientation, Overrides, Theme, Wallpaper } from './protocol';
-import { mixHex, parseHex, rotateHue } from './theme';
+import { mixHex, parseHex, patternInk, rotateHue } from './theme';
+import { isPattern, patternPaint } from '../wallpapers/pattern';
 
 export type ThemeScope = 'global' | 'device';
 export type WallScope = 'global' | 'device' | 'page';
@@ -343,6 +344,8 @@ const rgba = (hex: string, a: number) => {
 export function wallPaint(
   w: Pick<Wallpaper, 'kind' | 'color' | 'gradient'> & { angle?: number; live?: Wallpaper['live'] },
   accent: string,
+  /** Pattern wallpapers (drip, sparkle) are drawn in px: shrink them for small previews. */
+  scale = 0.3,
 ): string {
   const base = parseHex(w.color) ? w.color : '#0b0b10';
   const stops = w.gradient.filter((c) => parseHex(c));
@@ -355,6 +358,7 @@ export function wallPaint(
       if (stops.length === 1) return stops[0];
       return `radial-gradient(80% 70% at 88% 8%, ${rgba(stops.at(-1)!, 0.45)}, transparent 70%), linear-gradient(${w.angle ?? 155}deg, ${stops.join(', ')})`;
     case 'live': {
+      if (isPattern(w.live)) return patternPaint(w.live, base, patternInk(w), scale);
       const [a, b, c] = stops.length >= 3 ? stops : [mixHex(base, '#000000', 0.2), mixHex(base, acc, 0.25), rotateHue(acc, -55)];
       return [
         `radial-gradient(55% 60% at 22% 30%, ${rgba(c, 0.75)}, transparent 70%)`,

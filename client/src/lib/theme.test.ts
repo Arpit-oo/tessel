@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Theme, Wallpaper } from './protocol';
-import { applyTheme, contrast, dominantColor, inkOn, fontStack, isLightColor, livePalette, resolveAccent, rotateHue, saturateHex, tileInk } from './theme';
+import { applyTheme, CANDY, CANDY_MUTED, candySwatch, contrast, dominantColor, inkOn, fontStack, isLightColor, livePalette, mixHex, patternInk, resolveAccent, rotateHue, saturateHex, tileInk } from './theme';
 
 const theme = (over: Partial<Theme> = {}): Theme => ({
   accent: '#7c5cff',
@@ -29,7 +29,7 @@ function fakeRoot() {
   const vars = new Map<string, string>();
   const attrs = new Map<string, string>();
   const el = {
-    style: { setProperty: (k: string, v: string) => vars.set(k, v) },
+    style: { setProperty: (k: string, v: string) => vars.set(k, v), removeProperty: (k: string) => vars.delete(k) },
     setAttribute: (k: string, v: string) => attrs.set(k, v),
   };
   return { el: el as unknown as HTMLElement, vars, attrs };
@@ -177,5 +177,47 @@ describe('tileInk', () => {
     // An explicit fg always wins; no custom bg = theme text (null).
     expect(tileInk('#3a1212', '#ff0000')).toBe('#ff0000');
     expect(tileInk(null, null)).toBeNull();
+  });
+});
+
+describe('reference looks', () => {
+  it('candy_swatches_keep_ink_and_muted_readable', () => {
+    expect(CANDY.length).toBe(4);
+    for (const s of CANDY) {
+      expect(contrast(s.ink, s.fill), s.fill).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(mixHex(s.fill, s.ink, CANDY_MUTED), s.fill), s.fill).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('candy_neighbours_never_share_a_colour', () => {
+    for (let x = 0; x < 6; x++) {
+      for (let y = 0; y < 4; y++) {
+        const here = candySwatch([x, y]);
+        expect(here).toBeGreaterThanOrEqual(0);
+        expect(here).toBeLessThan(CANDY.length);
+        expect(candySwatch([x + 1, y])).not.toBe(here);
+        expect(candySwatch([x, y + 1])).not.toBe(here);
+        expect(candySwatch([x + 1, y + 1])).not.toBe(here);
+      }
+    }
+  });
+
+  it('light_scheme_accent_ink_reads_on_light_surfaces', () => {
+    const r = fakeRoot();
+    // Blob: a pale peach accent on cream cards.
+    applyTheme(theme({ text: '#1d1b3a', muted: '#4e4b6e', accent: '#f8b48a' }), r.el);
+    const ink = r.vars.get('--accent-ink')!;
+    for (const bg of ['#ffffff', '#f2ede3', '#fbf8f1']) expect(contrast(ink, bg), bg).toBeGreaterThanOrEqual(4.5);
+    // Back to a dark theme: the stylesheet's own accent ink takes over again.
+    applyTheme(theme(), r.el);
+    expect(r.vars.has('--accent-ink')).toBe(false);
+  });
+
+  it('pattern_ink_contrasts_with_the_wallpaper', () => {
+    expect(patternInk(wall({ kind: 'live', live: 'drip', color: '#1d1b3a', gradient: ['#f6f1e7'] }))).toBe('#f6f1e7');
+    // A stop too close to the base colour is ignored for a contrasting fallback.
+    const fb = patternInk(wall({ kind: 'live', live: 'drip', color: '#0b0b10', gradient: ['#1a1033'] }));
+    expect(contrast(fb, '#0b0b10')).toBeGreaterThanOrEqual(3);
+    expect(contrast(patternInk(wall({ color: '#f4efe4', gradient: [] })), '#f4efe4')).toBeGreaterThanOrEqual(3);
   });
 });

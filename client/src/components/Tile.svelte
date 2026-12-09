@@ -3,7 +3,7 @@
   import { mediaUrl } from '../lib/host';
   import { live } from '../lib/live.svelte';
   import type { ClientMsg, TileView } from '../lib/protocol';
-  import { safeColor, tileInk } from '../lib/theme';
+  import { CANDY, candySwatch, parseHex, safeColor, tileInk } from '../lib/theme';
   import HoldRing from './HoldRing.svelte';
   import Icon from './Icon.svelte';
   import WidgetSlot from './WidgetSlot.svelte';
@@ -39,6 +39,10 @@
   /** Per-card glass on/off overrides the theme's tile style for this card only. */
   const look = $derived(tile.style?.glass === true ? 'glass' : tile.style?.glass === false ? 'solid' : undefined);
   const image = $derived(tile.style?.image ? mediaUrl(tile.style.image) : null);
+  /** Candy cards cycle colours by grid position; only the candy style paints them. */
+  const swatch = $derived(candySwatch(tile.pos));
+  const candy = $derived(CANDY[swatch]);
+  const candyVeil = $derived((parseHex(candy.fill) ?? [251, 246, 220]).join(' '));
 </script>
 
 <div
@@ -52,6 +56,7 @@
   class:has-icon={tile.icon != null}
   data-tile={tile.id}
   data-look={look}
+  data-swatch={swatch}
   role={interactive ? 'button' : undefined}
   aria-label={tile.label ?? tile.widget?.kind ?? undefined}
   style:grid-column="{tile.pos[0] + 1} / span {tile.span[0]}"
@@ -60,6 +65,9 @@
   style:--tile-fg={styleFg}
   style:--i={index}
   style:--accent={ownAccent}
+  style:--candy-fill={candy.fill}
+  style:--candy-ink={candy.ink}
+  style:--candy-veil={candyVeil}
 >
   <div class="face">
     {#if image}<div class="photo" style:background-image="url('{image}')"></div>{/if}
@@ -130,6 +138,65 @@
     --face-filter: none;
     --face-shadow: 0 0 #0000;
     --face-edge: 0;
+  }
+  /*
+   * Ink: a sticker. A flat paper fill, a thick outline and a hard offset shadow, both in the text
+   * colour; pressing pushes the card down into its shadow. Dot displays and gauges draw in the
+   * (readable) accent ink, not the raw accent.
+   */
+  :global(:root[data-tile-style='ink']) .tile:not([data-look]) {
+    --face-fill: rgb(var(--paper-rgb) / var(--tile-opacity));
+    --face-sheen: linear-gradient(transparent, transparent);
+    --face-filter: none;
+    --face-ring: inset 0 0 0 2.5px var(--text);
+    --face-shadow: 4px 4px 0 var(--text);
+    --face-edge: 0;
+    --dot-lit: var(--accent-ink);
+  }
+  :global(:root[data-tile-style='ink']) .tile.pressed:not([data-look]) {
+    --face-shadow: 1px 1px 0 var(--text);
+    transform: translate(3px, 3px);
+  }
+  /* No glow halo: the press shows as the card sinking. */
+  :global(:root[data-tile-style='ink']) .tile.pressed:not([data-look])::after { opacity: 0; }
+  /*
+   * Candy: solid blocks cycling through four colours by position (lib/theme.ts CANDY), each with
+   * its own ink. Everything inside (labels, gauges, dot clocks, now playing) re-inks to match.
+   */
+  :global(:root[data-tile-style='candy']) .tile:not([data-look]) {
+    --face-fill: var(--candy-fill);
+    --face-sheen: linear-gradient(transparent, transparent);
+    --face-filter: none;
+    --face-shadow: 0 12px 24px -16px rgb(70 20 45 / 0.5);
+    --face-edge: 0;
+  }
+  :global(:root[data-tile-style='candy']) .tile:not([data-look]):not(.custom):not(.has-image) {
+    color: var(--candy-ink);
+    --text: var(--candy-ink);
+    /* CANDY_MUTED: 88% ink, >= 4.5:1 on every fill. */
+    --muted: color-mix(in srgb, var(--candy-ink) 88%, var(--candy-fill));
+    --faint: var(--muted);
+    --track: color-mix(in srgb, var(--candy-ink) 18%, transparent);
+    --accent-ink: var(--candy-ink);
+    --accent-soft: color-mix(in srgb, var(--candy-ink) 14%, transparent);
+    --accent-glow: color-mix(in srgb, var(--candy-ink) 32%, transparent);
+    --dot-lit: var(--candy-ink);
+    --dot-glow: color-mix(in srgb, var(--candy-ink) 30%, transparent);
+    --dot-off: color-mix(in srgb, var(--candy-ink) 10%, transparent);
+    --veil: var(--candy-veil);
+    --text-shadow: none;
+  }
+  /*
+   * Glow: a solid fill tinted by the accent (wine on Arcade's red), a warm corner light and a
+   * soft accent glow around the card.
+   */
+  :global(:root[data-tile-style='glow']) .tile:not([data-look]) {
+    --face-fill: color-mix(in oklab, var(--accent) 22%, rgb(var(--glow-base) / max(var(--tile-opacity), 0.75)));
+    --face-sheen: radial-gradient(120% 90% at 0% 0%, color-mix(in oklab, var(--accent) 18%, transparent), transparent 60%);
+    --face-filter: none;
+    --face-ring: inset 0 0 0 1px color-mix(in oklab, var(--accent) 30%, transparent);
+    --face-shadow: 0 16px 34px -18px var(--shadow-deep), 0 0 30px -12px var(--accent-glow);
+    --face-edge: 0.5;
   }
   /* Minimal on a dark wallpaper: a soft shadow keeps bare icons and labels legible. */
   :global(:root[data-tile-style='minimal'][data-scheme='dark']) .tile:not([data-look]) .content {

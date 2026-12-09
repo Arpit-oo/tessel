@@ -56,6 +56,9 @@
   /* Tile surfaces. Glass/solid fills are rgb(var(--*-rgb) / alpha). */
   --glass-rgb: 16 16 24;
   --solid-rgb: 22 22 30;
+  /* Ink cards' paper and the base the glow style tints with the accent. */
+  --paper-rgb: var(--solid-rgb);
+  --glow-base: 20 12 14;
   --sheen: rgb(255 255 255 / 0.07);
   --edge-hi: rgb(255 255 255 / 0.2);
   --edge-lo: rgb(255 255 255 / 0.035);
@@ -117,6 +120,8 @@
   --accent-ink: color-mix(in oklab, var(--accent) 85%, black);
   --glass-rgb: 255 255 255;
   --solid-rgb: 255 255 255;
+  --paper-rgb: 251 248 241;
+  --glow-base: 255 255 255;
   --sheen: rgb(255 255 255 / 0.5);
   --edge-hi: rgb(255 255 255 / 0.95);
   --edge-lo: rgb(28 35 51 / 0.07);
