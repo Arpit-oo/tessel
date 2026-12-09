@@ -19,12 +19,16 @@
   import { LiveWallpaper, wallpaperMotion } from '../wallpapers/live';
   import { grain } from '../wallpapers/grain';
   import { bakeImage, releaseBaked } from '../wallpapers/image';
+  import { ALBUM_BACKGROUND } from '../lib/bountiful';
+  import LyricsStage from './LyricsStage.svelte';
   import { orbs } from '../wallpapers/orbs';
 
-  let { wallpaper, albumArt = null, tier = 1, accent = '#7c5cff', paused = false, onframe }: {
+  let { wallpaper, albumArt = null, albumPalette = null, tier = 1, accent = '#7c5cff', paused = false, onframe }: {
     wallpaper: Wallpaper;
     /** Current album art (data URL), for `album_art`. */
     albumArt?: string | null;
+    /** The host's colours for the cover (Bountiful looks fall back to them). */
+    albumPalette?: string[] | null;
     tier?: Tier;
     /** Resolved accent: tints live shaders and fallbacks. */
     accent?: string;
@@ -46,6 +50,9 @@
   const imageFile = $derived(kind === 'image' ? wallpaper.image : null);
   const liveName = $derived(kind === 'live' ? wallpaper.live : null);
   const parallax = $derived(wallpaper.parallax);
+  /** Album art drawn as a Bountiful Lyrics backdrop (frosted, grain, cinematic, ambient), not Tessel's drift. */
+  const albumLook = $derived(kind === 'album_art' && wallpaper.album_look && wallpaper.album_look !== 'drift' ? wallpaper.album_look : null);
+  const bountifulLook = $derived(albumLook ? { style: 'fisheye' as const, font: 'jakarta' as const, background: ALBUM_BACKGROUND[albumLook], glow: 'none' as const } : null);
   const dim = $derived(kind === 'none' ? 0 : Math.max(0, Math.min(0.95, wallpaper.dim)));
   const still = $derived(tier === 3 || paused);
   /** Drift animations run at tier 1 only; a frame probe measures them (wallpapers/live.ts). */
@@ -109,7 +116,7 @@
 
   let art = $state<string | null>(null);
   $effect(() => {
-    const src = kind === 'album_art' ? albumArt : null;
+    const src = kind === 'album_art' && !albumLook ? albumArt : null;
     const blur = Math.max(ALBUM_BLUR, blurPx);
     const s = sat * 1.15;
     if (!src) {
@@ -238,6 +245,12 @@
         {#key photo}
           <div class="photo" style:background-image="url('{photo}')" transition:fade={{ duration: 600 }}></div>
         {/key}
+      {:else if bountifulLook}
+        {#key albumLook}
+          <div class="bl-wall" transition:fade={{ duration: 900 }}>
+            <LyricsStage look={bountifulLook} art={albumArt} hostPalette={albumPalette} showLyrics={false} glow={false} paused={still} />
+          </div>
+        {/key}
       {:else if kind === 'album_art' && art}
         {#key art}
           <div class="art" bind:this={artEl} style:background-image="url('{art}')" transition:fade={{ duration: 1200 }}></div>
@@ -246,7 +259,7 @@
         <div class="live-box" class:failed={glFailed} bind:this={liveBox}></div>
       {/if}
     </div>
-    {#if kind === 'gradient' || kind === 'album_art' || kind === 'image'}<div class="grain"></div>{/if}
+    {#if kind === 'gradient' || (kind === 'album_art' && !albumLook) || kind === 'image'}<div class="grain"></div>{/if}
     <div class="dim" style:opacity={dim}></div>
     {#if kind !== 'color'}<div class="scrim"></div>{/if}
   {/if}
@@ -308,6 +321,10 @@
     50% { transform: translate3d(0, 2.5%, 0) scale(1.04); }
     75% { transform: translate3d(-2.5%, 0, 0) scale(1); }
     100% { transform: translate3d(0, -2.5%, 0) scale(1.04); }
+  }
+  .bl-wall {
+    position: absolute;
+    inset: 0;
   }
   .live-box {
     position: absolute;

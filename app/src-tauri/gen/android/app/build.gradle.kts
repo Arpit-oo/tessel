@@ -14,16 +14,37 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val releaseProps = Properties().apply {
+    val path = System.getenv("TESSEL_KEYSTORE_PROPS")
+        ?: (System.getProperty("user.home") + "/.tessel-signing/keystore.properties")
+    val f = File(path)
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val hasReleaseKey = releaseProps.getProperty("storeFile") != null
+
 android {
     compileSdk = 37
     namespace = "dev.tessel.deck"
     defaultConfig {
-        manifestPlaceholders["usesCleartextTraffic"] = "true" // LAN HTTP to the Tessel host until TLS (M2c)
+        manifestPlaceholders["usesCleartextTraffic"] = "true" // webview -> 127.0.0.1 TLS relay (M2c); pre-M2c plain pairings and USB
         applicationId = "dev.tessel.deck"
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(releaseProps.getProperty("storeFile"))
+                storePassword = releaseProps.getProperty("storePassword")
+                keyAlias = releaseProps.getProperty("keyAlias")
+                keyPassword = releaseProps.getProperty("keyPassword")
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -39,8 +60,12 @@ android {
             }
         }
         getByName("release") {
-            optimization {
-               enable = true
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (hasReleaseKey) {
+                signingConfig = signingConfigs.getByName("release")
+            } else {
+                logger.warn("WARNING: no release keystore (set TESSEL_KEYSTORE_PROPS or create ~/.tessel-signing/keystore.properties); release APK will be UNSIGNED")
             }
             proguardFiles(
                 *fileTree(".") {

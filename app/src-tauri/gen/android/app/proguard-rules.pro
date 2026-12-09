@@ -19,3 +19,9 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# Release (R8) crashed at startup: enum values() stripped but used reflectively (Enum.getEnumConstants).
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+-keep class dev.tessel.deck.** { *; }

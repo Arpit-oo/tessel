@@ -19,7 +19,7 @@ class Live {
 
   /** A `widget` message. `kind` is the tile's widget kind from the current snapshot, if known. */
   ingest(tile: string, kind: string | undefined, data: unknown) {
-    if (kind === 'now_playing' && data && typeof data === 'object') {
+    if ((kind === 'now_playing' || kind === 'lyrics') && data && typeof data === 'object') {
       const np = mergeNowPlaying(this.#art, data as NowPlayingWire);
       this.nowPlaying = np;
       this.tiles.set(tile, np);

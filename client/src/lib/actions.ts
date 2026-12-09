@@ -28,6 +28,8 @@ export type ActionDraft =
   | { kind: 'back' }
   | { kind: 'profile'; key: string }
   | { kind: 'open_screen'; screen: string }
+  /** The lyrics screen (`{ open_screen = "lyrics" }` in the file). */
+  | { kind: 'lyrics' }
   | { kind: 'timer'; minutes: number }
   /** Shown, not edited (a sequence of steps): sent back exactly as it came. */
   | { kind: 'multi'; raw: unknown }
@@ -39,7 +41,7 @@ export type ActionKind = ActionDraft['kind'];
 export type EditableKind = Exclude<ActionKind, 'none' | 'multi' | 'other'>;
 
 const EDITABLE: readonly EditableKind[] = [
-  'hotkey', 'text', 'launch', 'url', 'media', 'power', 'profile', 'folder', 'back', 'open_screen', 'timer',
+  'hotkey', 'text', 'launch', 'url', 'media', 'power', 'profile', 'folder', 'back', 'open_screen', 'lyrics', 'timer',
 ];
 
 /** Action kinds a trigger can take (power is narrowed by `powerChoices`). */
@@ -66,6 +68,7 @@ export function blankAction(kind: EditableKind | 'none', _t: Trigger): ActionDra
     case 'back': return { kind };
     case 'profile': return { kind, key: '' };
     case 'open_screen': return { kind, screen: 'agents' };
+    case 'lyrics': return { kind };
     case 'timer': return { kind, minutes: 5 };
     default: return { kind: 'none' };
   }
@@ -86,7 +89,10 @@ export function actionFromToml(v: unknown): ActionDraft {
     case 'url': if (str(x) != null) return { kind: 'url', url: x as string }; break;
     case 'folder': if (str(x) != null) return { kind: 'folder', id: x as string }; break;
     case 'profile': if (str(x) != null) return { kind: 'profile', key: x as string }; break;
-    case 'open_screen': if (str(x) != null) return { kind: 'open_screen', screen: x as string }; break;
+    case 'open_screen':
+      if (x === 'lyrics') return { kind: 'lyrics' };
+      if (str(x) != null) return { kind: 'open_screen', screen: x as string };
+      break;
     case 'media':
       if (MEDIA_CMDS.includes(x as MediaCmd)) return { kind: 'media', cmd: x as MediaCmd };
       break;
@@ -125,6 +131,7 @@ export function actionToToml(a: ActionDraft): unknown {
     case 'back': return 'back';
     case 'profile': return { profile: a.key };
     case 'open_screen': return { open_screen: a.screen };
+    case 'lyrics': return { open_screen: 'lyrics' };
     case 'timer': return { timer: { minutes: a.minutes } };
     case 'multi':
     case 'other': return a.raw;
@@ -316,6 +323,7 @@ export const WIDGET_DEFAULTS: Record<WidgetName, WidgetKind> = {
   volume: { kind: 'volume' },
   gauge: { kind: 'gauge', metric: 'cpu' },
   timer: { kind: 'timer', minutes: 25, mode: 'countdown' },
+  lyrics: { kind: 'lyrics' },
 };
 
 const PREFERRED_SPAN: Record<WidgetName, Cell> = {
@@ -325,6 +333,7 @@ const PREFERRED_SPAN: Record<WidgetName, Cell> = {
   volume: [1, 1],
   gauge: [1, 1],
   timer: [1, 1],
+  lyrics: [2, 2],
 };
 
 /** Span for a new widget at `pos`: its natural size if free, else one cell. */
@@ -349,6 +358,7 @@ export const ACTION_LABEL: Record<ActionKind, string> = {
   back: 'Go back',
   profile: 'Go to page',
   open_screen: 'Open screen',
+  lyrics: 'Show lyrics',
   timer: 'Timer',
   multi: 'Sequence',
   other: 'Custom',

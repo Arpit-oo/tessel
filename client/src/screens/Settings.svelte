@@ -1,8 +1,9 @@
-<!-- Settings sheet: this device, the connected PC, haptics, Switch PC (app), Unpair, version. -->
+<!-- Settings sheet: this device, the connected PC (and, in the app, whether the link is encrypted),
+  haptics, Switch PC (app), Unpair, version. -->
 <script lang="ts">
   import Icon from '../components/Icon.svelte';
   import Sheet from '../components/Sheet.svelte';
-  import { displayHost, getHost, isApp } from '../lib/host';
+  import { displayHost, getHost, getPinSource, isApp, USB_HOST, usesTls } from '../lib/host';
   import { ui } from '../lib/icons';
   import { NAME_KEY, unpair } from '../lib/ws';
 
@@ -17,7 +18,12 @@
 
   const app = isApp();
   const deviceName = localStorage.getItem(NAME_KEY) || 'This device';
-  const pc = getHost() ? displayHost(getHost()) : location.host;
+  // Re-read on open: the relay may have found the PC at a new address since (mDNS).
+  const pc = $derived(open && getHost() ? displayHost(getHost()) : location.host);
+  /** App: `tls` pinned and encrypted; `plain` paired before encryption existed; `usb` cable. */
+  const link = $derived(!app || !open ? null : usesTls() ? 'tls' : getHost() === USB_HOST ? 'usb' : 'plain');
+  /** The pin came from the QR (verified on the PC screen), not from a typed-address pairing. */
+  const pinFromQr = $derived(link === 'tls' && getPinSource() === 'qr');
 
   let haptics = $state(localStorage.getItem('tessel.haptics') !== 'off');
   let confirming = $state(false);
@@ -55,6 +61,26 @@
     <div class="row">
       <div><span class="k">Connected PC</span><span class="v">{pc}</span></div>
     </div>
+    {#if link === 'tls'}
+      <div class="row">
+        {#if pinFromQr}
+          <div><span class="k">Connection</span><span class="v">Encrypted</span><span class="s">Only your PC's key is trusted</span></div>
+        {:else}
+          <div>
+            <span class="k">Connection</span><span class="v">Encrypted (key learned on first connect)</span>
+            <span class="s">To verify it, tap Switch PC and scan the QR code on your PC.</span>
+          </div>
+        {/if}
+        <span class="lock" aria-hidden="true"><Icon node={ui.Lock} size={22} /></span>
+      </div>
+    {:else if link === 'plain'}
+      <div class="row hint">
+        <div>
+          <span class="k">Connection</span><span class="v">Not encrypted</span>
+          <span class="s">Re-pair for encryption: tap Switch PC, then scan the QR code on your PC.</span>
+        </div>
+      </div>
+    {/if}
     <div class="row">
       <div><span class="k">Haptics</span><span class="s">Vibrate on presses and alerts</span></div>
       <button class="switch" role="switch" aria-checked={haptics} aria-label="Haptics" onclick={() => setHaptics(!haptics)}>
@@ -94,6 +120,8 @@
   .k { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
   .v { font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
   .s { font-size: 14px; color: var(--muted); }
+  .lock { flex: none; color: var(--accent); }
+  .hint .v { color: var(--warn, #ffb547); }
 
   .switch {
     flex: none;

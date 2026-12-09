@@ -6,3 +6,12 @@ client/dist/
 app/node_modules/
 app/src-tauri/target/
 app/src-tauri/gen/schemas/
+
+*.jks
+keystore.properties
+
+# Device captures with real lyrics / private media titles: never commit (Task 7 recaptures with demo data)
+docs/media/lyrics-fisheye.png
+docs/media/lyrics-texting.png
+docs/media/wallpaper-frosted.png
+docs/media/wallpaper-grain.png

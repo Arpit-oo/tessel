@@ -1,0 +1,43 @@
+name: Feature idea
+description: Suggest something new for Tessel.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem or the moment where Tessel falls short. Start here rather than with a solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: How you picture it working. Sketches welcome.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Cards and actions
+        - Widgets
+        - Editing
+        - Customise / wallpapers
+        - Lyrics
+        - Claude Code approvals
+        - Connection / pairing
+        - PC host / tray
+        - Docs
+        - Something else
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Anything you tried instead?
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety
+      options:
+        - label: This idea doesn't weaken the approval rules (Deny always works, Bash needs a hold, nothing is allowed automatically), or I explain why it should.

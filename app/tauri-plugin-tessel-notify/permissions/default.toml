@@ -1,0 +1,11 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Start/stop the background notify service, ask for the notification permission, read the request a notification opened the app for."
+permissions = [
+  "allow-start",
+  "allow-stop",
+  "allow-request-permissions",
+  "allow-check-permissions",
+  "allow-take-open-request",
+]

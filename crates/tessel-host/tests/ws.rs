@@ -342,3 +342,20 @@ async fn config_and_rev_swap_together() {
     writer.join().unwrap();
     assert_eq!(h.state.rev(), r0 + 500);
 }
+
+#[tokio::test]
+async fn lyrics_screen_and_look_in_snapshot() {
+    let (_d, h) = host().await;
+    let mut ws = connect(&h, "a").await;
+    let s = expect(&mut ws, "snapshot", 3).await;
+    assert_eq!(s["lyrics"], json!({"style":"fisheye","font":"jakarta","background":"auto","glow":"music"}));
+    say(&mut ws, json!({"t":"nav","cmd":{"open_screen":"lyrics"}})).await;
+    assert_eq!(expect(&mut ws, "snapshot", 3).await["screen"], "lyrics");
+    say(&mut ws, json!({"t":"nav","cmd":{"open_screen":"deck"}})).await;
+    assert_eq!(expect(&mut ws, "snapshot", 3).await["screen"], "deck");
+    // This device's look follows an edit.
+    let rev = s["rev"].as_u64().unwrap();
+    say(&mut ws, json!({"t":"edit","rev":rev,"op":{"op":"set_lyrics","patch":{"style":"chat"}}})).await;
+    let s = expect_snapshot_where(&mut ws, |s| s["lyrics"]["style"] == "chat").await;
+    assert_eq!(s["lyrics"]["font"], "jakarta");
+}

@@ -22,7 +22,7 @@
 
   const KIND_ICON: Record<ActionKind, IconNode> = {
     none: ui.Ban, hotkey: ui.Keyboard, text: ui.Type, launch: ui.Rocket, url: ui.Link, media: ui.Play, power: ui.Power,
-    folder: ui.FolderOpen, back: ui.CornerUpLeft, profile: ui.LayoutGrid, open_screen: ui.Bot, timer: ui.Timer,
+    folder: ui.FolderOpen, back: ui.CornerUpLeft, profile: ui.LayoutGrid, open_screen: ui.Bot, lyrics: ui.MicVocal, timer: ui.Timer,
     multi: ui.ListOrdered, other: ui.Sparkles,
   };
   const kinds = $derived(['none', ...kindsFor(trigger)] as (EditableKind | 'none')[]);
@@ -55,7 +55,7 @@
     {/if}
   </div>
 
-  {#if value.kind !== 'none' && value.kind !== 'back'}
+  {#if value.kind !== 'none' && value.kind !== 'back' && value.kind !== 'lyrics'}
     <div class="form">
       {#if value.kind === 'hotkey'}
         <HotkeyBuilder value={value.keys} onchange={(keys) => patch({ keys })} />

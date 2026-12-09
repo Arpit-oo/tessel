@@ -9,7 +9,7 @@ use image::imageops::FilterType;
 use image::DynamicImage;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
 /// Longest side of the art sent to devices.
@@ -89,10 +89,26 @@ fn palette_of(img: &DynamicImage) -> [String; 3] {
     })
 }
 
+/// The current art as a JPEG, so the host can also serve it at `/art/<hash>` (a canvas can read
+/// pixels from an HTTP image with CORS headers, not from every data URL path the client has).
+#[derive(Clone, Default)]
+pub struct ArtStore(Arc<Mutex<Option<(String, Arc<Vec<u8>>)>>>);
+
+impl ArtStore {
+    /// The JPEG for `hash`, if it is the current art.
+    pub fn get(&self, hash: &str) -> Option<Arc<Vec<u8>>> {
+        self.0.lock().unwrap().as_ref().filter(|(h, _)| h == hash).map(|(_, b)| b.clone())
+    }
+    fn set(&self, hash: &str, jpeg: Arc<Vec<u8>>) {
+        *self.0.lock().unwrap() = Some((hash.to_string(), jpeg));
+    }
+}
+
 /// Art ready to send.
 #[derive(Debug, Clone)]
 struct Art {
     hash: String,
+    jpeg: Arc<Vec<u8>>,
     data_url: String,
     palette: [String; 3],
 }
@@ -108,6 +124,7 @@ fn process_art(raw: &[u8]) -> anyhow::Result<Art> {
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, ART_QUALITY).encode_image(&img.to_rgb8())?;
     Ok(Art {
         hash: hex::encode(&Sha256::digest(raw)[..8]),
+        jpeg: Arc::new(jpeg.clone()),
         data_url: format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&jpeg)),
         palette: palette_of(&img),
     })
@@ -117,12 +134,19 @@ pub struct NowPlaying {
     media: Arc<dyn MediaSource>,
     /// Last raw thumbnail and what it became (`None` if it didn't decode).
     art: Option<(Arc<Vec<u8>>, Option<Art>)>,
+    store: ArtStore,
     log: LogOnce,
 }
 
 impl NowPlaying {
     pub fn new(media: Arc<dyn MediaSource>) -> Self {
-        Self { media, art: None, log: LogOnce::default() }
+        Self { media, art: None, store: ArtStore::default(), log: LogOnce::default() }
+    }
+
+    /// Publish the current art's JPEG into `store` (the host's `/art/<hash>` route reads it).
+    pub fn with_store(mut self, store: ArtStore) -> Self {
+        self.store = store;
+        self
     }
 
     async fn art_for(&mut self, raw: Option<Arc<Vec<u8>>>) -> Option<Art> {
@@ -141,6 +165,9 @@ impl NowPlaying {
             }
             Err(_) => None,
         };
+        if let Some(a) = &art {
+            self.store.set(&a.hash, a.jpeg.clone());
+        }
         self.art = Some((raw, art.clone()));
         art
     }

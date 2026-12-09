@@ -4,6 +4,7 @@
   import TopBar from './components/TopBar.svelte';
   import Agents from './screens/Agents.svelte';
   import Deck from './screens/Deck.svelte';
+  import Lyrics from './screens/Lyrics.svelte';
   import EditDeck from './screens/EditDeck.svelte';
   import Pair from './screens/Pair.svelte';
   import Settings from './screens/Settings.svelte';
@@ -20,6 +21,7 @@
   import { createIdleTimer } from './lib/idle';
   import { hostClock, ingestBinary, live } from './lib/live.svelte';
   import { layoutFor, levelTiles, orientationOf } from './lib/layout';
+  import { lyricsFeed } from './lib/lyricsFeed.svelte';
   import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, Theme, TileView, Wallpaper as WallpaperT } from './lib/protocol';
   import { loadPerfMode, QualityGovernor, type PerfMode, type Tier } from './lib/quality';
   import { keepEqual } from './lib/stable';
@@ -28,6 +30,8 @@
   import { CLOCK_FACE, NOW_PLAYING_FEED, visibleWidgets, type GaugeMetric } from './lib/widgets';
   import { endingReply, sheetSort, type Ending, type ProcRow, type ProcSort } from './lib/procs';
   import { connectDeck, TOKEN_KEY, type ConnStatus, type DeckSocket } from './lib/ws';
+  import { startNotify, stopNotify, takeOpenRequest } from './lib/notify';
+  import { ensureRelay, onRelayMoved, relayStartFailed, stopRelay } from './lib/relay';
 
   const TOAST_MS = 6000;
   const VIEWPORT_SETTLE_MS = 800;
@@ -40,6 +44,22 @@
   }
 
   let token = $state<string | null>(savedToken());
+  /** App with a pinned PC (M2c): the TLS relay is up, so requests can go out. Until then the deck
+   * does not connect at all (nothing may leave over plain HTTP). */
+  let relayReady = $state(false);
+  void ensureRelay().then((ok) => {
+    relayReady = ok;
+    if (ok) return;
+    // Paired but no relay: leave the boot screen (it has no way out) for Pair, with the reason.
+    pairNotice = relayStartFailed();
+    void stopNotify();
+    snap = null;
+    token = null;
+  });
+  // The relay found the PC at a new address (mDNS): point the background service there too.
+  onRelayMoved(() => {
+    if (token) void startNotify(token);
+  });
   let pairNotice = $state<string | null>(null);
   let settingsOpen = $state(false);
   let customiseOpen = $state(false);
@@ -96,6 +116,7 @@
           NOW_PLAYING_FEED,
         ]);
         snap = s;
+        lyricsFeed.look = s.lyrics;
         editor.onSnapshot(s.rev, s.can_undo);
         break;
       }
@@ -113,6 +134,9 @@
         break;
       case 'processes':
         if (procsTile) procRows = m.rows;
+        break;
+      case 'lyrics':
+        lyricsFeed.ingest(m);
         break;
       case 'kill_result':
         procEnding = endingReply(procEnding, m.pid, m.ok);
@@ -133,7 +157,7 @@
 
   $effect(() => {
     const tk = token;
-    if (!tk) return;
+    if (!tk || !relayReady) return;
     const s = connectDeck(tk, {
       onMessage,
       onBinary: ingestBinary,
@@ -142,9 +166,14 @@
         // (or another PC) counts revisions from 1 again.
         editor.disconnected();
         status = st;
+        if (st === 'open') {
+          lyricsFeed.reconnected();
+          void showOpenRequest();
+        }
       },
       // Drop the token only: in the app the host stays, so pairing again needs just a new code.
       onUnauthorized: () => {
+        void stopNotify();
         localStorage.removeItem(TOKEN_KEY);
         snap = null;
         editing = false;
@@ -153,6 +182,9 @@
       },
     });
     sock = s;
+    lyricsFeed.attach(send);
+    // App: the background service answers permission requests while the deck is not on screen.
+    void startNotify(tk);
     return () => {
       s.close();
       if (sock === s) sock = null;
@@ -185,7 +217,7 @@
 
   /** Before the first snapshot (pairing, connecting): today's look. */
   const NO_WALLPAPER: WallpaperT = {
-    kind: 'none', live: 'aurora', color: '#0b0b10', gradient: [], angle: 155, image: null,
+    kind: 'none', live: 'aurora', album_look: 'drift', color: '#0b0b10', gradient: [], angle: 155, image: null,
     dim: 0, blur: 0, saturation: 1, parallax: false,
   };
   // Every snapshot is a new object tree: keep the wallpaper's identity while its value is the
@@ -239,10 +271,16 @@
    * Album art drives the look (wallpaper in either orientation, so it's ready on rotation, or
    * the accent): keep now-playing data coming.
    */
+  const onLyrics = $derived(snap?.screen === 'lyrics');
   const needsArt = $derived(
     !!snap && (snap.wallpaper.landscape.kind === 'album_art' || snap.wallpaper.portrait.kind === 'album_art'
-      || theme?.accent_from === 'album_art'),
+      || theme?.accent_from === 'album_art' || snap.screen === 'lyrics'),
   );
+  // Lyrics follow every now-playing frame (clock, answer timer).
+  $effect(() => {
+    void live.nowPlaying;
+    untrack(() => lyricsFeed.tick());
+  });
 
   // ── Screensaver: after theme.idle_minutes without a touch; never while a permission card waits.
   let asleep = $state(false);
@@ -254,7 +292,8 @@
   const cardsWaiting = $derived(pending.some((p) => p.state === 'pending'));
   $effect(() => idle.setMinutes(snap?.theme.idle_minutes ?? 5));
   // Never fall asleep in the middle of editing.
-  $effect(() => idle.setPaused(!snap || cardsWaiting || editing));
+  // Nor on the lyrics screen while music plays: it is something to watch.
+  $effect(() => idle.setPaused(!snap || cardsWaiting || editing || (snap.screen === 'lyrics' && !!live.nowPlaying?.playing)));
   // A permission prompt must never sit behind the screensaver.
   $effect(() => { if (cardsWaiting) asleep = false; });
   $effect(() => {
@@ -274,12 +313,31 @@
     return w?.kind === 'clock' ? { seconds: w.seconds, h24: w.h24 } : { seconds: false, h24: true };
   });
 
+  /** App: a notification's "Allow…" (hold-to-allow tools) opened the app; show the card. Kept
+   * (with its time) until the deck shows the agents screen: right after a resume the socket may
+   * be stale, so the nav is sent again with every new snapshot for a short while. */
+  let openAgentsAt = $state(0);
+  const OPEN_AGENTS_MS = 30_000;
+  async function showOpenRequest() {
+    if (await takeOpenRequest()) openAgentsAt = Date.now();
+  }
+  $effect(() => {
+    if (!openAgentsAt || status !== 'open' || !snap) return;
+    if (snap.screen === 'agents' || Date.now() - openAgentsAt > OPEN_AGENTS_MS) openAgentsAt = 0;
+    else nav({ open_screen: 'agents' });
+  });
+
   let pageHidden = $state(document.hidden);
   $effect(() => {
-    const on = () => (pageHidden = document.hidden);
+    const on = () => {
+      pageHidden = document.hidden;
+      if (!pageHidden) void showOpenRequest();
+    };
     document.addEventListener('visibilitychange', on);
     return () => document.removeEventListener('visibilitychange', on);
   });
+  // Nobody can read lyrics: don't have the PC look songs up.
+  $effect(() => lyricsFeed.setHidden(pageHidden || asleep));
 
   /*
    * Tell the host which widgets are on screen (it only streams data for those). Sent after every
@@ -325,9 +383,13 @@
 
   /** Forget the token here (after Unpair, or Switch PC); the Pair screen takes over. */
   function leave(notice: string | null, forgetHost: boolean) {
+    void stopNotify();
     localStorage.removeItem(TOKEN_KEY);
     editing = false;
-    if (forgetHost) clearHost();
+    if (forgetHost) {
+      clearHost();
+      void stopRelay();
+    }
     settingsOpen = false;
     snap = null;
     pairNotice = notice;
@@ -335,6 +397,7 @@
   }
 
   function onPaired(tk: string) {
+    relayReady = true; // Pair started the relay if this pairing uses TLS
     localStorage.setItem(TOKEN_KEY, tk);
     pairNotice = null;
     token = tk;
@@ -344,9 +407,10 @@
 <Wallpaper
   {wallpaper}
   albumArt={live.nowPlaying?.artUrl ?? null}
+  albumPalette={live.nowPlaying?.palette ?? null}
   {tier}
   {accent}
-  paused={asleep || pageHidden}
+  paused={asleep || pageHidden || onLyrics}
   onframe={(dt) => governor.frame(dt)}
 />
 
@@ -365,6 +429,18 @@
     </div>
   {:else if editing && snap.screen === 'deck'}
     <EditDeck {snap} {viewport} {editor} {edit} {send} oncustomise={() => (customiseOpen = true)} ondone={stopEditing} />
+  {:else if snap.screen === 'lyrics'}
+    <Lyrics
+      look={snap.lyrics}
+      {editor}
+      ready={edit.ready}
+      rev={snap.rev}
+      paused={asleep || pageHidden}
+      waiting={pending.filter((p) => p.state === 'pending').length}
+      onagents={() => nav({ open_screen: 'agents' })}
+      onclose={() => nav({ open_screen: 'deck' })}
+      onerror={(msg) => toast('error', msg)}
+    />
   {:else}
     <TopBar
       profileName={snap.profile_name}

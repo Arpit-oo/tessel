@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/Arpit-oo/tessel/security/advisories/new
+    about: Please don't open public issues for security problems.
+  - name: User guide and troubleshooting
+    url: https://github.com/Arpit-oo/tessel/blob/main/docs/guide/troubleshooting.md
+    about: Most connection problems are covered here.
+  - name: Lyric styles (Bountiful Lyrics)
+    url: https://github.com/Arpit-oo/bountiful-lyrics/issues
+    about: Problems inside a lyric style itself belong in the Bountiful Lyrics repository.

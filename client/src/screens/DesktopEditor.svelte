@@ -163,7 +163,7 @@
   let customiseOpen = $state(false);
   let lookOverlay = $state<LookOverlay>(emptyOverlay());
   const NO_WALLPAPER: WallpaperT = {
-    kind: 'none', live: 'aurora', color: '#0b0b10', gradient: [], angle: 155, image: null,
+    kind: 'none', live: 'aurora', album_look: 'drift', color: '#0b0b10', gradient: [], angle: 155, image: null,
     dim: 0, blur: 0, saturation: 1, parallax: false,
   };
   const sameWallpaper = keepEqual<WallpaperT>();
@@ -282,7 +282,7 @@
 {/snippet}
 
 {#snippet backdrop()}
-  <Wallpaper {wallpaper} albumArt={live.nowPlaying?.artUrl ?? null} tier={1} {accent} paused={pageHidden} />
+  <Wallpaper {wallpaper} albumArt={live.nowPlaying?.artUrl ?? null} albumPalette={live.nowPlaying?.palette ?? null} tier={1} {accent} paused={pageHidden} />
 {/snippet}
 
 {#snippet topbar()}

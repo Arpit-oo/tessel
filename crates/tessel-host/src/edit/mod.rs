@@ -65,6 +65,8 @@ pub enum EditOp {
         orientation: Option<Orientation>,
         patch: serde_json::Value,
     },
+    /// This device's lyrics look (`[devices.<name>.lyrics]`): style, font, background, glow.
+    SetLyrics { patch: serde_json::Value },
 }
 
 /// Serialises edits and undos (they read, check and write the same files).

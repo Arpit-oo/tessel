@@ -68,6 +68,8 @@ import AppWindow from 'lucide/dist/esm/icons/app-window.mjs';
 import SquareDashed from 'lucide/dist/esm/icons/square-dashed.mjs';
 import MousePointerClick from 'lucide/dist/esm/icons/mouse-pointer-click.mjs';
 import ChevronDown from 'lucide/dist/esm/icons/chevron-down.mjs';
+import MicVocal from 'lucide/dist/esm/icons/mic-vocal.mjs';
+import SlidersHorizontal from 'lucide/dist/esm/icons/sliders-horizontal.mjs';
 
 export type IconNode = [string, Record<string, string | number>][];
 
@@ -78,7 +80,7 @@ export const ui = {
   Settings, ArrowLeftRight, LogOut, Pencil, PenLine, Plus, Minus, Undo2, Redo2, Trash, Globe, Tablet,
   MoveDiagonal2, Inbox, RectangleHorizontal, RectangleVertical, Keyboard, Type, Rocket, Link, Play, Power,
   FolderOpen, CornerUpLeft, LayoutGrid, ImageIcon, Search, Ban, Palette, Sparkles, ListOrdered, Upload,
-  AppWindow, SquareDashed, MousePointerClick, ChevronDown,
+  AppWindow, SquareDashed, MousePointerClick, ChevronDown, MicVocal, SlidersHorizontal,
 } satisfies Record<string, IconNode>;
 
 /** "arrow-left" / "arrow_left" / "ArrowLeft" → "ArrowLeft". */

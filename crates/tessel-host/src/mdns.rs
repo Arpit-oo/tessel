@@ -95,9 +95,21 @@ impl Drop for Advertiser {
     }
 }
 
+/// TXT records: `version`, and with TLS up (M2c) `id` (stable host instance id) and `tls` (TLS
+/// port). The app re-finds its paired host by `id` after an address change, then proves it by
+/// the pinned key; the TXT claims alone are never trusted.
+pub fn txt(secure: Option<&crate::tls::Secure>) -> Vec<(&'static str, String)> {
+    let mut props = vec![("version", env!("CARGO_PKG_VERSION").to_string())];
+    if let Some(s) = secure {
+        props.push(("id", s.id.clone()));
+        props.push(("tls", s.tls_port.to_string()));
+    }
+    props
+}
+
 /// Advertise `_tessel._tcp` on `port`. Failure is logged, not fatal: pairing works without it.
-pub fn advertise(port: u16) -> Option<Advertiser> {
-    match try_advertise(port) {
+pub fn advertise(port: u16, secure: Option<&crate::tls::Secure>) -> Option<Advertiser> {
+    match try_advertise(port, secure) {
         Ok(a) => {
             tracing::info!("mDNS: advertising {}", a.fullname);
             Some(a)
@@ -109,12 +121,12 @@ pub fn advertise(port: u16) -> Option<Advertiser> {
     }
 }
 
-fn try_advertise(port: u16) -> anyhow::Result<Advertiser> {
+fn try_advertise(port: u16, secure: Option<&crate::tls::Secure>) -> anyhow::Result<Advertiser> {
     let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "tessel-pc".into());
     let host_label: String =
         host.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
     let daemon = ServiceDaemon::new()?;
-    let props = [("version", env!("CARGO_PKG_VERSION"))];
+    let props = txt(secure);
     let info = ServiceInfo::new(
         SERVICE_TYPE,
         &format!("Tessel on {host}"),
@@ -181,6 +193,16 @@ mod tests {
         assert_eq!(got, vec![Ipv4Addr::new(172, 16, 38, 221), Ipv4Addr::new(192, 168, 137, 1)]);
         // A route address that is not a usable interface address is ignored.
         assert_eq!(rank(&cands, Some(Ipv4Addr::new(10, 9, 9, 9)))[0], Ipv4Addr::new(192, 168, 137, 1));
+    }
+
+    #[test]
+    fn txt_has_id_and_tls_port_only_with_tls() {
+        assert_eq!(txt(None).iter().map(|(k, _)| *k).collect::<Vec<_>>(), ["version"]);
+        let sec = crate::tls::Secure { fp: "f".repeat(43), id: "abcDEF123_-x".into(), tls_port: 7443 };
+        let t = txt(Some(&sec));
+        assert!(t.contains(&("id", "abcDEF123_-x".to_string())));
+        assert!(t.contains(&("tls", "7443".to_string())));
+        assert!(!t.iter().any(|(k, _)| *k == "fp"), "the pin comes from the QR, not the network");
     }
 
     #[test]

@@ -54,6 +54,14 @@ pub enum ClientMsg {
     /// A device's screen size (CSS px) and pixel ratio, on connect and resize. Kept per device
     /// name for the PC editor's preview. Ignored from the PC editor.
     Viewport { w: u32, h: u32, dpr: f32 },
+    /// The lyrics screen opened (`on`) or closed. While on, the session gets a `lyrics` message on
+    /// subscribe and on every track change.
+    LyricsSub { on: bool },
+    /// Notify role only: whether the device can show request notifications now (permission and
+    /// channel). Ignored from other sessions.
+    NotifyState { can_show: bool },
+    /// Notify role only: liveness probe from a sleeping tablet's watchdog; answered with `pong`.
+    Ping,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,6 +71,11 @@ pub enum ServerMsg {
     Widget { tile: String, data: serde_json::Value },
     /// Claude Code sessions and permission cards (pending and timed out).
     Agents { sessions: Vec<AgentSession>, pending: Vec<Pending> },
+    /// Notify-role connections only: the cards still waiting on an answer. Sent on connect and on
+    /// every change; a request missing from the list was answered or expired.
+    Permissions { pending: Vec<Pending> },
+    /// Notify role only: answer to `ping`.
+    Pong,
     Banner { level: String, text: String },
     Haptic { pattern: String },
     /// Reply to `edit` / `undo`. `rev` (on success): the config revision after it, usable for
@@ -80,6 +93,14 @@ pub enum ServerMsg {
     Processes { rows: Vec<crate::procs::ProcRow> },
     /// Outcome of a `kill` (the banner says why): the sheet stops showing "Ending…" on a refusal.
     KillResult { pid: u32, ok: bool },
+    /// Lyrics for the current track (raw LRCLIB text; the client parses the LRC). `track_key` is
+    /// `"{artist}\u{1f}{title}\u{1f}{dur_s}"`.
+    Lyrics {
+        track_key: String,
+        synced: Option<String>,
+        plain: Option<String>,
+        status: crate::lyrics::Status,
+    },
 }
 
 impl ServerMsg {
@@ -139,6 +160,10 @@ mod tests {
         assert_eq!(m, ClientMsg::AsDevice { name: None });
         let m: ClientMsg = serde_json::from_str(r#"{"t":"viewport","w":1340,"h":800,"dpr":1.5}"#).unwrap();
         assert_eq!(m, ClientMsg::Viewport { w: 1340, h: 800, dpr: 1.5 });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"lyrics_sub","on":true}"#).unwrap();
+        assert_eq!(m, ClientMsg::LyricsSub { on: true });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"notify_state","can_show":false}"#).unwrap();
+        assert_eq!(m, ClientMsg::NotifyState { can_show: false });
         let m: ClientMsg = serde_json::from_str(
             r#"{"t":"edit","rev":4,"op":{"op":"move","profile":"home","orientation":"portrait","folder":["apps"],"id":"home/apps/a","pos":[1,2]}}"#,
         )
@@ -168,6 +193,17 @@ mod tests {
         assert_eq!(
             v,
             serde_json::json!({"t":"processes","rows":[{"pid":9,"name":"a.exe","cpu":1.5,"ram_mb":20.0,"gpu":0.0,"protected":false}]})
+        );
+        let v = serde_json::to_value(ServerMsg::Lyrics {
+            track_key: "a\u{1f}b\u{1f}3".into(),
+            synced: Some("[00:01.00]x".into()),
+            plain: None,
+            status: crate::lyrics::Status::Ok,
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"t":"lyrics","track_key":"a\u{1f}b\u{1f}3","synced":"[00:01.00]x","plain":null,"status":"ok"})
         );
         let v = serde_json::to_value(ServerMsg::KillResult { pid: 9, ok: false }).unwrap();
         assert_eq!(v, serde_json::json!({"t":"kill_result","pid":9,"ok":false}));

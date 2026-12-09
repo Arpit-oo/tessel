@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  apiUrl, clearHost, displayHost, getHost, HOST_KEY, isApp, mediaUrl, normalizeHost, parsePairUrl, setHost, wsUrl,
+  apiUrl, clearHost, displayHost, FP_KEY, getHost, getPinSource, getSecure, HOST_KEY, isApp, mediaUrl, NO_ROUTE, normalizeHost,
+  parsePairUrl, selectBase, setHost, setRelayBase, setSecure, USB_HOST, usesTls, wsUrl,
 } from './host';
 
 function memStorage() {
@@ -140,5 +141,100 @@ describe('mediaUrl', () => {
     setHost('192.168.1.5');
     localStorage.setItem('tessel.token', 'abc');
     expect(mediaUrl(file)).toBe(`http://192.168.1.5:7420/media/${file}?token=abc`);
+  });
+});
+
+const FP = 'q'.repeat(20) + '_-' + 'Z9'.repeat(10) + 'x'; // 43 base64url chars
+
+describe('parsePairUrl with a pin (M2c)', () => {
+  it('reads fp, id and TLS port', () => {
+    expect(parsePairUrl(`http://192.168.1.5:7420/#pair=123456&fp=${FP}&id=host-id_123&tls=7443`)).toEqual({
+      host: 'http://192.168.1.5:7420',
+      code: '123456',
+      secure: { fp: FP, id: 'host-id_123', tlsPort: 7443 },
+    });
+  });
+  it('defaults the TLS port and drops a malformed id', () => {
+    expect(parsePairUrl(`http://10.0.0.2:7420/#pair=000042&fp=${FP}&id=x`)?.secure).toEqual({ fp: FP, id: null, tlsPort: 7443 });
+  });
+  it('rejects a QR whose fp or TLS port is damaged rather than pairing without TLS', () => {
+    expect(parsePairUrl(`http://192.168.1.5:7420/#pair=123456&fp=${FP.slice(1)}`)).toBeNull();
+    expect(parsePairUrl(`http://192.168.1.5:7420/#pair=123456&fp=${FP}=`)).toBeNull();
+    expect(parsePairUrl(`http://192.168.1.5:7420/#pair=123456&fp=${FP}&tls=99999`)).toBeNull();
+  });
+});
+
+describe('selectBase', () => {
+  it('is relative in the browser whatever is stored', () => {
+    expect(selectBase({ app: false, tls: true, relay: 'http://127.0.0.1:5000', host: 'http://h:7420' })).toBe('');
+  });
+  it('uses the relay when the app has a pin', () => {
+    expect(selectBase({ app: true, tls: true, relay: 'http://127.0.0.1:5000', host: 'http://h:7420' })).toBe('http://127.0.0.1:5000');
+  });
+  it('never falls back to plain HTTP while the relay is not up', () => {
+    expect(selectBase({ app: true, tls: true, relay: null, host: 'http://h:7420' })).toBe(NO_ROUTE);
+  });
+  it('uses the stored host for pairings without a pin (before M2c, or USB)', () => {
+    expect(selectBase({ app: true, tls: false, relay: null, host: 'http://h:7420' })).toBe('http://h:7420');
+  });
+});
+
+describe('app mode with a pin', () => {
+  beforeEach(() => {
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    vi.stubGlobal('localStorage', memStorage());
+    vi.stubGlobal('location', { protocol: 'http:', host: 'tauri.localhost' });
+  });
+  afterEach(() => {
+    setRelayBase(null);
+    vi.unstubAllGlobals();
+  });
+
+  it('routes API and WebSocket through the relay', () => {
+    setHost('192.168.1.5');
+    setSecure({ fp: FP, id: 'host-id_123', tlsPort: 7443 });
+    expect(usesTls()).toBe(true);
+    expect(apiUrl('/api/whoami')).toBe(`${NO_ROUTE}/api/whoami`);
+    setRelayBase('http://127.0.0.1:41234');
+    expect(apiUrl('/api/whoami')).toBe('http://127.0.0.1:41234/api/whoami');
+    expect(wsUrl('t')).toBe('ws://127.0.0.1:41234/ws?token=t');
+    // Settings and the notify service still see the PC's own address.
+    expect(getHost()).toBe('http://192.168.1.5:7420');
+  });
+
+  it('keeps an old pairing (no pin) on plain HTTP, and USB too', () => {
+    setHost('192.168.1.5');
+    expect(usesTls()).toBe(false);
+    expect(apiUrl('/x')).toBe('http://192.168.1.5:7420/x');
+    setHost(USB_HOST);
+    setSecure({ fp: FP, id: null, tlsPort: 7443 });
+    expect(usesTls()).toBe(false);
+  });
+
+  it('treats a damaged stored pin as TLS (no plain fallback)', () => {
+    setHost('192.168.1.5');
+    localStorage.setItem(FP_KEY, 'garbage');
+    expect(getSecure()).toEqual({ fp: '', id: null, tlsPort: 7443 });
+    expect(usesTls()).toBe(true);
+    expect(apiUrl('/x')).toBe(`${NO_ROUTE}/x`);
+  });
+
+  it('remembers how the pin was learned; unknown reads as the weaker claim', () => {
+    setHost('192.168.1.5');
+    setSecure({ fp: FP, id: null, tlsPort: 7443 });
+    expect(getPinSource()).toBe('pairing');
+    setSecure({ fp: FP, id: null, tlsPort: 7443 }, 'qr');
+    expect(getPinSource()).toBe('qr');
+    setSecure({ fp: FP, id: 'host-id_123', tlsPort: 7443 }); // re-pair with the stored pin keeps it
+    expect(getPinSource()).toBe('qr');
+  });
+
+  it('forgets the pin with the host', () => {
+    setHost('192.168.1.5');
+    setSecure({ fp: FP, id: 'host-id_123', tlsPort: 7443 }, 'qr');
+    clearHost();
+    expect(getPinSource()).toBe('pairing');
+    expect(getSecure()).toBeNull();
+    expect(localStorage.getItem(FP_KEY)).toBeNull();
   });
 });

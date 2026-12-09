@@ -288,3 +288,43 @@ fn rules_naming_existing_profiles_are_fine() {
     );
     load_dir(d.path()).unwrap();
 }
+
+#[test]
+fn lyrics_widget_parses_both_forms() {
+    let d = tempfile::tempdir().unwrap();
+    let body = "[[tile]]\npos = [0, 0]\nwidget = \"lyrics\"\n[[tile]]\npos = [1, 0]\nwidget = { kind = \"lyrics\" }\n";
+    write(d.path(), "", &[("p", &profile(body))]);
+    let c = load_dir(d.path()).unwrap();
+    assert_eq!(c.profiles["p"].tiles[0].widget, Some(WidgetKind::Lyrics {}));
+    assert_eq!(c.profiles["p"].tiles[1].widget, Some(WidgetKind::Lyrics {}));
+    let e = load_err("[[tile]]\npos=[0,0]\nwidget = { kind = \"lyrics\", style = \"chat\" }\n");
+    assert!(e.msg.contains("style"), "{}", e.msg);
+}
+
+#[test]
+fn device_lyrics_look_loads_and_rejects_unknown() {
+    let d = tempfile::tempdir().unwrap();
+    write(
+        d.path(),
+        "[devices.Tab.lyrics]\nstyle = \"chat\"\nfont = \"serif\"\nbackground = \"art\"\nglow = \"orbit\"\n",
+        &[("p", &profile(""))],
+    );
+    let c = load_dir(d.path()).unwrap();
+    let look = tessel_core::resolve_lyrics(c.global.devices["Tab"].lyrics.as_ref());
+    assert_eq!(look.style, tessel_core::LyricStyle::Chat);
+    assert_eq!(look.glow, tessel_core::LyricGlow::Orbit);
+    write(d.path(), "[devices.Tab.lyrics]\nsize = 3\n", &[("p", &profile(""))]);
+    assert!(load_dir(d.path()).unwrap_err().msg.contains("size"));
+    write(d.path(), "[devices.Tab.lyrics]\nstyle = \"nope\"\n", &[("p", &profile(""))]);
+    assert!(load_dir(d.path()).unwrap_err().msg.contains("nope"));
+}
+
+#[test]
+fn album_look_wallpaper_key_loads() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "[wallpaper]\nkind = \"album_art\"\nalbum_look = \"grain\"\n", &[("p", &profile(""))]);
+    let c = load_dir(d.path()).unwrap();
+    assert_eq!(c.global.wallpaper.unwrap().album_look, Some(tessel_core::AlbumLook::Grain));
+    write(d.path(), "[wallpaper]\nalbum_look = \"blurry\"\n", &[("p", &profile(""))]);
+    assert!(load_dir(d.path()).unwrap_err().msg.contains("blurry"));
+}

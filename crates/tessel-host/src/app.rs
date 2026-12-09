@@ -21,6 +21,14 @@ pub struct Session {
     /// The PC settings window (loopback `/ws-local`): edits as [`PC_EDITOR`], never runs tile
     /// actions, is not a device that can answer permission cards.
     pub pc_editor: bool,
+    /// A notify-role connection (`/ws?role=notify`, the Android app's background service): gets
+    /// only [`ServerMsg::Permissions`], may only answer permission requests. Counts as a live
+    /// device for permission requests.
+    pub notify: bool,
+    /// Notify role: the device can show request notifications right now (notification permission
+    /// granted, requests channel not blocked). Only then does it count as a live device; reported
+    /// on connect and on every change.
+    pub can_show: std::sync::atomic::AtomicBool,
     /// PC editor: the paired device whose view it shows and edits; `None` = the shared view (no
     /// device layer). Always `None` for a device's own session.
     pub view_as: Mutex<Option<String>>,
@@ -40,8 +48,18 @@ pub struct Session {
 }
 
 impl Session {
+    /// Queue a frame. Dropped for a notify-role session: it gets only [`Session::send_notify`].
     pub fn send(&self, msg: impl Into<Out>) {
-        let _ = self.tx.send(msg.into());
+        if !self.notify {
+            let _ = self.tx.send(msg.into());
+        }
+    }
+
+    /// Queue a frame for a notify-role session (no-op for any other session).
+    pub fn send_notify(&self, msg: impl Into<Out>) {
+        if self.notify {
+            let _ = self.tx.send(msg.into());
+        }
     }
 
     /// Queue a binary frame, replacing any frame the writer has not taken yet.
@@ -108,6 +126,15 @@ pub struct Liveness {
     pub stale_after: Duration,
 }
 
+impl Liveness {
+    /// Notify-role sessions (a background service on a sleeping tablet): pinged 3x less often
+    /// (fewer radio wakeups) and given 3x longer before they count as gone (Wi-Fi power save can
+    /// hold packets for seconds).
+    pub fn for_notify(self) -> Self {
+        Self { ping_every: self.ping_every * 3, stale_after: self.stale_after * 3 }
+    }
+}
+
 impl Default for Liveness {
     fn default() -> Self {
         Self { ping_every: Duration::from_secs(5), stale_after: Duration::from_secs(15) }
@@ -154,9 +181,16 @@ pub struct AppState {
     pub widgets: crate::widgets::Manager,
     /// Processes sheets streaming to sessions.
     pub procs: crate::procs::Streams,
+    /// Lyrics for the current track, fetched from LRCLIB for sessions on the lyrics screen.
+    pub lyrics: crate::lyrics::Lyrics,
+    /// The current album art as a JPEG, served at `/art/<hash>`.
+    pub art: crate::widgets::now_playing::ArtStore,
     /// Exe of the most recent foreground window, so a device that connects later starts on its
     /// context profile.
     pub foreground: Mutex<Option<String>>,
+    /// The TLS listener's key fingerprint, instance id and port, once it is up (M2c). Sent in the
+    /// pair QR and pair response; absent = no TLS (the app stays on plain HTTP).
+    pub secure: std::sync::OnceLock<crate::tls::Secure>,
     next_session: AtomicU64,
     handler: RwLock<Arc<dyn ClientHandler>>,
 }
@@ -178,13 +212,20 @@ impl AppState {
             liveness: RwLock::new(Liveness::default()),
             widgets: crate::widgets::Manager::new(),
             procs: crate::procs::Streams::default(),
+            lyrics: crate::lyrics::Lyrics::default(),
+            art: Default::default(),
             foreground: Mutex::new(None),
+            secure: std::sync::OnceLock::new(),
         });
         st.widgets.bind(&st);
         let weak = Arc::downgrade(&st);
         st.agents.set_listener(move |change| {
             let Some(st) = weak.upgrade() else { return };
             st.send_to_devices(st.agents.message());
+            let perms = Out::from(ServerMsg::Permissions { pending: st.agents.waiting() });
+            for s in st.all_sessions().iter().filter(|s| s.notify) {
+                s.send_notify(perms.clone());
+            }
             if change == Change::NewRequest {
                 st.send_to_devices(ServerMsg::Haptic { pattern: "attention".into() });
             }
@@ -193,11 +234,18 @@ impl AppState {
         Ok(st)
     }
 
-    /// Device sessions that sent a frame within the liveness window; a half-open socket from a
-    /// sleeping phone does not count, and neither does the PC editor (it shows no permission cards).
+    /// Device sessions (deck, or notify role that can show requests) that sent a frame within the
+    /// liveness window; a
+    /// half-open socket from a sleeping phone does not count, and neither does the PC editor (it
+    /// shows no permission cards).
     pub fn live_session_count(&self) -> usize {
-        let stale_after = self.liveness.read().unwrap().stale_after;
-        self.all_sessions().iter().filter(|s| !s.pc_editor && s.is_live(stale_after)).count()
+        let live = *self.liveness.read().unwrap();
+        let notify_stale = live.for_notify().stale_after;
+        self.all_sessions()
+            .iter()
+            .filter(|s| !s.pc_editor && (!s.notify || s.can_show.load(Ordering::Relaxed)))
+            .filter(|s| s.is_live(if s.notify { notify_stale } else { live.stale_after }))
+            .count()
     }
 
     pub fn set_handler(&self, h: Arc<dyn ClientHandler>) {
@@ -272,22 +320,44 @@ impl AppState {
         if let Some(exe) = self.foreground.lock().unwrap().as_deref() {
             nav.follow_context(exe, &self.config.load(), &self.device_name(&device));
         }
-        self.insert_session(device, false, nav)
+        self.insert_session(device, false, false, nav)
+    }
+
+    /// Register a notify-role session of `device` (permission requests only).
+    pub fn add_notify_session(&self, device: DeviceId, can_show: bool) -> (Arc<Session>, mpsc::UnboundedReceiver<Out>) {
+        let nav = NavState::new(self.start_profile(&device));
+        let (s, rx) = self.insert_session(device, false, true, nav);
+        s.can_show.store(can_show, Ordering::Relaxed);
+        (s, rx)
+    }
+
+    /// A notify session reports whether it can show requests. When it no longer can and no other
+    /// device is live, waiting hooks get "no decision" at once (terminal prompt).
+    pub fn set_notify_can_show(&self, sess: &Session, can_show: bool) {
+        if !sess.notify || sess.can_show.swap(can_show, Ordering::Relaxed) == can_show {
+            return;
+        }
+        tracing::info!("device {} notify: can_show = {can_show} (session {})", sess.device.0, sess.id);
+        if !can_show && self.live_session_count() == 0 {
+            self.agents.abandon_all();
+        }
     }
 
     /// Register a PC editor session: starts on the shared view, and does not follow the
     /// foreground app (that is the browser it runs in).
     pub fn add_pc_editor_session(&self) -> (Arc<Session>, mpsc::UnboundedReceiver<Out>) {
         let nav = NavState::new(self.start_profile_for(""));
-        self.insert_session(DeviceId(PC_EDITOR.into()), true, nav)
+        self.insert_session(DeviceId(PC_EDITOR.into()), true, false, nav)
     }
 
-    fn insert_session(&self, device: DeviceId, pc_editor: bool, nav: NavState) -> (Arc<Session>, mpsc::UnboundedReceiver<Out>) {
+    fn insert_session(&self, device: DeviceId, pc_editor: bool, notify: bool, nav: NavState) -> (Arc<Session>, mpsc::UnboundedReceiver<Out>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let s = Arc::new(Session {
             id: self.next_session.fetch_add(1, Ordering::Relaxed),
             device,
             pc_editor,
+            notify,
+            can_show: std::sync::atomic::AtomicBool::new(false),
             view_as: Mutex::new(None),
             nav: Mutex::new(nav),
             visible: Mutex::new(vec![]),
@@ -329,7 +399,7 @@ impl AppState {
         Ok(removed)
     }
 
-    fn all_sessions(&self) -> Vec<Arc<Session>> {
+    pub(crate) fn all_sessions(&self) -> Vec<Arc<Session>> {
         self.sessions.lock().unwrap().values().cloned().collect()
     }
 

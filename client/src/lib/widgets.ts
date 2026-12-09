@@ -54,6 +54,8 @@ export function widgetHas(tile: TileView, sub: SubTarget | null): Has | undefine
   if (w?.kind === 'timer') return { ...tile.has, tap: true, long: true };
   // Tapping a gauge opens the Processes sheet (unless the card has its own tap action).
   if (w?.kind === 'gauge') return { ...tile.has, tap: true };
+  // Tapping a lyrics card opens the lyrics screen (unless it has its own tap action).
+  if (w?.kind === 'lyrics') return { ...tile.has, tap: true };
   return tile.has;
 }
 

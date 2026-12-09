@@ -15,6 +15,8 @@
   import Sheet from '../components/Sheet.svelte';
   import Slider from '../components/Slider.svelte';
   import WallpaperPicker from '../components/WallpaperPicker.svelte';
+  import LyricsLookPicker from '../components/LyricsLookPicker.svelte';
+  import { LyricsLookSaver } from '../lib/lyricsLook';
   import {
     emptyOverlay, LookSaver, PresetUndo, SHADOW_NOTE, shadowOf, themePatch,
     type LookOverlay, type Patch, type ThemeField, type ThemeScope, type WallOrientation, type WallScope,
@@ -105,11 +107,28 @@
     pending = saver.pending;
     onpreview(overlay);
   };
+  // Lyrics look (this device only): saved on its own, one key per pick.
+  let lyricsBump = $state(0);
+  const lyricsSaver = new LyricsLookSaver({
+    send: (op) => editor.sendEdit(op, { quiet: true }),
+    ready: () => editor.ready && saver.pending === 0,
+    hasSnapshot: (rev) => editor.hasSnapshot(rev),
+    onError: (msg) => (error = msg),
+  });
+  lyricsSaver.onchange = () => lyricsBump++;
+  const lyricsLook = $derived.by(() => {
+    void lyricsBump;
+    return lyricsSaver.apply(snap.lyrics);
+  });
+
   // A new snapshot or a free editor: confirm what's saved, send what's next.
   $effect(() => {
     void snap.rev;
     void ready;
-    untrack(() => saver.kick());
+    untrack(() => {
+      saver.kick();
+      lyricsSaver.kick();
+    });
   });
   $effect(() => () => {
     saver.dispose();
@@ -385,6 +404,16 @@
           {#if wallScope === 'page'}<p class="note">Only behind “{snap.profile_name || snap.profile}”.</p>{/if}
           {#if shownOrient !== orientation}<p class="note">Editing the {shownOrient} wallpaper — turn the tablet to see it.</p>{/if}
           <WallpaperPicker {wall} {accent} {albumArt} note={wallNote} oninput={wPreview} onchange={wSave} oncancel={cancelDrag} ondrag={onDrag} />
+        </section>
+
+        <section class="sec">
+          <h3>Lyrics</h3>
+          {#if hasName}
+            <LyricsLookPicker look={lyricsLook} compact onpick={(p) => { buzz('press'); error = null; lyricsSaver.pick(p); }} />
+            <p class="note">Saved for {snap.device_name}: its lyrics screen and lyrics cards draw in this look.</p>
+          {:else}
+            <p class="note">Each device keeps its own lyrics look: pick a device to change its look.</p>
+          {/if}
         </section>
 
         <section class="sec">

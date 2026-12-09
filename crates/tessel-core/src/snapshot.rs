@@ -172,6 +172,8 @@ pub struct Snapshot {
     /// Wall clock at build time; ignored by `==` so it never forces a re-broadcast.
     pub server_time_ms: u64,
     pub overrides: Overrides,
+    /// This device's lyrics look (`[devices.<name>.lyrics]` over the defaults).
+    pub lyrics: crate::lyrics::LyricsLook,
     /// Paired devices, for the PC editor only (set by the host; absent for devices).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub devices: Option<Vec<DeviceView>>,
@@ -187,6 +189,7 @@ impl PartialEq for Snapshot {
             && self.path == o.path && self.locked == o.locked && self.screen == o.screen
             && self.banners == o.banners && self.agents_badge == o.agents_badge
             && self.can_undo == o.can_undo && self.overrides == o.overrides
+            && self.lyrics == o.lyrics
             && self.devices == o.devices
     }
 }
@@ -351,6 +354,7 @@ pub fn build_snapshot(
         can_undo: false,
         server_time_ms: now_ms(),
         overrides,
+        lyrics: crate::lyrics::resolve_lyrics(device.and_then(|d| d.lyrics.as_ref())),
         devices: None,
     }
 }

@@ -5,7 +5,7 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Screen { Deck, Agents }
+pub enum Screen { Deck, Agents, Lyrics }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavCmd {

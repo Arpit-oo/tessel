@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "mobile",
-  "description": "Deck window on Android: haptics and QR pairing.",
+  "description": "Deck window on Android: haptics, QR pairing, background permission notifications.",
   "windows": ["main"],
   "platforms": ["android", "iOS"],
-  "permissions": ["core:default", "haptics:default", "barcode-scanner:default"]
+  "permissions": ["core:default", "haptics:default", "barcode-scanner:default", "tessel-notify:default"]
 }

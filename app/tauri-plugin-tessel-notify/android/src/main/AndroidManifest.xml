@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- M2c: the app's relay and the notify service re-find the PC by mDNS; Android drops
+         multicast without a lock. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Android 14+: the service relays messages (permission requests) from the PC to this device. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <!-- Short partial wake lock while a reconnect or watchdog probe runs (never held otherwise). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Start the service again after a reboot (remoteMessaging may start from BOOT_COMPLETED). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <application>
+        <service
+            android:name="dev.tessel.notify.NotifyService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
+        <receiver
+            android:name="dev.tessel.notify.DecisionReceiver"
+            android:exported="false" />
+        <receiver
+            android:name="dev.tessel.notify.AlarmReceiver"
+            android:exported="false" />
+        <!-- Exported for the system broadcasts; it only starts our own service if paired. -->
+        <receiver
+            android:name="dev.tessel.notify.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

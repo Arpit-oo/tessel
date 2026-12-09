@@ -106,3 +106,47 @@ async fn loopback_listener_has_no_cors() {
     assert_eq!(status, 403); // the DNS-rebinding guard rejects foreign origins
     assert!(!head.contains("access-control-allow-origin"), "{head}");
 }
+
+/// Album art: readable on a canvas from the app origin (CORS + CORP), token required, app origins only.
+#[tokio::test]
+async fn art_is_served_for_canvas_reads() {
+    use std::sync::Arc;
+    use tessel_host::widgets::now_playing::{MediaInfo, MediaSource, NowPlaying};
+    use tessel_host::widgets::{BoxFut, WidgetSource};
+
+    struct One(Vec<u8>);
+    impl MediaSource for One {
+        fn current(&self) -> BoxFut<'_, anyhow::Result<Option<MediaInfo>>> {
+            let art = Some(Arc::new(self.0.clone()));
+            Box::pin(async move { Ok(Some(MediaInfo { title: "t".into(), art, ..Default::default() })) })
+        }
+        fn changed(&self) -> Arc<tokio::sync::Notify> {
+            Arc::default()
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let h = spawn_test(dir.path()).await;
+    let mut png = std::io::Cursor::new(vec![]);
+    image::RgbImage::from_pixel(8, 8, image::Rgb([200, 30, 30])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let mut np = NowPlaying::new(Arc::new(One(png.into_inner()))).with_store(h.state.art.clone());
+    let hash = np.poll().await.unwrap()["art_hash"].as_str().unwrap().to_string();
+
+    let (_, _, body) = pair_from(h.lan, &h.pair_code, "http://tauri.localhost").await;
+    let token = serde_json::from_str::<serde_json::Value>(&body).unwrap()["token"].as_str().unwrap().to_string();
+    let get = |path: String, origin: &str| {
+        format!("GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nOrigin: {origin}\r\n\r\n", h.lan)
+    };
+    let (status, head, _) = raw(h.lan, get(format!("/art/{hash}?token={token}"), "http://tauri.localhost")).await;
+    assert_eq!(status, 200, "{head}");
+    assert!(head.contains("content-type: image/jpeg"), "{head}");
+    assert!(head.contains("access-control-allow-origin: http://tauri.localhost"), "{head}");
+    assert!(head.contains("cross-origin-resource-policy: cross-origin"), "{head}");
+    // Another origin gets no CORS grant.
+    let (_, head, _) = raw(h.lan, get(format!("/art/{hash}?token={token}"), "http://evil.example")).await;
+    assert!(!head.contains("access-control-allow-origin"), "{head}");
+    // No token, or an art hash that is not current.
+    assert_eq!(raw(h.lan, get(format!("/art/{hash}"), "http://tauri.localhost")).await.0, 401);
+    assert_eq!(raw(h.lan, get(format!("/art/{hash}?token=wrong"), "http://tauri.localhost")).await.0, 401);
+    assert_eq!(raw(h.lan, get(format!("/art/0000?token={token}"), "http://tauri.localhost")).await.0, 404);
+}

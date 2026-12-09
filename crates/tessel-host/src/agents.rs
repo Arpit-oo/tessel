@@ -211,6 +211,22 @@ impl Agents {
         self.store().pending.clone()
     }
 
+    /// Cards still waiting on an answer (no timed-out ones), oldest first: what a notify-role
+    /// connection shows as notifications.
+    pub fn waiting(&self) -> Vec<Pending> {
+        self.store().pending.iter().filter(|p| p.state == PendingState::Pending).cloned().collect()
+    }
+
+    /// Whether Allow on this waiting card needs the deck's explicit confirm (a hold, or the
+    /// summary was cut). `None` if the card is not waiting.
+    pub fn needs_confirm(&self, req_id: &str) -> Option<bool> {
+        self.store()
+            .pending
+            .iter()
+            .find(|p| p.req_id == req_id && p.state == PendingState::Pending)
+            .map(|p| p.needs_hold || p.truncated)
+    }
+
     /// Number of cards still waiting on an answer.
     pub fn badge(&self) -> u32 {
         self.store().pending.iter().filter(|p| p.state == PendingState::Pending).count() as u32

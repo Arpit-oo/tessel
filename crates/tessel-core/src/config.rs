@@ -19,6 +19,8 @@ pub struct DeviceCfg {
     pub theme: Option<ThemeLayer>,
     /// Wallpaper override for this device (over the global `[wallpaper]`).
     pub wallpaper: Option<WallpaperLayer>,
+    /// Lyrics screen and lyrics card look on this device (style, font, background, glow).
+    pub lyrics: Option<crate::lyrics::LyricsLayer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -36,6 +38,21 @@ pub struct GlobalConfig {
     pub wallpaper: Option<WallpaperLayer>,
     pub devices: BTreeMap<String, DeviceCfg>,
     pub context: Vec<ContextRule>,
+    pub lyrics: LyricsCfg,
+}
+
+/// `[lyrics]` in `tessel.toml`. With `enabled = false` the host sends nothing to lrclib.net.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[serde(default)]
+pub struct LyricsCfg {
+    pub enabled: bool,
+}
+
+impl Default for LyricsCfg {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -169,6 +186,8 @@ pub enum WidgetKind {
         #[serde(default)]
         mode: TimerMode,
     },
+    /// Synced lyrics of what's playing, drawn by Bountiful Lyrics in the device's lyrics look.
+    Lyrics {},
 }
 
 fn d_timer_minutes() -> u32 { 25 }
@@ -191,6 +210,7 @@ fn de_widget<'de, D: Deserializer<'de>>(d: D) -> Result<Option<WidgetKind>, D::E
             })),
             "visualizer" => Ok(Some(WidgetKind::Visualizer { style: VisStyle::Bars })),
             "volume" => Ok(Some(WidgetKind::Volume)),
+            "lyrics" => Ok(Some(WidgetKind::Lyrics {})),
             "timer" => Ok(Some(WidgetKind::Timer { minutes: d_timer_minutes(), mode: TimerMode::Countdown })),
             "gauge" => Err(D::Error::custom(format!(
                 "widget \"{n}\" needs parameters; use widget = {{ kind = \"{n}\", ... }}"

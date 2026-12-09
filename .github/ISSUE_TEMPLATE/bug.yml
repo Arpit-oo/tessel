@@ -1,0 +1,68 @@
+name: Bug report
+description: Something in Tessel doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Security problems go through SECURITY.md, not here.**
+        Please remove device tokens, pair codes, IP addresses you'd rather keep private and real song lyrics from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Tap …
+        3. See …
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - Tessel Android app
+        - Browser deck
+        - PC settings window
+        - Tray / tessel.exe
+        - Claude Code approvals (hook)
+        - Lock-screen notification
+        - Lyrics
+        - Pairing / connection
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tessel version or commit
+      placeholder: v0.1.0 or a commit hash
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+  - type: input
+    id: device
+    attributes:
+      label: Tablet or phone, and Android version
+      placeholder: Galaxy Tab A8, Android 14
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant lines from %APPDATA%\Tessel\tessel.log (set RUST_LOG=debug for more).
+      render: text
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or a short clip
+      description: Drag files here if they help.

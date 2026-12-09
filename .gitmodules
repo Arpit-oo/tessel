@@ -1,0 +1,3 @@
+[submodule "vendor/bountiful-lyrics"]
+	path = vendor/bountiful-lyrics
+	url = https://github.com/Arpit-oo/bountiful-lyrics.git
