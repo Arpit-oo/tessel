@@ -38,7 +38,6 @@ can then change any of them.
 - **Live:** Aurora, Orbs or Grain.
 - **Album art:** drift, frosted, film grain, cinematic or ambient.
 
-![Aurora wallpaper](../media/wallpaper-aurora.png)
 
 ## Performance
 

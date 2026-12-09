@@ -57,4 +57,4 @@ scripts/android.sh --no-build    # install and launch the last build
 ```
 
 The debug APK is large (it carries debug symbols). The release APK is arm64-only, shrunk and about
-9 MB. Signing is described in [android-release.md](android-release.md).
+11 MB. Signing is described in [android-release.md](android-release.md).

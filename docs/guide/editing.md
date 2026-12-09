@@ -5,7 +5,6 @@
 You can edit on the tablet, in the PC settings window, or in the TOML files. All three change the
 same config, and every deck updates live.
 
-![Edit mode on the tablet](../media/edit-mode.png)
 
 ## On the tablet
 
@@ -16,8 +15,6 @@ Tap the **pencil** (top right) to enter edit mode.
   options.
 - **+** adds a card or a page. **Undo** is in the edit bar. **Done** leaves edit mode.
 - Landscape and portrait have **separate layouts**. Turn the tablet to edit the other one.
-
-<img src="../media/card-editor.png" alt="The card editor with the hotkey builder" width="62%"> <img src="../media/deck-portrait.png" alt="The same page in its portrait layout" width="30%">
 
 ### Shared or device-only pages
 
@@ -45,7 +42,6 @@ GPU column in Processes uses Windows' own GPU counters, so it works on any GPU. 
 table where you can **hold End task** to end a process. Protected system processes can't be
 ended.
 
-![Processes sheet](../media/processes.png)
 
 ## On the PC (tray → Settings…)
 
@@ -58,7 +54,6 @@ this PC.
   **Ctrl+Z** undoes; **Ctrl+Y** or **Ctrl+Shift+Z** redoes.
 - Landscape/portrait, scope and the column and row counts sit in the top bar.
 
-![PC settings window](../media/pc-settings.png)
 
 ## Profiles that follow the app
 

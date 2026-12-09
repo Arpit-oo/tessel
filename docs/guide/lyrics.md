@@ -6,7 +6,6 @@ Tessel shows synced lyrics for whatever is playing on the PC. The drawing is don
 **[Bountiful Lyrics](https://github.com/Arpit-oo/bountiful-lyrics)**, Arpit's lyrics visualiser.
 Tessel uses its core package unchanged, as a git submodule in `vendor/bountiful-lyrics`.
 
-![Fisheye style with invented demo lines](../media/lyrics-demo-fisheye.png)
 
 ## Where lyrics show
 
@@ -25,7 +24,6 @@ Tap **Look** on the Lyrics screen. The look is saved per device.
 - **Font:** 16 lyric fonts from Bountiful Lyrics.
 - **Edge glow** in the album's colours: Music, Orbit, Breathing, Still or Off.
 
-![The Look panel](../media/lyrics-picker.png)
 
 ## Where the lyrics come from
 

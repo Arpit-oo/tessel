@@ -11,14 +11,14 @@
   <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-7c5cff?style=flat-square"></a>
   <img alt="Host: Windows 10/11" src="https://img.shields.io/badge/host-Windows%2010%2F11-0b0b10?style=flat-square&logo=windows&logoColor=white">
   <img alt="App: Android 7+" src="https://img.shields.io/badge/app-Android%207%2B-0b0b10?style=flat-square&logo=android&logoColor=white">
-  <img alt="APK about 9 MB" src="https://img.shields.io/badge/APK-~9%20MB-38d996?style=flat-square">
+  <img alt="APK about 11 MB" src="https://img.shields.io/badge/APK-~11%20MB-38d996?style=flat-square">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-host%20%26%20relay-0b0b10?style=flat-square&logo=rust&logoColor=white">
   <img alt="Svelte 5" src="https://img.shields.io/badge/Svelte%205-deck-0b0b10?style=flat-square&logo=svelte&logoColor=white">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri%202-Android%20app-0b0b10?style=flat-square&logo=tauri&logoColor=white">
 </p>
 
 <p align="center">
-  <img src="docs/media/demo.gif" alt="Tessel on a tablet: pressing cards, editing the deck, switching presets and opening the lyrics screen" width="88%">
+  <img src="docs/media/deck-landscape.png" alt="Tessel deck on a tablet in landscape: dot-matrix clock, now playing, volume and cards over the Aurora wallpaper" width="88%">
 </p>
 
 ## What it does
@@ -88,7 +88,7 @@ again by mDNS when its IP changes.
 <td valign="top">
 
 **Small**<br>
-One tray app on the PC. A signed, arm64-only APK of about 9 MB on the tablet. Or skip the app
+One tray app on the PC. A signed, arm64-only APK of about 11 MB on the tablet. Or skip the app
 and open the deck in any browser.
 
 </td>
@@ -188,11 +188,6 @@ used as a git submodule and not forked.
   edge glow in the album's colours.
 - Lyrics come from [LRCLIB](https://lrclib.net). The host sends the track's artist, title, album and
   length there. Turn it off with `[lyrics] enabled = false` in `tessel.toml`.
-
-<p align="center">
-  <img src="docs/media/lyrics-demo-fisheye.png" alt="Fisheye lyric style with invented demo lines" width="49%">
-  <img src="docs/media/lyrics-demo-texting.png" alt="Texting lyric style with invented demo lines" width="49%">
-</p>
 
 More: [Lyrics guide](docs/guide/lyrics.md).
 
