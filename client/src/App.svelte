@@ -165,7 +165,9 @@
   $effect(() => {
     const tk = token;
     if (!tk || !relayReady) return;
-    const s = connectDeck(tk, {
+    // untrack: connectDeck reports status synchronously, and the handlers read state (themeStatus,
+    // editor) that must not become dependencies — any change to it would close and reopen the socket.
+    const s = untrack(() => connectDeck(tk, {
       onMessage,
       onBinary: ingestBinary,
       onStatus: (st) => {
@@ -188,7 +190,7 @@
         pairNotice = 'This device is no longer paired. Enter a new code.';
         token = null;
       },
-    });
+    }));
     sock = s;
     lyricsFeed.attach(send);
     // App: the background service answers permission requests while the deck is not on screen.
