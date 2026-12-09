@@ -111,10 +111,18 @@ pub fn validate_profile(p: &Profile) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_theme(t: &ThemeLayer, at: &str) -> Result<(), String> {
+fn validate_theme(cfg: &Config, t: &ThemeLayer, at: &str) -> Result<(), String> {
+    use crate::omarchy::{builtin, IMPORTED_PREFIX};
     if let Some(p) = &t.preset {
-        if !PRESETS.contains(&p.as_str()) {
-            return Err(format!("{at}.preset \"{p}\" is not one of {}", PRESETS.join(", ")));
+        if let Some(slug) = p.strip_prefix(IMPORTED_PREFIX) {
+            if !cfg.themes.contains_key(p.as_str()) {
+                return Err(format!("{at}.preset \"{p}\": no imported theme themes/{slug}.toml"));
+            }
+        } else if !PRESETS.contains(&p.as_str()) && builtin(p).is_none() {
+            return Err(format!(
+                "{at}.preset \"{p}\" is not one of {}, an Omarchy theme (omarchy-tokyo-night, ...) or an imported theme (imported-<name>)",
+                PRESETS.join(", ")
+            ));
         }
     }
     if t.tile_opacity.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
@@ -127,7 +135,7 @@ fn validate_theme(t: &ThemeLayer, at: &str) -> Result<(), String> {
 /// wallpaper tables must be valid.
 pub fn validate_config(cfg: &Config) -> Result<(), String> {
     let g = &cfg.global;
-    validate_theme(&g.theme, "theme")?;
+    validate_theme(cfg, &g.theme, "theme")?;
     if let Some(w) = &g.wallpaper {
         crate::wallpaper::validate(w, "wallpaper")?;
     }
@@ -146,7 +154,7 @@ pub fn validate_config(cfg: &Config) -> Result<(), String> {
             }
         }
         if let Some(t) = &d.theme {
-            validate_theme(t, &format!("{at}.theme"))?;
+            validate_theme(cfg, t, &format!("{at}.theme"))?;
         }
         if let Some(w) = &d.wallpaper {
             crate::wallpaper::validate(w, &format!("{at}.wallpaper"))?;

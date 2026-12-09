@@ -282,3 +282,7 @@ Issues and pull requests are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) an
 
 Tessel is released under the [MIT licence](LICENSE). Bountiful Lyrics is a separate project with
 its own licence.
+
+The 24 bundled Omarchy palettes (`crates/tessel-core/omarchy/*.toml`) are copied from
+[basecamp/omarchy](https://github.com/basecamp/omarchy), Copyright (c) 37signals, LLC, released
+under the MIT licence. Omarchy is a trademark of its owners; Tessel is not affiliated with it.

@@ -1,7 +1,7 @@
 use crate::config::{profile_for, Config, Grid, Scope, Tile, TileStyle, Triggers, WidgetKind};
 use crate::layout::{level, portrait_slots, tile_key_at, Level};
 use crate::nav::{NavState, Screen};
-use crate::theme::{preset_wallpaper, resolve_theme, Theme};
+use crate::theme::{resolve_theme_with, Theme};
 use crate::wallpaper::{resolve_wallpaper, Orientation, Wallpaper, WallpaperLayer};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -177,6 +177,39 @@ pub struct Snapshot {
     /// Paired devices, for the PC editor only (set by the host; absent for devices).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub devices: Option<Vec<DeviceView>>,
+    /// Imported Omarchy themes (Customise > Imported), by preset name.
+    pub themes: Vec<ImportedView>,
+}
+
+/// An imported theme as the Customise sheet shows it: its full look, for the thumbnail and the
+/// instant preview while a tap is saving.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ImportedView {
+    /// Preset name (`imported-<slug>`).
+    pub name: String,
+    pub label: String,
+    pub source: String,
+    pub light: bool,
+    pub theme: Theme,
+    /// Its default wallpaper (landscape keys) over the defaults.
+    pub wallpaper: Wallpaper,
+    /// Its stored pictures (`wallpapers/<sha256>.<ext>`).
+    pub backgrounds: Vec<String>,
+}
+
+fn imported_views(cfg: &Config) -> Vec<ImportedView> {
+    cfg.themes
+        .iter()
+        .map(|(name, t)| ImportedView {
+            name: name.clone(),
+            label: t.label.clone(),
+            source: t.source.clone(),
+            light: t.palette.is_light(),
+            theme: crate::theme::theme_of(&t.theme),
+            wallpaper: resolve_wallpaper(&[&t.wallpaper], Orientation::Landscape),
+            backgrounds: t.backgrounds.clone(),
+        })
+        .collect()
 }
 
 impl PartialEq for Snapshot {
@@ -191,6 +224,7 @@ impl PartialEq for Snapshot {
             && self.can_undo == o.can_undo && self.overrides == o.overrides
             && self.lyrics == o.lyrics
             && self.devices == o.devices
+            && self.themes == o.themes
     }
 }
 
@@ -295,15 +329,15 @@ pub fn build_snapshot(
         None => Layouts { grid: Grid { cols: 0, rows: 0 }, tiles: vec![], portrait: None, unplaced: Unplaced::default() },
     };
     let device = cfg.global.devices.get(device_name);
-    let theme = resolve_theme(&cfg.global.theme, device.and_then(|d| d.theme.as_ref()));
+    let theme = resolve_theme_with(&cfg.global.theme, device.and_then(|d| d.theme.as_ref()), |n| cfg.preset_theme(n));
 
     // Wallpaper layers, least specific first: global preset's default, global, device preset's
     // default, device, page.
-    let global_preset_wall = cfg.global.theme.preset.as_deref().and_then(preset_wallpaper);
+    let global_preset_wall = cfg.global.theme.preset.as_deref().and_then(|n| cfg.preset_wallpaper(n));
     let device_preset_wall = device
         .and_then(|d| d.theme.as_ref())
         .and_then(|t| t.preset.as_deref())
-        .and_then(preset_wallpaper);
+        .and_then(|n| cfg.preset_wallpaper(n));
     let layers: Vec<&WallpaperLayer> = [
         global_preset_wall.as_ref(),
         cfg.global.wallpaper.as_ref(),
@@ -356,5 +390,6 @@ pub fn build_snapshot(
         overrides,
         lyrics: crate::lyrics::resolve_lyrics(device.and_then(|d| d.lyrics.as_ref())),
         devices: None,
+        themes: imported_views(cfg),
     }
 }

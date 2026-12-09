@@ -208,7 +208,8 @@ fn scratch_dir() -> Result<PathBuf, String> {
     Ok(d)
 }
 
-/// Copy the files `load_dir` reads: `tessel.toml`, `profiles/*.toml`, `devices/*/profiles/*.toml`.
+/// Copy the files `load_dir` reads: `tessel.toml`, `profiles/*.toml`, `themes/*.toml`,
+/// `devices/*/profiles/*.toml`.
 fn copy_config(from: &Path, to: &Path) -> std::io::Result<()> {
     let copy_tomls = |src: &Path, dst: &Path| -> std::io::Result<()> {
         if !src.is_dir() {
@@ -227,6 +228,8 @@ fn copy_config(from: &Path, to: &Path) -> std::io::Result<()> {
         std::fs::copy(from.join("tessel.toml"), to.join("tessel.toml"))?;
     }
     copy_tomls(&from.join("profiles"), &to.join("profiles"))?;
+    // Imported themes: a preset may name one.
+    copy_tomls(&from.join("themes"), &to.join("themes"))?;
     let devices = from.join("devices");
     if devices.is_dir() {
         for e in std::fs::read_dir(&devices)? {
