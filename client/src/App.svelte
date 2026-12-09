@@ -22,7 +22,7 @@
   import { hostClock, ingestBinary, live } from './lib/live.svelte';
   import { layoutFor, levelTiles, orientationOf } from './lib/layout';
   import { lyricsFeed } from './lib/lyricsFeed.svelte';
-  import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, Theme, TileView, Wallpaper as WallpaperT } from './lib/protocol';
+  import type { AgentSession, ClientMsg, NavCmd, Pending, ServerMsg, Snapshot, Theme, ThemeStatus, TileView, Wallpaper as WallpaperT } from './lib/protocol';
   import { loadPerfMode, QualityGovernor, type PerfMode, type Tier } from './lib/quality';
   import { keepEqual } from './lib/stable';
   import { applyTheme, pickAccent, resolveAccent } from './lib/theme';
@@ -67,6 +67,8 @@
   let procsTile = $state<string | null>(null);
   let procsSort = $state<ProcSort>('cpu');
   let procRows = $state<ProcRow[] | null>(null);
+  /** The host's latest answer to an Omarchy theme import / delete from this device. */
+  let themeStatus = $state<ThemeStatus | null>(null);
   /** Rows with End task in flight (see Processes.svelte). */
   let procEnding = $state<Ending>({});
   /** Customise: the unsaved look laid over the snapshot's (instant preview while saving). */
@@ -138,6 +140,11 @@
       case 'lyrics':
         lyricsFeed.ingest(m);
         break;
+      case 'theme_status': {
+        const { t: _, ...s } = m;
+        themeStatus = s;
+        break;
+      }
       case 'kill_result':
         procEnding = endingReply(procEnding, m.pid, m.ok);
         break;
@@ -165,6 +172,7 @@
         // A new or lost connection: nothing sent before will be answered, and a restarted host
         // (or another PC) counts revisions from 1 again.
         editor.disconnected();
+        if (themeStatus?.state === 'working') themeStatus = { state: 'error', text: 'Lost the connection to the PC while importing. Check Imported, or try again.' };
         status = st;
         if (st === 'open') {
           lyricsFeed.reconnected();
@@ -487,6 +495,9 @@
       {tier}
       onperf={(m) => (perfMode = m)}
       onpreview={(o) => (lookOverlay = o)}
+      {themeStatus}
+      onthemeimport={(url) => { themeStatus = { state: 'working', text: 'Asking the PC…' }; if (!send({ t: 'theme_import', url })) themeStatus = { state: 'error', text: 'Not connected to the PC.' }; }}
+      onthemedelete={(name) => { if (!send({ t: 'theme_delete', name })) themeStatus = { state: 'error', text: 'Not connected to the PC.' }; }}
     />
   {/if}
 

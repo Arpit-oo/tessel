@@ -1,0 +1,746 @@
+[
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Tokyo Night",
+    "name": "omarchy-tokyo-night",
+    "theme": {
+      "accent": "#7aa2f7",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#9ba2c4",
+      "radius": 10,
+      "text": "#a9b1d6",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#1a1b26",
+      "dim": 0.0,
+      "gradient": [
+        "#0e0e14",
+        "#1a1b26",
+        "#2f3954"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Catppuccin",
+    "name": "omarchy-catppuccin",
+    "theme": {
+      "accent": "#89b4fa",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#a4aac5",
+      "radius": 10,
+      "text": "#cdd6f4",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#1e1e2e",
+      "dim": 0.0,
+      "gradient": [
+        "#101019",
+        "#1e1e2e",
+        "#363f5b"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · light",
+    "label": "Catppuccin Latte",
+    "name": "omarchy-catppuccin-latte",
+    "theme": {
+      "accent": "#1e66f5",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#5c5f77",
+      "radius": 10,
+      "text": "#4c4f69",
+      "tile_opacity": 0.7,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#eff1f5",
+      "dim": 0.0,
+      "gradient": [
+        "#eff1f5",
+        "#e3e4e8",
+        "#d2def5"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Ethereal",
+    "name": "omarchy-ethereal",
+    "theme": {
+      "accent": "#7d82d9",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#a5887a",
+      "radius": 10,
+      "text": "#ffcead",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#060b1e",
+      "dim": 0.0,
+      "gradient": [
+        "#030610",
+        "#060b1e",
+        "#202547"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Everforest",
+    "name": "omarchy-everforest",
+    "theme": {
+      "accent": "#7fbbb3",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#ccc0a5",
+      "radius": 10,
+      "text": "#d3c6aa",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#2d353b",
+      "dim": 0.0,
+      "gradient": [
+        "#181d20",
+        "#2d353b",
+        "#3f5255"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · light",
+    "label": "Flexoki Light",
+    "name": "omarchy-flexoki-light",
+    "theme": {
+      "accent": "#205ea6",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#666561",
+      "radius": 10,
+      "text": "#100f0f",
+      "tile_opacity": 0.7,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#fffcf0",
+      "dim": 0.0,
+      "gradient": [
+        "#fffcf0",
+        "#f2efe4",
+        "#e0e6e6"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Gruvbox",
+    "name": "omarchy-gruvbox",
+    "theme": {
+      "accent": "#7daea3",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#c1ad8c",
+      "radius": 10,
+      "text": "#d4be98",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#282828",
+      "dim": 0.0,
+      "gradient": [
+        "#161616",
+        "#282828",
+        "#3b4543"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Hackerman",
+    "name": "omarchy-hackerman",
+    "theme": {
+      "accent": "#82fb9c",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#97a8b0",
+      "radius": 10,
+      "text": "#ddf7ff",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#0b0c16",
+      "dim": 0.0,
+      "gradient": [
+        "#06060c",
+        "#0b0c16",
+        "#254133"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Jade Horse",
+    "name": "omarchy-jade-horse",
+    "theme": {
+      "accent": "#8bcbb1",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#a6b5ad",
+      "radius": 10,
+      "text": "#dfede5",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#142620",
+      "dim": 0.0,
+      "gradient": [
+        "#0a1713",
+        "#142620",
+        "#2e4a40"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Kanagawa",
+    "name": "omarchy-kanagawa",
+    "theme": {
+      "accent": "#dcd7ba",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#bab6a0",
+      "radius": 10,
+      "text": "#dcd7ba",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#1f1f28",
+      "dim": 0.0,
+      "gradient": [
+        "#111116",
+        "#1f1f28",
+        "#494748"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Last Horizon",
+    "name": "omarchy-last-horizon",
+    "theme": {
+      "accent": "#b59790",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#929392",
+      "radius": 10,
+      "text": "#fafcfb",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#0c0b0c",
+      "dim": 0.0,
+      "gradient": [
+        "#060606",
+        "#0c0b0c",
+        "#312a29"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Lumon",
+    "name": "omarchy-lumon",
+    "theme": {
+      "accent": "#8bc9eb",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#a9b5c0",
+      "radius": 10,
+      "text": "#d6e2ee",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#16242d",
+      "dim": 0.0,
+      "gradient": [
+        "#0b1216",
+        "#16242d",
+        "#304857"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · light",
+    "label": "Lupine",
+    "name": "omarchy-lupine",
+    "theme": {
+      "accent": "#3264eb",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#666666",
+      "radius": 10,
+      "text": "#212121",
+      "tile_opacity": 0.7,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#fafafa",
+      "dim": 0.0,
+      "gradient": [
+        "#fafafa",
+        "#ececec",
+        "#dee5f8"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Matte Black",
+    "name": "omarchy-matte-black",
+    "theme": {
+      "accent": "#e68e0d",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#989898",
+      "radius": 10,
+      "text": "#bebebe",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#121212",
+      "dim": 0.0,
+      "gradient": [
+        "#090909",
+        "#121212",
+        "#412d11"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Miasma",
+    "name": "omarchy-miasma",
+    "theme": {
+      "accent": "#78824b",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#a0a092",
+      "radius": 10,
+      "text": "#c2c2b0",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#222222",
+      "dim": 0.0,
+      "gradient": [
+        "#121212",
+        "#222222",
+        "#35372b"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Nord",
+    "name": "omarchy-nord",
+    "theme": {
+      "accent": "#81a1c1",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#b6bcc7",
+      "radius": 10,
+      "text": "#d8dee9",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#2e3440",
+      "dim": 0.0,
+      "gradient": [
+        "#191c23",
+        "#2e3440",
+        "#404c5c"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Retro 82",
+    "name": "omarchy-retro-82",
+    "theme": {
+      "accent": "#faa968",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#ada186",
+      "radius": 10,
+      "text": "#f6dcac",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#05182e",
+      "dim": 0.0,
+      "gradient": [
+        "#020c17",
+        "#05182e",
+        "#3b383b"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Ristretto",
+    "name": "omarchy-ristretto",
+    "theme": {
+      "accent": "#f38d70",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#b8acae",
+      "radius": 10,
+      "text": "#e6d9db",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#2c2525",
+      "dim": 0.0,
+      "gradient": [
+        "#181414",
+        "#2c2525",
+        "#583c36"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · light",
+    "label": "Rosé Pine",
+    "name": "omarchy-rose-pine",
+    "theme": {
+      "accent": "#56949f",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#676284",
+      "radius": 10,
+      "text": "#575279",
+      "tile_opacity": 0.7,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#faf4ed",
+      "dim": 0.0,
+      "gradient": [
+        "#faf4ed",
+        "#ede7e1",
+        "#e3e7e2"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Solitude",
+    "name": "omarchy-solitude",
+    "theme": {
+      "accent": "#798186",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#8f9293",
+      "radius": 10,
+      "text": "#cacccc",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#101315",
+      "dim": 0.0,
+      "gradient": [
+        "#080a0b",
+        "#101315",
+        "#272b2e"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Starship",
+    "name": "omarchy-starship",
+    "theme": {
+      "accent": "#ff9f0a",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#a7a7a9",
+      "radius": 10,
+      "text": "#f5f5f7",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#1c1c1e",
+      "dim": 0.0,
+      "gradient": [
+        "#0e0e10",
+        "#1c1c1e",
+        "#4e391a"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Anduril Bluechip",
+    "name": "omarchy-anduril-bluechip",
+    "theme": {
+      "accent": "#3d7bff",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#8c8c87",
+      "radius": 10,
+      "text": "#d6d4cd",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#0a0b0c",
+      "dim": 0.0,
+      "gradient": [
+        "#020202",
+        "#0a0b0c",
+        "#152441"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · dark",
+    "label": "Vantablack",
+    "name": "omarchy-vantablack",
+    "theme": {
+      "accent": "#8d8d8d",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#8c8c8c",
+      "radius": 10,
+      "text": "#ffffff",
+      "tile_opacity": 0.55,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#000000",
+      "dim": 0.0,
+      "gradient": [
+        "#070707",
+        "#000000",
+        "#1f1f1f"
+      ],
+      "kind": "gradient"
+    }
+  },
+  {
+    "blurb": "Omarchy · light",
+    "label": "White",
+    "name": "omarchy-white",
+    "theme": {
+      "accent": "#6e6e6e",
+      "accent_from": "manual",
+      "blur": 16,
+      "font": "JetBrains Mono",
+      "gap": 10,
+      "icon_scale": 1.0,
+      "idle_minutes": 5,
+      "labels": true,
+      "muted": "#6a6a6a",
+      "radius": 10,
+      "text": "#000000",
+      "tile_opacity": 0.7,
+      "tile_style": "glass"
+    },
+    "wallpaper": {
+      "angle": 155,
+      "color": "#ffffff",
+      "dim": 0.0,
+      "gradient": [
+        "#ffffff",
+        "#f5f5f5",
+        "#ebebeb"
+      ],
+      "kind": "gradient"
+    }
+  }
+]

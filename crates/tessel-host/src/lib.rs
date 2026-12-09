@@ -9,6 +9,7 @@ pub mod embed;
 pub mod install_hooks;
 pub mod lyrics;
 pub mod mdns;
+pub mod omarchy;
 pub mod media;
 pub mod pair_page;
 pub mod pairing;

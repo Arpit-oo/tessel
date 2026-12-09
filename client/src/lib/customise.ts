@@ -117,7 +117,7 @@ export function isEmptyOverlay(o: LookOverlay): boolean {
 function presetWallpaper(name: string): Partial<Wallpaper> {
   const w = presetByName(name)?.wallpaper;
   if (!w) return {};
-  return { ...w, angle: 155, blur: 0, saturation: 1, parallax: true };
+  return { angle: 155, blur: 0, saturation: 1, parallax: true, ...w };
 }
 
 /** Which more specific layer hides a change's key here, so it won't show on this device. */

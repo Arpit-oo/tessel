@@ -64,6 +64,11 @@ pub enum ClientMsg {
     NotifyState { can_show: bool },
     /// Notify role only: liveness probe from a sleeping tablet's watchdog; answered with `pong`.
     Ping,
+    /// Import the Omarchy theme at `url` (a GitHub / GitLab repository); answered with
+    /// `theme_status` messages.
+    ThemeImport { url: String },
+    /// Delete imported theme `name` (`imported-<slug>`); answered with `theme_status`.
+    ThemeDelete { name: String },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -103,6 +108,23 @@ pub enum ServerMsg {
         plain: Option<String>,
         status: crate::lyrics::Status,
     },
+    /// Progress of this session's `theme_import` / `theme_delete`: `working` (with the step),
+    /// then `done` (with the new preset `name`), `deleted` or `error`.
+    ThemeStatus {
+        state: ThemeState,
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeState {
+    Working,
+    Done,
+    Deleted,
+    Error,
 }
 
 impl ServerMsg {
@@ -166,6 +188,14 @@ mod tests {
         assert_eq!(m, ClientMsg::Viewport { w: 1340, h: 800, dpr: 1.5 });
         let m: ClientMsg = serde_json::from_str(r#"{"t":"lyrics_sub","on":true}"#).unwrap();
         assert_eq!(m, ClientMsg::LyricsSub { on: true });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"theme_import","url":"owner/repo"}"#).unwrap();
+        assert_eq!(m, ClientMsg::ThemeImport { url: "owner/repo".into() });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"theme_delete","name":"imported-x"}"#).unwrap();
+        assert_eq!(m, ClientMsg::ThemeDelete { name: "imported-x".into() });
+        let v = serde_json::to_value(ServerMsg::ThemeStatus { state: ThemeState::Done, text: "ok".into(), name: Some("imported-x".into()) }).unwrap();
+        assert_eq!(v, serde_json::json!({"t":"theme_status","state":"done","text":"ok","name":"imported-x"}));
+        let v = serde_json::to_value(ServerMsg::ThemeStatus { state: ThemeState::Working, text: "…".into(), name: None }).unwrap();
+        assert_eq!(v, serde_json::json!({"t":"theme_status","state":"working","text":"…"}));
         let m: ClientMsg = serde_json::from_str(r#"{"t":"notify_state","can_show":false}"#).unwrap();
         assert_eq!(m, ClientMsg::NotifyState { can_show: false });
         let m: ClientMsg = serde_json::from_str(

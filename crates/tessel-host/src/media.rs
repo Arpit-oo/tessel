@@ -85,6 +85,44 @@ pub async fn upload_local(State(st): State<Shared>, req: Request) -> Response {
     store(st, req).await
 }
 
+/// Write `bytes` (an image of type `ext`) as `<config>/wallpapers/<sha256>.<ext>` unless it is
+/// already there; returns the file name.
+fn write_media(config_dir: &std::path::Path, bytes: &[u8], ext: &str) -> std::io::Result<String> {
+    let file = format!("{}.{ext}", hex::encode(Sha256::digest(bytes)));
+    let dir = config_dir.join("wallpapers");
+    let path = dir.join(&file);
+    if !path.exists() {
+        std::fs::create_dir_all(&dir)?;
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, bytes)?;
+        std::fs::rename(&tmp, &path)?;
+    }
+    Ok(file)
+}
+
+/// Store a picture fetched by the host itself (an imported theme's background): at most
+/// [`MAX_UPLOAD`], JPEG / PNG / WebP by its bytes, and it must decode as that image. Blocking
+/// (decodes the whole picture, one at a time); returns the file name.
+pub fn store_fetched(config_dir: &std::path::Path, bytes: &[u8]) -> Result<String, String> {
+    if bytes.len() > MAX_UPLOAD {
+        return Err("larger than 15 MB".into());
+    }
+    let ext = sniff(bytes).ok_or("not a JPEG, PNG or WebP image")?;
+    let format = match ext {
+        "jpg" => image::ImageFormat::Jpeg,
+        "png" => image::ImageFormat::Png,
+        _ => image::ImageFormat::WebP,
+    };
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(320 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().map_err(|e| format!("does not decode as an image ({e})"))?;
+    write_media(config_dir, bytes, ext).map_err(|e| format!("could not save it ({e})"))
+}
+
 async fn store(st: Shared, req: Request) -> Response {
     let Some(bytes) = read_limited(req.into_body()).await else {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
@@ -92,21 +130,10 @@ async fn store(st: Shared, req: Request) -> Response {
     let Some(ext) = sniff(&bytes) else {
         return (StatusCode::UNSUPPORTED_MEDIA_TYPE, "only JPEG, PNG or WebP images").into_response();
     };
-    let file = format!("{}.{ext}", hex::encode(Sha256::digest(&bytes)));
-    let dir = st.config_dir.join("wallpapers");
-    let path = dir.join(&file);
-    let stored = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-        if path.exists() {
-            return Ok(());
-        }
-        std::fs::create_dir_all(&dir)?;
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, &bytes)?;
-        std::fs::rename(&tmp, &path)
-    })
-    .await;
+    let dir = st.config_dir.clone();
+    let stored = tokio::task::spawn_blocking(move || write_media(&dir, &bytes, ext)).await;
     match stored {
-        Ok(Ok(())) => Json(UploadResp { file }).into_response(),
+        Ok(Ok(file)) => Json(UploadResp { file }).into_response(),
         other => {
             tracing::error!("could not store media: {other:?}");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()

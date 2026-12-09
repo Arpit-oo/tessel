@@ -23,8 +23,10 @@ pub enum TileStyleKind { #[default] Glass, Solid, Outline, Minimal, Ink, Candy, 
 #[serde(deny_unknown_fields)]
 pub struct ThemeLayer {
     /// Starting point; explicit keys in the same table override it.
-    /// One of: ember, midnight, synth, paper, moss, mono, ink, candy, arcade, blob.
-    #[schemars(regex(pattern = r"^(ember|midnight|synth|paper|moss|mono|ink|candy|arcade|blob)$"))]
+    /// One of: ember, midnight, synth, paper, moss, mono, ink, candy, arcade, blob; a bundled
+    /// Omarchy theme `omarchy-<slug>` (tokyo-night, nord, ...); or an imported Omarchy theme
+    /// `imported-<slug>` (the file `themes/<slug>.toml` in the config dir).
+    #[schemars(regex(pattern = r"^(ember|midnight|synth|paper|moss|mono|ink|candy|arcade|blob|omarchy-(anduril-bluechip|catppuccin|catppuccin-latte|ethereal|everforest|flexoki-light|gruvbox|hackerman|jade-horse|kanagawa|last-horizon|lumon|lupine|matte-black|miasma|nord|retro-82|ristretto|rose-pine|solitude|starship|tokyo-night|vantablack|white)|imported-[a-z0-9]+(-[a-z0-9]+)*)$"))]
     pub preset: Option<String>,
     pub accent: Option<String>,
     pub accent_from: Option<AccentFrom>,
@@ -111,9 +113,14 @@ fn layer(
     }
 }
 
-/// A preset's full theme (every key set), or `None` for an unknown name.
+/// A preset's full theme (every key set), or `None` for an unknown name. Covers the built-in
+/// presets and the bundled Omarchy themes (`omarchy-<slug>`); imported themes live in the config
+/// ([`crate::Config::preset_theme`]).
 pub fn preset(name: &str) -> Option<ThemeLayer> {
     use TileStyleKind::*;
+    if let Some(b) = crate::omarchy::builtin(name) {
+        return Some(b.theme.clone());
+    }
     Some(match name {
         "ember" => layer(["#7c5cff", "#f3f3f6", "#f3f3f694"], 18, 10, "Plus Jakarta Sans", Glass, 0.55, 24),
         "midnight" => layer(["#4f8dff", "#e8eefc", "#e8eefc99"], 16, 10, "DM Sans", Glass, 0.45, 28),
@@ -150,9 +157,13 @@ fn wall(kind: WallKind, live: Option<LiveKind>, color: Option<&str>, gradient: &
     }
 }
 
-/// A preset's default wallpaper, or `None` for an unknown name.
+/// A preset's default wallpaper, or `None` for an unknown name (built-in presets and bundled
+/// Omarchy themes, as [`preset`]).
 pub fn preset_wallpaper(name: &str) -> Option<WallpaperLayer> {
     use WallKind::{Color, Gradient, Live};
+    if let Some(b) = crate::omarchy::builtin(name) {
+        return Some(b.wallpaper.clone());
+    }
     Some(match name {
         "ember" => wall(Live, Some(LiveKind::Aurora), Some("#0b0b10"), &["#1a1033", "#3b1f5e", "#7c5cff"], 0.35),
         "midnight" => wall(Live, Some(LiveKind::Orbs), Some("#05070f"), &["#05070f", "#0d1838", "#1d3a7a"], 0.3),
@@ -166,6 +177,13 @@ pub fn preset_wallpaper(name: &str) -> Option<WallpaperLayer> {
         "blob" => wall(Live, Some(LiveKind::Drip), Some("#1d1b3a"), &["#f6f1e7"], 0.0),
         _ => return None,
     })
+}
+
+/// A layer over the defaults (a preset's full look as clients see it).
+pub fn theme_of(l: &ThemeLayer) -> Theme {
+    let mut t = Theme::default();
+    apply(&mut t, l);
+    t
 }
 
 fn apply(t: &mut Theme, l: &ThemeLayer) {
@@ -187,9 +205,14 @@ fn apply(t: &mut Theme, l: &ThemeLayer) {
 /// Defaults, then per layer (global, then device): its preset's values, then its explicit keys.
 /// Unknown preset names are ignored here (validation rejects them at load).
 pub fn resolve_theme(global: &ThemeLayer, device: Option<&ThemeLayer>) -> Theme {
+    resolve_theme_with(global, device, preset)
+}
+
+/// [`resolve_theme`] with presets looked up by `lookup` (built-ins plus a config's imported themes).
+pub fn resolve_theme_with(global: &ThemeLayer, device: Option<&ThemeLayer>, lookup: impl Fn(&str) -> Option<ThemeLayer>) -> Theme {
     let mut t = Theme::default();
     for l in std::iter::once(global).chain(device) {
-        if let Some(p) = l.preset.as_deref().and_then(preset) {
+        if let Some(p) = l.preset.as_deref().and_then(&lookup) {
             apply(&mut t, &p);
         }
         apply(&mut t, l);

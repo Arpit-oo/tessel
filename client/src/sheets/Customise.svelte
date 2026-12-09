@@ -1,6 +1,8 @@
 <!--
   Customise ("ricing") sheet, from the palette button in the top bar: presets as live mini decks,
-  accent, card look, font, the wallpaper studio and the performance mode.
+  the bundled Omarchy themes, imported Omarchy themes (paste a git URL: the host fetches it and
+  answers with `theme_status`; each imported theme's backgrounds can be swapped), accent, card
+  look, font, the wallpaper studio and the performance mode.
 
   Every change previews at once — App lays the saver's overlay over the snapshot's resolved theme
   and wallpaper — and is saved through the editor as one set_theme / set_wallpaper op on release
@@ -23,13 +25,17 @@
   } from '../lib/customise';
   import type { Editor } from '../lib/edit';
   import { buzz } from '../lib/haptics';
+  import { mediaUrl } from '../lib/host';
   import { ui } from '../lib/icons';
-  import { matchPreset, PRESETS } from '../lib/presets';
-  import type { AccentFrom, Orientation, Snapshot, Theme, TileStyleKind } from '../lib/protocol';
+  import { matchPreset, OMARCHY_PRESETS, presetByName, PRESETS, setImported } from '../lib/presets';
+  import type { AccentFrom, Orientation, Snapshot, Theme, ThemeStatus, TileStyleKind } from '../lib/protocol';
   import { savePerfMode, type PerfMode, type Tier } from '../lib/quality';
   import { fontStack, FONTS } from '../lib/theme';
 
-  let { open, onclose, snap, editor, ready, orientation, accent, albumArt, perfMode, tier, onperf, onpreview }: {
+  let {
+    open, onclose, snap, editor, ready, orientation, accent, albumArt, perfMode, tier, onperf, onpreview,
+    themeStatus = null, onthemeimport = () => {}, onthemedelete = () => {},
+  }: {
     open: boolean;
     onclose: () => void;
     snap: Snapshot;
@@ -46,6 +52,12 @@
     onperf: (m: PerfMode) => void;
     /** Unsaved look to lay over the snapshot (empty when everything is saved). */
     onpreview: (o: LookOverlay) => void;
+    /** The host's latest answer to this device's Omarchy import / delete. */
+    themeStatus?: ThemeStatus | null;
+    /** Ask the host to import the Omarchy theme at this git URL. */
+    onthemeimport?: (url: string) => void;
+    /** Ask the host to delete an imported theme. */
+    onthemedelete?: (name: string) => void;
   } = $props();
 
   const ACCENTS = ['#7c5cff', '#4f8dff', '#22d3ee', '#38d996', '#6fcf8a', '#ffb547', '#ff6b3d', '#ff4d8d', '#ff3dcd', '#e8e8e8'];
@@ -150,7 +162,57 @@
   const theme = $derived<Theme>({ ...snap.theme, ...overlay.theme });
   const shownOrient = $derived<Orientation>(wallOrient === 'both' ? orientation : wallOrient);
   const wall = $derived({ ...snap.wallpaper[shownOrient], ...overlay.wallpaper[shownOrient] });
-  const activePreset = $derived(matchPreset(theme));
+  // Imported Omarchy themes as presets (also what the saver previews and matchPreset knows).
+  const importedPresets = $derived(setImported(snap.themes));
+  const activePreset = $derived((void importedPresets, matchPreset(theme)));
+  /** The imported theme the look still is: its backgrounds can be swapped below it. */
+  const activeImported = $derived((snap.themes ?? []).find((t) => t.name === activePreset) ?? null);
+
+  // ── Omarchy import ──
+
+  let importUrl = $state('');
+  let confirmDelete = $state<string | null>(null);
+  let confirmTimer: ReturnType<typeof setTimeout> | null = null;
+  const importing = $derived(themeStatus?.state === 'working');
+  /** A finished import empties the field. */
+  $effect(() => {
+    if (themeStatus?.state === 'done') untrack(() => (importUrl = ''));
+  });
+  $effect(() => () => {
+    if (confirmTimer) clearTimeout(confirmTimer);
+  });
+  function startImport() {
+    const url = importUrl.trim();
+    if (!url || importing) return;
+    buzz('press');
+    error = null;
+    onthemeimport(url);
+  }
+  /** Delete needs a second tap within 4 s. */
+  function askDelete(name: string) {
+    buzz('press');
+    if (confirmTimer) clearTimeout(confirmTimer);
+    if (confirmDelete === name) {
+      confirmDelete = null;
+      onthemedelete(name);
+      return;
+    }
+    confirmDelete = name;
+    confirmTimer = setTimeout(() => (confirmDelete = null), 4000);
+  }
+  /** Show one of the active imported theme's backgrounds (or its palette gradient) at the look's scope. */
+  function pickBackground(file: string | null) {
+    if (!activeImported) return;
+    buzz('press');
+    error = null;
+    dropToast();
+    const w = activeImported.wallpaper;
+    const patch: Patch = file
+      ? { kind: 'image', image: file }
+      : { kind: 'gradient', gradient: w.gradient, color: w.color, angle: w.angle };
+    touch(Object.keys(patch).map((k) => `wall:${k}`));
+    saver.push({ kind: 'wallpaper', target: { scope: themeScope, orientation: 'both', profile: snap.profile }, patch });
+  }
 
   // ── Changes ──
 
@@ -179,7 +241,7 @@
     touch(['theme:preset']);
     // No confirm: the tap replaces the look (and that scope's wallpaper); once it has landed,
     // the toast offers Undo for as long as it is still the latest edit.
-    void presetUndo.applied(PRESETS.find((p) => p.name === name)?.label ?? name, saver.push(themeChange({}, name)));
+    void presetUndo.applied(presetByName(name)?.label ?? name, saver.push(themeChange({}, name)));
   }
   async function undoPreset() {
     if (undoing) return;
@@ -304,6 +366,74 @@
       </div>
       <p class="note">A preset replaces the look and wallpaper for {themeScope === 'device' ? 'this device' : 'all devices'}; tweak anything after.</p>
       {#if presetNote}<p class="shadow" role="status">{presetNote}</p>{/if}
+    </section>
+
+    <section class="sec">
+      <h3>Omarchy</h3>
+      <p class="note">The themes that ship with <a href="https://omarchy.org" target="_blank" rel="noreferrer">Omarchy</a>: its palettes on a gradient of their own colours.</p>
+      <div class="presets">
+        {#each OMARCHY_PRESETS as p (p.name)}
+          <PresetCard preset={p} active={activePreset === p.name} onpick={() => pickPreset(p.name)} />
+        {/each}
+      </div>
+    </section>
+
+    <section class="sec">
+      <h3>Imported</h3>
+      <form class="import" onsubmit={(e) => { e.preventDefault(); startImport(); }}>
+        <label class="url">
+          <Icon node={ui.Link} size={18} />
+          <input
+            type="url"
+            inputmode="url"
+            bind:value={importUrl}
+            placeholder="https://github.com/owner/omarchy-name-theme"
+            aria-label="Omarchy theme git URL"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            disabled={importing}
+          />
+        </label>
+        <button class="go" type="submit" disabled={importing || importUrl.trim() === ''}>
+          {#if importing}<span class="spin" aria-hidden="true"></span>Importing{:else}<Icon node={ui.Plus} size={18} />Import Omarchy theme{/if}
+        </button>
+      </form>
+      {#if themeStatus}
+        <p class="istatus {themeStatus.state}" role={themeStatus.state === 'error' ? 'alert' : 'status'}>{themeStatus.text}</p>
+      {/if}
+      {#if importedPresets.length > 0}
+        <div class="presets">
+          {#each importedPresets as p (p.name)}
+            <div class="imp">
+              <PresetCard preset={p} active={activePreset === p.name} onpick={() => pickPreset(p.name)} />
+              <button class="del" class:sure={confirmDelete === p.name} onclick={() => askDelete(p.name)} aria-label="Delete {p.label}">
+                <Icon node={ui.Trash} size={16} />{confirmDelete === p.name ? 'Tap again to delete' : 'Delete'}
+              </button>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="note">Paste the git URL of any Omarchy community theme (GitHub or GitLab). The PC downloads its colours and up to four of its backgrounds; nothing from the theme runs.</p>
+      {/if}
+      {#if activeImported && activeImported.backgrounds.length > 0}
+        <div class="bgs" role="radiogroup" aria-label="Background of {activeImported.label}">
+          <span class="k">{activeImported.label} backgrounds</span>
+          <div class="bgrow">
+            {#each activeImported.backgrounds as b, i (b)}
+              <button class="bg" role="radio" aria-checked={wall.kind === 'image' && wall.image === b} class:on={wall.kind === 'image' && wall.image === b}
+                aria-label="Background {i + 1}" onclick={() => pickBackground(b)}>
+                <img src={mediaUrl(b)} alt="" loading="lazy" decoding="async" />
+              </button>
+            {/each}
+            <button class="bg grad" role="radio" aria-checked={wall.kind === 'gradient'} class:on={wall.kind === 'gradient'}
+              aria-label="Palette gradient" style:background="linear-gradient({activeImported.wallpaper.angle}deg, {activeImported.wallpaper.gradient.join(', ')})"
+              onclick={() => pickBackground(null)}>
+              <span>Palette</span>
+            </button>
+          </div>
+        </div>
+      {/if}
     </section>
 
     <div class="cols">
@@ -502,6 +632,90 @@
   h3 { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.02em; }
   .note { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--muted); }
   .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; }
+  .note a { color: var(--accent-ink, var(--accent)); font-weight: 700; }
+
+  /* Omarchy import */
+  .import { display: flex; flex-wrap: wrap; gap: 10px; }
+  .url {
+    flex: 1 1 340px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 52px;
+    padding: 0 16px;
+    border-radius: 16px;
+    color: var(--muted);
+    background: var(--well);
+    border: 1px solid var(--line);
+  }
+  .url:focus-within { border-color: var(--accent); color: var(--text); }
+  .url input {
+    flex: 1;
+    min-width: 0;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+    background: transparent;
+    border: 0;
+    outline: none;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .url input::placeholder { color: var(--faint); }
+  .go {
+    min-height: 52px;
+    padding: 0 20px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border-radius: 16px;
+    font-size: 15px;
+    font-weight: 800;
+    color: var(--on-accent);
+    background: var(--accent);
+    box-shadow: 0 10px 24px -14px var(--accent-glow);
+    transition: transform 160ms var(--ease-out), opacity 180ms var(--ease-out);
+  }
+  .go:active { transform: scale(0.97); }
+  .go:disabled { opacity: 0.5; }
+  .spin { width: 16px; height: 16px; border-radius: 50%; border: 2.5px solid currentColor; border-right-color: transparent; animation: spin 800ms linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .istatus { margin: 0; font-size: 14px; line-height: 1.45; font-weight: 600; color: var(--muted); }
+  .istatus.error { color: var(--danger); }
+  .istatus.done, .istatus.deleted { color: var(--ok); }
+  .imp { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .imp > :global(.preset) { width: 100%; }
+  .del {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 12px;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--line);
+  }
+  .del.sure { color: #fff; background: var(--danger); border-color: transparent; }
+  .bgs { display: flex; flex-direction: column; gap: 10px; }
+  .bgrow { display: flex; flex-wrap: wrap; gap: 10px; }
+  .bg {
+    position: relative;
+    width: 132px;
+    aspect-ratio: 16 / 10;
+    padding: 0;
+    overflow: hidden;
+    border-radius: 14px;
+    border: 1px solid var(--line-2);
+    transition: transform 160ms var(--ease-out), box-shadow 200ms var(--ease-out);
+  }
+  .bg:active { transform: scale(0.96); }
+  .bg.on { box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 4px var(--accent); }
+  .bg img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .bg.grad span { position: absolute; left: 8px; bottom: 6px; font-size: 12px; font-weight: 800; color: #fff; text-shadow: 0 1px 3px rgb(0 0 0 / 0.6); }
 
   .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; align-items: start; }
   .col { display: flex; flex-direction: column; gap: 36px; min-width: 0; }

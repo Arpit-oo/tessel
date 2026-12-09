@@ -340,6 +340,45 @@ pub struct Config {
     pub profiles: BTreeMap<String, Profile>,
     /// Device-only pages by device name: `devices/<name>/profiles/<key>.toml`.
     pub device_profiles: BTreeMap<String, BTreeMap<String, Profile>>,
+    /// Imported Omarchy themes by preset name (`imported-<slug>`): `themes/<slug>.toml`.
+    pub themes: BTreeMap<String, crate::omarchy::ImportedTheme>,
+}
+
+impl Config {
+    /// A preset's full theme: built-in, bundled Omarchy, or imported into this config.
+    pub fn preset_theme(&self, name: &str) -> Option<ThemeLayer> {
+        crate::theme::preset(name).or_else(|| self.themes.get(name).map(|t| t.theme.clone()))
+    }
+
+    /// A preset's default wallpaper: built-in, bundled Omarchy, or imported into this config.
+    pub fn preset_wallpaper(&self, name: &str) -> Option<WallpaperLayer> {
+        crate::theme::preset_wallpaper(name).or_else(|| self.themes.get(name).map(|t| t.wallpaper.clone()))
+    }
+
+    /// Whether `[theme]` or any `[devices.*.theme]` uses preset `name`.
+    pub fn preset_in_use(&self, name: &str) -> bool {
+        let uses = |t: &ThemeLayer| t.preset.as_deref() == Some(name);
+        uses(&self.global.theme) || self.global.devices.values().any(|d| d.theme.as_ref().is_some_and(uses))
+    }
+}
+
+/// Imported themes: every `*.toml` in `tdir`, keyed `imported-<file stem>`.
+fn load_themes(tdir: &Path) -> Result<BTreeMap<String, crate::omarchy::ImportedTheme>, ConfigError> {
+    let mut out = BTreeMap::new();
+    if !tdir.is_dir() {
+        return Ok(out);
+    }
+    for f in list_dir(tdir)?.into_iter().filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "toml")) {
+        let stem = f.file_stem().unwrap().to_string_lossy().into_owned();
+        let err = |msg: String| ConfigError { file: f.clone(), line: None, msg };
+        if !crate::omarchy::valid_slug(&stem) {
+            return Err(err("theme file names must be lower-case letters, digits and single dashes".into()));
+        }
+        let t: crate::omarchy::ImportedTheme = parse(&f, &read(&f)?)?;
+        crate::omarchy::validate_imported(&t).map_err(err)?;
+        out.insert(format!("{}{stem}", crate::omarchy::IMPORTED_PREFIX), t);
+    }
+    Ok(out)
 }
 
 /// Where a page comes from for a device.
@@ -471,7 +510,8 @@ pub fn load_dir(dir: &Path) -> Result<Config, ConfigError> {
             }
         }
     }
-    let cfg = Config { global, profiles, device_profiles };
+    let themes = load_themes(&dir.join("themes"))?;
+    let cfg = Config { global, profiles, device_profiles, themes };
     crate::validate::validate_config(&cfg).map_err(|msg| ConfigError { file: gfile, line: None, msg })?;
     Ok(cfg)
 }

@@ -257,6 +257,10 @@ fn handle_text(st: &Arc<AppState>, sess: &Arc<Session>, text: &str) {
         ClientMsg::AsDevice { name } if sess.pc_editor => view_as(st, sess, name),
         ClientMsg::AsDevice { .. } => tracing::warn!("device {}: as_device ignored", sess.device.0),
         ClientMsg::LyricsSub { on } => crate::lyrics::subscribe(st, sess, on),
+        ClientMsg::ThemeImport { url } => {
+            crate::omarchy::start(st, sess, &url);
+        }
+        ClientMsg::ThemeDelete { name } => crate::omarchy::delete(st, sess, &name),
         ClientMsg::Ping => {}
         ClientMsg::NotifyState { .. } => tracing::debug!("device {}: notify_state ignored on a deck session", sess.device.0),
         ClientMsg::Viewport { .. } if sess.pc_editor => {}
