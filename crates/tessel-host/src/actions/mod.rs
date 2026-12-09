@@ -58,12 +58,18 @@ pub trait Backend: Send + Sync {
     fn power(&self, c: PowerCmd) -> anyhow::Result<()>;
     /// True if the foreground window belongs to an elevated process we cannot inject input into.
     fn foreground_elevated(&self) -> bool;
+    /// End the process that owns the foreground window; returns its image name.
+    fn kill_foreground(&self) -> anyhow::Result<String> {
+        anyhow::bail!("closing the app in front is not supported here")
+    }
 }
 
 /// Where navigation actions inside a `multi` go. The WS session implements this by navigating
 /// that device; tests record the commands.
 pub trait NavSink: Send {
     fn nav(&mut self, cmd: NavCmd) -> std::result::Result<(), String>;
+    /// A short success note for the device that pressed (e.g. "Closed chrome.exe").
+    fn notice(&mut self, _text: String) {}
 }
 
 /// Serialises input emission across devices. Held only around one atomic input step (a hotkey
@@ -151,6 +157,11 @@ pub fn run_action_gated<'a>(
                 Ok(())
             }
             Action::Timer { .. } => Ok(()), // timers are a client-side widget; nothing for the host to do
+            Action::KillActive => {
+                let name = backend.kill_foreground().map_err(failed)?;
+                nav.notice(format!("Closed {name}"));
+                Ok(())
+            }
             Action::Folder(_) | Action::Back | Action::Profile(_) | Action::OpenScreen(_) => {
                 match crate::ws::action_nav(a) {
                     Some(Ok(cmd)) => nav.nav(cmd).map_err(ActionError::Failed),
@@ -206,7 +217,19 @@ impl Backend for RealBackend {
     fn foreground_elevated(&self) -> bool {
         system::foreground_elevated()
     }
+    fn kill_foreground(&self) -> anyhow::Result<String> {
+        let (pid, name) = system::foreground_process().ok_or_else(|| anyhow::anyhow!("no app is in front"))?;
+        if SHELL.iter().any(|s| s.eq_ignore_ascii_case(&name)) {
+            anyhow::bail!("the desktop is in front, not an app");
+        }
+        crate::procs::kill(pid, &name).map_err(|e| anyhow::anyhow!("couldn't close {name}: {e}"))?;
+        Ok(name)
+    }
 }
+
+/// Windows shell processes that own the desktop and taskbar: "close the app in front" never
+/// ends them (that would take the taskbar down, not close an app).
+const SHELL: [&str; 4] = ["explorer.exe", "ShellExperienceHost.exe", "StartMenuExperienceHost.exe", "SearchHost.exe"];
 
 #[cfg(any(test, feature = "test-util"))]
 pub use recording::{Call, RecordingBackend};
@@ -226,6 +249,7 @@ mod recording {
         OpenUrl(String),
         Media(MediaCmd),
         Power(PowerCmd),
+        KillForeground,
     }
 
     /// Records every call instead of touching the OS.
@@ -272,6 +296,10 @@ mod recording {
         }
         fn foreground_elevated(&self) -> bool {
             self.elevated.load(Ordering::SeqCst)
+        }
+        fn kill_foreground(&self) -> anyhow::Result<String> {
+            self.rec(Call::KillForeground);
+            Ok("notepad.exe".into())
         }
     }
 }

@@ -258,6 +258,7 @@ mod tests {
                         WidgetKind::Gauge { .. } => "gauge",
                         WidgetKind::Timer { .. } => "timer",
                         WidgetKind::Lyrics { .. } => "lyrics",
+                        WidgetKind::LifeWeeks { .. } => "life_weeks",
                     });
                 }
             }

@@ -8,6 +8,7 @@
   import DotTimer from '../widgets/DotTimer.svelte';
   import FlipClock from '../widgets/FlipClock.svelte';
   import Gauge from '../widgets/Gauge.svelte';
+  import LifeWeeks from '../widgets/LifeWeeks.svelte';
   import Lyrics from '../widgets/Lyrics.svelte';
   import NowPlaying from '../widgets/NowPlaying.svelte';
   import Visualizer from '../widgets/Visualizer.svelte';
@@ -72,6 +73,8 @@
   <DotTimer id={tile.id} minutes={widget.minutes} mode={widget.mode} chips={deck} {activeSub} />
 {:else if widget.kind === 'lyrics'}
   <Lyrics {deck} />
+{:else if widget.kind === 'life_weeks'}
+  <LifeWeeks birth={widget.birth} years={widget.years} />
 {/if}
 
 <style>

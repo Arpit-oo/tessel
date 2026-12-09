@@ -23,6 +23,7 @@
   const KIND_ICON: Record<ActionKind, IconNode> = {
     none: ui.Ban, hotkey: ui.Keyboard, text: ui.Type, launch: ui.Rocket, url: ui.Link, media: ui.Play, power: ui.Power,
     folder: ui.FolderOpen, back: ui.CornerUpLeft, profile: ui.LayoutGrid, open_screen: ui.Bot, lyrics: ui.MicVocal, timer: ui.Timer,
+    kill_active: ui.X, processes: ui.Cpu,
     multi: ui.ListOrdered, other: ui.Sparkles,
   };
   const kinds = $derived(['none', ...kindsFor(trigger)] as (EditableKind | 'none')[]);
@@ -116,11 +117,15 @@
           value={value.minutes}
           oninput={(e) => patch({ minutes: Math.round(Number(field(e))) })}
         />
+      {:else if value.kind === 'kill_active'}
+        <p class="note"><Icon node={ui.Info} size={16} /> Ends the app in front on your PC, like End task. Unsaved work in it is lost. Windows system processes and the desktop are never closed.</p>
+      {:else if value.kind === 'processes'}
+        <p class="note"><Icon node={ui.Info} size={16} /> Opens the task list on this screen: the busiest apps with End task on each (hold to end).</p>
       {:else if value.kind === 'multi' || value.kind === 'other'}
         <p class="note"><Icon node={ui.Info} size={16} /> Set in the config file. It stays as it is unless you pick another action.</p>
         <pre class="mono raw">{JSON.stringify(actionToToml(value), null, 2)}</pre>
       {/if}
-      {#if error && (touched || value.kind === 'power')}<p class="err" role="alert">{error}</p>{/if}
+      {#if error && (touched || value.kind === 'power' || value.kind === 'kill_active')}<p class="err" role="alert">{error}</p>{/if}
     </div>
   {/if}
 </div>

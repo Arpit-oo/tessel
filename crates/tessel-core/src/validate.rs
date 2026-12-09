@@ -16,7 +16,7 @@ fn name(t: &Tile) -> String {
 
 fn dangerous(a: &Action) -> bool {
     match a {
-        Action::Power(PowerCmd::Restart | PowerCmd::Shutdown) => true,
+        Action::Power(PowerCmd::Restart | PowerCmd::Shutdown) | Action::KillActive => true,
         Action::Multi(steps) => steps.iter().any(|s| dangerous(&s.action)),
         _ => false,
     }
@@ -101,6 +101,16 @@ fn validate_ids<'a>(tiles: &'a [Tile], seen: &mut HashSet<&'a str>) -> Result<()
 
 pub fn validate_profile(p: &Profile) -> Result<(), String> {
     validate_ids(&p.tiles, &mut HashSet::new())?;
+    for t in &p.tiles {
+        if let Some(crate::config::WidgetKind::LifeWeeks { birth, years }) = &t.widget {
+            if !crate::config::valid_birth(birth) {
+                return Err(format!("life_weeks birth \"{birth}\" must be a date like 2000-01-31"));
+            }
+            if !(1..=130).contains(years) {
+                return Err(format!("life_weeks years must be between 1 and 130 (got {years})"));
+            }
+        }
+    }
     validate_tiles(p.grid, &p.tiles)?;
     if let Some(port) = &p.portrait {
         validate_portrait(&p.tiles, port)?;

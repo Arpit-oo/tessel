@@ -65,7 +65,9 @@ export type WidgetKind =
   | { kind: 'gauge'; metric: 'cpu' | 'ram' | 'gpu' | 'gpu_temp' | 'net' }
   | { kind: 'timer'; minutes: number; mode: TimerMode }
   /** Synced lyrics of what's playing (Bountiful Lyrics, in this device's lyrics look). */
-  | { kind: 'lyrics' };
+  | { kind: 'lyrics' }
+  /** "Your life in weeks" from `birth` (YYYY-MM-DD) over a `years`-long life. */
+  | { kind: 'life_weeks'; birth: string; years: number };
 export type ClockStyle = 'dot_matrix' | 'flip';
 export type VisStyle = 'bars' | 'mirror' | 'radial' | 'wave' | 'ring' | 'led' | 'peaks' | 'orb' | 'particles' | 'terrain';
 /** Visualizer colours: the theme accent, a hue sweep across the bands, or the album art's palette. */

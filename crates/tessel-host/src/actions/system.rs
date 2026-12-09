@@ -86,6 +86,29 @@ fn process_elevated(process: HANDLE) -> anyhow::Result<bool> {
     r
 }
 
+/// PID and image name (`chrome.exe`) of the process that owns the foreground window.
+pub(super) fn foreground_process() -> Option<(u32, String)> {
+    use windows::Win32::System::Threading::{QueryFullProcessImageNameW, PROCESS_NAME_WIN32};
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        return None;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: a handle we open and close here; the buffer outlives the call.
+    let proc = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    let r = unsafe { QueryFullProcessImageNameW(proc, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len) };
+    let _ = unsafe { CloseHandle(proc) };
+    r.ok()?;
+    let path = String::from_utf16_lossy(&buf[..len as usize]);
+    Some((pid, path.rsplit(['\\', '/']).next().unwrap_or(&path).to_string()))
+}
+
 /// True if the foreground window's process is elevated and we are not, so SendInput would be
 /// dropped by UIPI. Unknown cases (no foreground window, can't open the process) count as false.
 pub(super) fn foreground_elevated() -> bool {

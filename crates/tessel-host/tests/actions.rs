@@ -394,3 +394,33 @@ async fn host_shutdown_aborts_in_flight_actions() {
     let ups = b.calls().iter().filter(|c| matches!(c, Call::KeyUp(_))).count();
     assert_eq!(downs, ups, "every pressed key released");
 }
+
+#[derive(Default)]
+struct NoticeNav(Vec<String>);
+impl NavSink for NoticeNav {
+    fn nav(&mut self, _cmd: NavCmd) -> Result<(), String> {
+        Ok(())
+    }
+    fn notice(&mut self, text: String) {
+        self.0.push(text);
+    }
+}
+
+#[tokio::test]
+async fn kill_active_closes_the_foreground_app_and_says_which() {
+    let b = RecordingBackend::new();
+    let mut nav = NoticeNav::default();
+    run_action(&b, &Action::KillActive, &mut nav).await.unwrap();
+    assert_eq!(b.calls(), vec![Call::KillForeground]);
+    assert_eq!(nav.0, vec!["Closed notepad.exe".to_string()]);
+}
+
+#[test]
+fn kill_active_reads_from_toml() {
+    #[derive(serde::Deserialize)]
+    struct T {
+        a: Action,
+    }
+    let t: T = toml::from_str("a = \"kill_active\"").unwrap();
+    assert_eq!(t.a, Action::KillActive);
+}

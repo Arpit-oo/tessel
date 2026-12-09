@@ -427,3 +427,29 @@ fn schema_lists_every_visualizer_style_and_color() {
     }
     assert!(s.contains("\"caps\""));
 }
+
+#[test]
+fn kill_active_must_be_held() {
+    let e = load_err("[[tile]]\npos=[0,0]\nlabel=\"Close\"\non.tap = \"kill_active\"\n");
+    assert!(e.msg.contains("hold"), "{}", e.msg);
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "", &[("p", &profile("[[tile]]\npos=[0,0]\nlabel=\"Close\"\non.hold = \"kill_active\"\n"))]);
+    assert_eq!(load_dir(d.path()).unwrap().profiles["p"].tiles[0].on.hold, Some(Action::KillActive));
+}
+
+#[test]
+fn life_weeks_widget_parses_and_checks_the_birth_date() {
+    use tessel_core::config::WidgetKind;
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "", &[("p", &profile("[[tile]]\npos=[0,0]\nwidget = { kind = \"life_weeks\", birth = \"2000-02-29\" }\n"))]);
+    assert_eq!(
+        load_dir(d.path()).unwrap().profiles["p"].tiles[0].widget,
+        Some(WidgetKind::LifeWeeks { birth: "2000-02-29".into(), years: 90 })
+    );
+    for bad in ["2001-02-29", "2000-13-01", "20000101", "2000-1-01"] {
+        let e = load_err(&format!("[[tile]]\npos=[0,0]\nwidget = {{ kind = \"life_weeks\", birth = \"{bad}\" }}\n"));
+        assert!(e.msg.contains("birth"), "{bad}: {}", e.msg);
+    }
+    let e = load_err("[[tile]]\npos=[0,0]\nwidget = { kind = \"life_weeks\", birth = \"2000-01-01\", years = 0 }\n");
+    assert!(e.msg.contains("years"), "{}", e.msg);
+}

@@ -31,6 +31,10 @@ export type ActionDraft =
   /** The lyrics screen (`{ open_screen = "lyrics" }` in the file). */
   | { kind: 'lyrics' }
   | { kind: 'timer'; minutes: number }
+  /** Close the app in front on the PC (`"kill_active"`; Hold only). */
+  | { kind: 'kill_active' }
+  /** The task list on this device (`{ open_screen = "processes" }`): end any app from the deck. */
+  | { kind: 'processes' }
   /** Shown, not edited (a sequence of steps): sent back exactly as it came. */
   | { kind: 'multi'; raw: unknown }
   /** A shape this editor doesn't know: kept as it was. */
@@ -42,6 +46,7 @@ export type EditableKind = Exclude<ActionKind, 'none' | 'multi' | 'other'>;
 
 const EDITABLE: readonly EditableKind[] = [
   'hotkey', 'text', 'launch', 'url', 'media', 'power', 'profile', 'folder', 'back', 'open_screen', 'lyrics', 'timer',
+  'kill_active', 'processes',
 ];
 
 /** Action kinds a trigger can take (power is narrowed by `powerChoices`). */
@@ -70,6 +75,8 @@ export function blankAction(kind: EditableKind | 'none', _t: Trigger): ActionDra
     case 'open_screen': return { kind, screen: 'agents' };
     case 'lyrics': return { kind };
     case 'timer': return { kind, minutes: 5 };
+    case 'kill_active': return { kind };
+    case 'processes': return { kind };
     default: return { kind: 'none' };
   }
 }
@@ -81,6 +88,7 @@ const str = (v: unknown) => (typeof v === 'string' ? v : null);
 export function actionFromToml(v: unknown): ActionDraft {
   if (v == null) return { kind: 'none' };
   if (v === 'back') return { kind: 'back' };
+  if (v === 'kill_active') return { kind: 'kill_active' };
   if (!isObj(v) || Object.keys(v).length !== 1) return { kind: 'other', raw: v };
   const [k, x] = Object.entries(v)[0];
   switch (k) {
@@ -91,6 +99,7 @@ export function actionFromToml(v: unknown): ActionDraft {
     case 'profile': if (str(x) != null) return { kind: 'profile', key: x as string }; break;
     case 'open_screen':
       if (x === 'lyrics') return { kind: 'lyrics' };
+      if (x === 'processes') return { kind: 'processes' };
       if (str(x) != null) return { kind: 'open_screen', screen: x as string };
       break;
     case 'media':
@@ -133,6 +142,8 @@ export function actionToToml(a: ActionDraft): unknown {
     case 'open_screen': return { open_screen: a.screen };
     case 'lyrics': return { open_screen: 'lyrics' };
     case 'timer': return { timer: { minutes: a.minutes } };
+    case 'kill_active': return 'kill_active';
+    case 'processes': return { open_screen: 'processes' };
     case 'multi':
     case 'other': return a.raw;
   }
@@ -200,6 +211,7 @@ export function actionError(t: Trigger, a: ActionDraft): string | null {
     case 'folder': return a.id.trim() === '' ? 'Enter the folder id.' : null;
     case 'profile': return a.key === '' ? 'Pick a page.' : null;
     case 'timer': return Number.isInteger(a.minutes) && a.minutes >= 1 ? null : 'A timer needs at least 1 minute.';
+    case 'kill_active': return t !== 'hold' ? 'Close app only works on Hold, so a stray tap never ends your work.' : null;
     default: return null;
   }
 }
@@ -324,6 +336,7 @@ export const WIDGET_DEFAULTS: Record<WidgetName, WidgetKind> = {
   gauge: { kind: 'gauge', metric: 'cpu' },
   timer: { kind: 'timer', minutes: 25, mode: 'countdown' },
   lyrics: { kind: 'lyrics' },
+  life_weeks: { kind: 'life_weeks', birth: '2000-01-01', years: 90 },
 };
 
 const PREFERRED_SPAN: Record<WidgetName, Cell> = {
@@ -334,6 +347,7 @@ const PREFERRED_SPAN: Record<WidgetName, Cell> = {
   gauge: [1, 1],
   timer: [1, 1],
   lyrics: [2, 2],
+  life_weeks: [2, 2],
 };
 
 /** Span for a new widget at `pos`: its natural size if free, else one cell. */
@@ -360,6 +374,8 @@ export const ACTION_LABEL: Record<ActionKind, string> = {
   open_screen: 'Open screen',
   lyrics: 'Show lyrics',
   timer: 'Timer',
+  kill_active: 'Close app in front',
+  processes: 'Task list',
   multi: 'Sequence',
   other: 'Custom',
 };

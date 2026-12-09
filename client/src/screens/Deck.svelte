@@ -68,6 +68,14 @@
       onprocesses(t, t.widget.metric);
       return;
     }
+    // A "Task list" card opens the Processes sheet here; nothing goes to the host.
+    const own = t?.on?.[e.kind] as { open_screen?: unknown } | undefined;
+    if (t && own?.open_screen === 'processes') {
+      buzz('press');
+      flashes[e.tile] = (flashes[e.tile] ?? 0) + 1;
+      onprocesses(t, 'cpu');
+      return;
+    }
     if (e.kind === 'tap' && t?.widget?.kind === 'lyrics' && !t.has.tap) {
       buzz('press');
       flashes[e.tile] = (flashes[e.tile] ?? 0) + 1;
