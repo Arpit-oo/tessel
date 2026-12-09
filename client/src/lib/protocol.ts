@@ -217,6 +217,8 @@ export interface EditResult { ok: boolean; msg?: string; rev?: number; can_undo:
 export type NavCmd =
   | 'back'
   | 'toggle_lock'
+  /** This device's start profile, top level, deck screen. */
+  | 'home'
   | { folder: string }
   | { profile: string }
   | { open_screen: Screen };

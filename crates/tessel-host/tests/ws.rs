@@ -359,3 +359,17 @@ async fn lyrics_screen_and_look_in_snapshot() {
     let s = expect_snapshot_where(&mut ws, |s| s["lyrics"]["style"] == "chat").await;
     assert_eq!(s["lyrics"]["font"], "jakarta");
 }
+
+#[tokio::test]
+async fn home_returns_to_start_profile_and_deck() {
+    let (_d, h) = host().await;
+    let mut ws = connect(&h, "a").await;
+    expect(&mut ws, "snapshot", 3).await;
+    say(&mut ws, json!({"t":"nav","cmd":{"profile":"media"}})).await;
+    expect_snapshot_where(&mut ws, |s| s["profile"] == "media").await;
+    say(&mut ws, json!({"t":"nav","cmd":{"open_screen":"agents"}})).await;
+    expect_snapshot_where(&mut ws, |s| s["screen"] == "agents").await;
+    say(&mut ws, json!({"t":"nav","cmd":"home"})).await;
+    let s = expect_snapshot_where(&mut ws, |s| s["profile"] == "home" && s["screen"] == "deck").await;
+    assert!(s["path"].as_array().unwrap().is_empty());
+}

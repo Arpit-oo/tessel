@@ -244,6 +244,12 @@ impl Capture for CpalCapture {
     }
 }
 
+/// Whether a stream error means the stream stopped (reopen) rather than a passing glitch.
+fn is_fatal(kind: cpal::ErrorKind) -> bool {
+    use cpal::ErrorKind::*;
+    !matches!(kind, Xrun | RealtimeDenied | DeviceChanged)
+}
+
 fn build_stream(ring: &Ring) -> anyhow::Result<cpal::Stream> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::SampleFormat;
@@ -251,9 +257,18 @@ fn build_stream(ring: &Ring) -> anyhow::Result<cpal::Stream> {
     let device = host.default_output_device().ok_or_else(|| anyhow::anyhow!("no default output device"))?;
     let cfg = device.default_output_config()?;
     let (channels, rate) = (cfg.channels() as usize, cfg.sample_rate());
-    // Errors only flag the ring; the host logs once, reopens, and backs off.
+    // Fatal errors flag the ring; the host logs, reopens, and backs off. cpal also reports
+    // glitches and notices through this callback (buffer xruns, a refused real-time priority,
+    // a followed default-device change): the stream keeps running, so those must not reopen it.
     let flag = ring.clone();
-    let err = move |_: cpal::Error| flag.set_error();
+    let err = move |e: cpal::Error| {
+        if is_fatal(e.kind()) {
+            tracing::warn!("visualizer: audio stream error: {e}");
+            flag.set_error();
+        } else {
+            tracing::debug!("visualizer: audio stream notice: {e}");
+        }
+    };
     let ring = ring.clone();
     // An input stream on an output device is WASAPI loopback.
     let stream = match cfg.sample_format() {
@@ -297,6 +312,13 @@ mod tests {
         assert_eq!(argmax(&b), 26, "{b:?}");
         assert!(b[26] > 0.9, "full-scale sine should be near the top: {}", b[26]);
         assert!(b[10] < 0.2 && b[40] < 0.2, "far bands stay low");
+    }
+
+    #[test]
+    fn only_stream_stopping_errors_are_fatal() {
+        use cpal::ErrorKind::*;
+        assert!(!is_fatal(Xrun) && !is_fatal(RealtimeDenied) && !is_fatal(DeviceChanged));
+        assert!(is_fatal(DeviceNotAvailable) && is_fatal(StreamInvalidated) && is_fatal(BackendError));
     }
 
     #[test]
