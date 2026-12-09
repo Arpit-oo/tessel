@@ -593,3 +593,74 @@ preset = "moss"
     // A device without its own tables overrides nothing.
     assert!(snap(&c, "Other", "p").overrides.theme.is_empty());
 }
+
+/// The four looks from the owner's references: each loads by name, uses its card style and
+/// wallpaper, and keeps text and muted text at >= 4.5:1 where they're drawn.
+#[test]
+fn reference_looks_load_and_resolve() {
+    let want = [
+        ("ink", TileStyleKind::Ink, LiveKind::Sparkle),
+        ("candy", TileStyleKind::Candy, LiveKind::Aurora),
+        ("arcade", TileStyleKind::Glow, LiveKind::Aurora),
+        ("blob", TileStyleKind::Ink, LiveKind::Drip),
+    ];
+    for (name, style, live) in want {
+        assert!(PRESETS.contains(&name), "{name}");
+        let c = load(&[("tessel.toml", &format!("[theme]\npreset = \"{name}\"\n")), ("profiles/p.toml", &page(""))])
+            .unwrap_or_else(|e| panic!("{name}: {}", e.msg));
+        let s = snap(&c, "", "p");
+        assert_eq!(s.theme.tile_style, style, "{name}");
+        let w = preset_wallpaper(name).unwrap();
+        if w.kind == Some(WallKind::Live) {
+            assert_eq!(w.live, Some(live), "{name}");
+        }
+    }
+}
+
+#[test]
+fn reference_looks_text_contrast() {
+    // Where the deck's own text (top bar, page names) sits on bare wallpaper.
+    let backdrops: [(&str, Vec<String>); 4] = [
+        ("ink", vec![preset_wallpaper("ink").unwrap().color.unwrap()]),
+        ("candy", preset_wallpaper("candy").unwrap().gradient.unwrap()),
+        ("arcade", preset_wallpaper("arcade").unwrap().gradient.unwrap()),
+        // Blob's top bar sits on the cream band the drips hang from (the first gradient stop).
+        ("blob", vec![preset_wallpaper("blob").unwrap().gradient.unwrap()[0].clone()]),
+    ];
+    for (name, bgs) in backdrops {
+        let t = resolve_theme(&ThemeLayer { preset: Some(name.into()), ..Default::default() }, None);
+        for bg in &bgs {
+            let muted = flatten(&t.muted, bg);
+            for c in [&t.text, &muted] {
+                assert!(contrast(c, bg) >= 4.5, "{name}: {c} on {bg}: {:.2}", contrast(c, bg));
+            }
+        }
+    }
+}
+
+/// `#rrggbb` or `#rrggbbaa` composited over an opaque `bg`.
+fn flatten(c: &str, bg: &str) -> String {
+    if c.len() == 7 {
+        return c.into();
+    }
+    let a = u8::from_str_radix(&c[7..9], 16).unwrap() as f64 / 255.0;
+    let ch = |s: &str, i: usize| u8::from_str_radix(&s[i..i + 2], 16).unwrap() as f64;
+    let mix = |i: usize| (ch(bg, i) + (ch(c, i) - ch(bg, i)) * a).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", mix(1), mix(3), mix(5))
+}
+
+#[test]
+fn new_card_styles_and_live_kinds_parse() {
+    for (s, k) in [("ink", TileStyleKind::Ink), ("candy", TileStyleKind::Candy), ("glow", TileStyleKind::Glow)] {
+        let l: ThemeLayer = toml::from_str(&format!("tile_style = \"{s}\"")).unwrap();
+        assert_eq!(l.tile_style, Some(k));
+    }
+    for (s, k) in [("drip", LiveKind::Drip), ("sparkle", LiveKind::Sparkle)] {
+        let l: WallpaperLayer = toml::from_str(&format!("kind = \"live\"\nlive = \"{s}\"")).unwrap();
+        assert_eq!(l.live, Some(k));
+    }
+    let g = global_json_schema();
+    for k in ["ink", "candy", "arcade", "blob", "glow", "drip", "sparkle"] {
+        assert!(g.contains(k), "schema lacks {k}");
+    }
+}

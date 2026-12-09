@@ -4,15 +4,18 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Built-in preset names, in display order.
-pub const PRESETS: [&str; 6] = ["ember", "midnight", "synth", "paper", "moss", "mono"];
+pub const PRESETS: [&str; 10] = ["ember", "midnight", "synth", "paper", "moss", "mono", "ink", "candy", "arcade", "blob"];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AccentFrom { #[default] Manual, Wallpaper, AlbumArt }
 
+/// How cards are drawn. `ink`: a flat fill with a thick outline and a hard offset shadow in the
+/// text colour (a sticker). `candy`: solid blocks cycling through four pastel colours, each with
+/// its own readable ink. `glow`: a solid fill tinted by the accent with a soft accent glow.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum TileStyleKind { #[default] Glass, Solid, Outline, Minimal }
+pub enum TileStyleKind { #[default] Glass, Solid, Outline, Minimal, Ink, Candy, Glow }
 
 /// One scope's `[theme]` table. Every key is optional: the layer is "its preset's values, then
 /// its explicit keys".
@@ -20,8 +23,8 @@ pub enum TileStyleKind { #[default] Glass, Solid, Outline, Minimal }
 #[serde(deny_unknown_fields)]
 pub struct ThemeLayer {
     /// Starting point; explicit keys in the same table override it.
-    /// One of: ember, midnight, synth, paper, moss, mono.
-    #[schemars(regex(pattern = r"^(ember|midnight|synth|paper|moss|mono)$"))]
+    /// One of: ember, midnight, synth, paper, moss, mono, ink, candy, arcade, blob.
+    #[schemars(regex(pattern = r"^(ember|midnight|synth|paper|moss|mono|ink|candy|arcade|blob)$"))]
     pub preset: Option<String>,
     pub accent: Option<String>,
     pub accent_from: Option<AccentFrom>,
@@ -119,6 +122,16 @@ pub fn preset(name: &str) -> Option<ThemeLayer> {
         "paper" => layer(["#1f3a5f", "#1c2333", "#4a5263"], 10, 12, "DM Sans", Solid, 0.92, 0),
         "moss" => layer(["#6fcf8a", "#eef5ec", "#eef5ec94"], 20, 12, "Plus Jakarta Sans", Glass, 0.5, 24),
         "mono" => layer(["#e8e8e8", "#f0f0f0", "#f0f0f08a"], 6, 8, "JetBrains Mono", Outline, 0.0, 0),
+        // Black ink on cream paper, sticker cards. Text ~16:1, muted ~7:1 on #f4efe4.
+        "ink" => layer(["#111111", "#111111", "#55504a"], 26, 14, "Space Grotesk", Ink, 0.6, 0),
+        // Pastel blocks on pink. Cards pick their own ink (client lib/theme.ts CANDY); this text
+        // is for the wallpaper: ~11:1, muted ~5.9:1 on the darkest pink stop.
+        "candy" => layer(["#1b6f64", "#22101a", "#6a3a50"], 28, 14, "Plus Jakarta Sans", Candy, 1.0, 0),
+        // Wine-dark gaming dashboard, red-coral glow. Text >= 12:1, muted >= 5.5:1 on every stop.
+        "arcade" => layer(["#ff4d5e", "#fff1ec", "#fff1eca1"], 22, 12, "DM Sans", Glow, 0.9, 0),
+        // Cream sticker cards on navy under cream drips. Navy text: the top bar sits on the
+        // drips' cream band (~14.7:1, muted ~7.3:1), the rest on cream cards.
+        "blob" => layer(["#f8b48a", "#1d1b3a", "#4e4b6e"], 24, 14, "DM Sans", Ink, 1.0, 0),
         _ => return None,
     })
 }
@@ -147,6 +160,10 @@ pub fn preset_wallpaper(name: &str) -> Option<WallpaperLayer> {
         "paper" => wall(Color, None, Some("#f2ede3"), &[], 0.0),
         "moss" => wall(Gradient, None, Some("#0b1a12"), &["#07130d", "#14301f", "#2a5a3c"], 0.25),
         "mono" => wall(Color, None, Some("#0e0e0e"), &[], 0.0),
+        "ink" => wall(Live, Some(LiveKind::Sparkle), Some("#f4efe4"), &["#111111"], 0.0),
+        "candy" => wall(Gradient, None, Some("#f6d0e0"), &["#fbe3ee", "#f6d0e0", "#f2c6da"], 0.0),
+        "arcade" => wall(Gradient, None, Some("#24080c"), &["#24080c", "#3b0f16", "#5c1621"], 0.1),
+        "blob" => wall(Live, Some(LiveKind::Drip), Some("#1d1b3a"), &["#f6f1e7"], 0.0),
         _ => return None,
     })
 }
