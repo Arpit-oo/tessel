@@ -99,6 +99,14 @@ pub enum Action {
     Profile(String),
     OpenScreen(String),
     Timer { minutes: u32 },
+    /// Bring an app's window to the front (`{ focus = { app = "Code.exe", path = "C:/.../Code.exe" } }`),
+    /// matched by its process image name. If it isn't running, `path` (when given) is opened and
+    /// the action fails, so a `multi` never sends its keys into whatever else is in front.
+    Focus {
+        app: String,
+        #[serde(default)]
+        path: Option<String>,
+    },
     /// Close the app in front on the PC (`"kill_active"`): ends the foreground window's
     /// process. Refuses protected Windows processes, Tessel itself and the desktop shell.
     KillActive,

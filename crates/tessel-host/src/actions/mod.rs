@@ -62,6 +62,10 @@ pub trait Backend: Send + Sync {
     fn kill_foreground(&self) -> anyhow::Result<String> {
         anyhow::bail!("closing the app in front is not supported here")
     }
+    /// Bring a window of the process named `app` to the front; false if none is open.
+    fn focus_app(&self, _app: &str) -> anyhow::Result<bool> {
+        anyhow::bail!("bringing an app to the front is not supported here")
+    }
 }
 
 /// Where navigation actions inside a `multi` go. The WS session implements this by navigating
@@ -157,6 +161,21 @@ pub fn run_action_gated<'a>(
                 Ok(())
             }
             Action::Timer { .. } => Ok(()), // timers are a client-side widget; nothing for the host to do
+            Action::Focus { app, path } => {
+                if backend.focus_app(app).map_err(failed)? {
+                    // Let the window take focus before a following step sends keys.
+                    tokio::time::sleep(FOCUS_SETTLE).await;
+                    return Ok(());
+                }
+                let shown = friendly_app_name(app);
+                match path {
+                    Some(p) => {
+                        backend.launch(p, &[]).map_err(failed)?;
+                        Err(ActionError::Failed(format!("{shown} wasn't open, so it's opening now. Tap again once it's up.")))
+                    }
+                    None => Err(ActionError::Failed(format!("{shown} isn't open on the PC."))),
+                }
+            }
             Action::KillActive => {
                 let name = backend.kill_foreground().map_err(failed)?;
                 nav.notice(format!("Closed {name}"));
@@ -172,6 +191,17 @@ pub fn run_action_gated<'a>(
         }
     })
 }
+
+/// The name people know an app by: `Code.exe` → "VS Code", else the image name without `.exe`.
+fn friendly_app_name(app: &str) -> &str {
+    if app.eq_ignore_ascii_case("code.exe") {
+        return "VS Code";
+    }
+    app.strip_suffix(".exe").or_else(|| app.strip_suffix(".EXE")).unwrap_or(app)
+}
+
+/// Pause after bringing a window forward, before the next step's keys go out.
+pub const FOCUS_SETTLE: Duration = Duration::from_millis(150);
 
 /// The real Windows backend.
 pub struct RealBackend {
@@ -225,6 +255,9 @@ impl Backend for RealBackend {
         crate::procs::kill(pid, &name).map_err(|e| anyhow::anyhow!("couldn't close {name}: {e}"))?;
         Ok(name)
     }
+    fn focus_app(&self, app: &str) -> anyhow::Result<bool> {
+        Ok(system::focus_app(app))
+    }
 }
 
 /// Windows shell processes that own the desktop and taskbar: "close the app in front" never
@@ -250,6 +283,7 @@ mod recording {
         Media(MediaCmd),
         Power(PowerCmd),
         KillForeground,
+        Focus(String),
     }
 
     /// Records every call instead of touching the OS.
@@ -257,6 +291,8 @@ mod recording {
     pub struct RecordingBackend {
         calls: Mutex<Vec<Call>>,
         elevated: AtomicBool,
+        /// Process names `focus_app` finds open.
+        open_apps: Mutex<Vec<String>>,
     }
 
     impl RecordingBackend {
@@ -265,6 +301,9 @@ mod recording {
         }
         pub fn calls(&self) -> Vec<Call> {
             self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        }
+        pub fn set_open(&self, app: &str) {
+            self.open_apps.lock().unwrap_or_else(|e| e.into_inner()).push(app.to_ascii_lowercase());
         }
         pub fn set_elevated(&self, v: bool) {
             self.elevated.store(v, Ordering::SeqCst);
@@ -300,6 +339,10 @@ mod recording {
         fn kill_foreground(&self) -> anyhow::Result<String> {
             self.rec(Call::KillForeground);
             Ok("notepad.exe".into())
+        }
+        fn focus_app(&self, app: &str) -> anyhow::Result<bool> {
+            self.rec(Call::Focus(app.into()));
+            Ok(self.open_apps.lock().unwrap_or_else(|e| e.into_inner()).contains(&app.to_ascii_lowercase()))
         }
     }
 }

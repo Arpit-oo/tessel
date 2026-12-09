@@ -603,6 +603,7 @@ fn reference_looks_load_and_resolve() {
         ("candy", TileStyleKind::Candy, LiveKind::Aurora),
         ("arcade", TileStyleKind::Glow, LiveKind::Aurora),
         ("blob", TileStyleKind::Ink, LiveKind::Drip),
+        ("grimoire", TileStyleKind::Glow, LiveKind::Sparkle),
     ];
     for (name, style, live) in want {
         assert!(PRESETS.contains(&name), "{name}");
@@ -620,7 +621,8 @@ fn reference_looks_load_and_resolve() {
 #[test]
 fn reference_looks_text_contrast() {
     // Where the deck's own text (top bar, page names) sits on bare wallpaper.
-    let backdrops: [(&str, Vec<String>); 4] = [
+    let backdrops: [(&str, Vec<String>); 5] = [
+        ("grimoire", vec![preset_wallpaper("grimoire").unwrap().color.unwrap()]),
         ("ink", vec![preset_wallpaper("ink").unwrap().color.unwrap()]),
         ("candy", preset_wallpaper("candy").unwrap().gradient.unwrap()),
         ("arcade", preset_wallpaper("arcade").unwrap().gradient.unwrap()),

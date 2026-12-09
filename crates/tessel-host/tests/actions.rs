@@ -424,3 +424,56 @@ fn kill_active_reads_from_toml() {
     let t: T = toml::from_str("a = \"kill_active\"").unwrap();
     assert_eq!(t.a, Action::KillActive);
 }
+
+fn focus(app: &str, path: Option<&str>) -> Action {
+    Action::Focus { app: app.into(), path: path.map(Into::into) }
+}
+
+#[tokio::test]
+async fn focus_brings_an_open_app_forward_then_the_multi_sends_its_keys() {
+    let b = RecordingBackend::new();
+    b.set_open("code.exe");
+    let a = Action::Multi(vec![
+        Step { action: focus("Code.exe", Some("C:/vscode/Code.exe")), delay_ms: 0 },
+        Step { action: Action::Hotkey("ctrl+b".into()), delay_ms: 0 },
+    ]);
+    run_action(&b, &a, &mut Nav::default()).await.unwrap();
+    let calls = b.calls();
+    assert_eq!(calls[0], Call::Focus("Code.exe".into()));
+    assert!(calls.iter().any(|c| matches!(c, Call::KeyDown(_))), "keys go out after focus: {calls:?}");
+}
+
+#[tokio::test]
+async fn focus_on_a_closed_app_opens_it_and_sends_no_keys() {
+    let b = RecordingBackend::new();
+    let a = Action::Multi(vec![
+        Step { action: focus("Code.exe", Some("C:/vscode/Code.exe")), delay_ms: 0 },
+        Step { action: Action::Hotkey("ctrl+b".into()), delay_ms: 0 },
+    ]);
+    let err = run_action(&b, &a, &mut Nav::default()).await.unwrap_err().to_string();
+    assert!(err.contains("VS Code wasn't open"), "{err}");
+    assert_eq!(
+        b.calls(),
+        vec![Call::Focus("Code.exe".into()), Call::Launch("C:/vscode/Code.exe".into(), vec![])]
+    );
+}
+
+#[tokio::test]
+async fn focus_without_a_path_just_says_the_app_is_closed() {
+    let b = RecordingBackend::new();
+    let err = run_action(&b, &focus("Obsidian.exe", None), &mut Nav::default()).await.unwrap_err().to_string();
+    assert_eq!(err, "Obsidian isn't open on the PC.");
+    assert_eq!(b.calls(), vec![Call::Focus("Obsidian.exe".into())]);
+}
+
+#[test]
+fn focus_reads_from_toml() {
+    #[derive(serde::Deserialize)]
+    struct T {
+        a: Action,
+    }
+    let t: T = toml::from_str("a = { focus = { app = \"Code.exe\", path = \"C:/x/Code.exe\" } }").unwrap();
+    assert_eq!(t.a, focus("Code.exe", Some("C:/x/Code.exe")));
+    let t: T = toml::from_str("a = { focus = { app = \"Code.exe\" } }").unwrap();
+    assert_eq!(t.a, focus("Code.exe", None));
+}

@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Built-in preset names, in display order.
-pub const PRESETS: [&str; 12] = ["ember", "midnight", "synth", "paper", "moss", "mono", "ink", "candy", "arcade", "blob", "album", "vinyl"];
+pub const PRESETS: [&str; 13] = ["ember", "midnight", "synth", "paper", "moss", "mono", "ink", "candy", "arcade", "blob", "album", "vinyl", "grimoire"];
 
 /// Presets whose background is the playing song's cover and whose accent follows its colours
 /// (the manual accent is only the fallback while nothing plays).
@@ -27,10 +27,11 @@ pub enum TileStyleKind { #[default] Glass, Solid, Outline, Minimal, Ink, Candy, 
 #[serde(deny_unknown_fields)]
 pub struct ThemeLayer {
     /// Starting point; explicit keys in the same table override it.
-    /// One of: ember, midnight, synth, paper, moss, mono, ink, candy, arcade, blob; a bundled
+    /// One of: ember, midnight, synth, paper, moss, mono, ink, candy, arcade, blob, album, vinyl,
+    /// grimoire; a bundled
     /// Omarchy theme `omarchy-<slug>` (tokyo-night, nord, ...); or an imported Omarchy theme
     /// `imported-<slug>` (the file `themes/<slug>.toml` in the config dir).
-    #[schemars(regex(pattern = r"^(ember|midnight|synth|paper|moss|mono|ink|candy|arcade|blob|omarchy-(anduril-bluechip|catppuccin|catppuccin-latte|ethereal|everforest|flexoki-light|gruvbox|hackerman|jade-horse|kanagawa|last-horizon|lumon|lupine|matte-black|miasma|nord|retro-82|ristretto|rose-pine|solitude|starship|tokyo-night|vantablack|white)|imported-[a-z0-9]+(-[a-z0-9]+)*)$"))]
+    #[schemars(regex(pattern = r"^(ember|midnight|synth|paper|moss|mono|ink|candy|arcade|blob|album|vinyl|grimoire|omarchy-(anduril-bluechip|catppuccin|catppuccin-latte|ethereal|everforest|flexoki-light|gruvbox|hackerman|jade-horse|kanagawa|last-horizon|lumon|lupine|matte-black|miasma|nord|retro-82|ristretto|rose-pine|solitude|starship|tokyo-night|vantablack|white)|imported-[a-z0-9]+(-[a-z0-9]+)*)$"))]
     pub preset: Option<String>,
     pub accent: Option<String>,
     pub accent_from: Option<AccentFrom>,
@@ -147,6 +148,9 @@ pub fn preset(name: &str) -> Option<ThemeLayer> {
         "album" => layer(["#ffb86b", "#fbf7f2", "#fbf7f29e"], 24, 12, "Plus Jakarta Sans", Glass, 0.38, 28),
         // The cover's colours under film grain, warm sleeve-like cards.
         "vinyl" => layer(["#e9c46a", "#fff8ec", "#fff8eca3"], 14, 10, "Space Grotesk", Glass, 0.5, 18),
+        // Black grimoire, gold trim: gold-glow cards over gold sparkles on near-black green.
+        // Text ~16:1, muted ~10:1 on the wallpaper.
+        "grimoire" => layer(["#e8b84a", "#f6ecd0", "#f6ecd0a3"], 14, 12, "Space Grotesk", Glow, 0.9, 0),
         _ => return None,
     };
     if ALBUM_PRESETS.contains(&name) {
@@ -189,6 +193,7 @@ pub fn preset_wallpaper(name: &str) -> Option<WallpaperLayer> {
         "blob" => wall(Live, Some(LiveKind::Drip), Some("#1d1b3a"), &["#f6f1e7"], 0.0),
         "album" => wall(AlbumArt, None, Some("#0c0b10"), &[], 0.28),
         "vinyl" => wall(AlbumArt, None, Some("#14100c"), &[], 0.32),
+        "grimoire" => wall(Live, Some(LiveKind::Sparkle), Some("#070a08"), &["#c9a227"], 0.0),
         _ => return None,
     };
     w.album_look = match name {

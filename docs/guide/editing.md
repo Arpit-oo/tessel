@@ -31,7 +31,29 @@ whether to delete it for all devices.
 - Run **several steps** in a row, open a **folder** of cards, switch **profile**, open a
   **screen** (Agents, Lyrics) or start a **timer**.
 
+- **Close the app in front** (only on a hold), or bring an app **to the front** before its
+  shortcut (see below).
+
+**Not sure what a card does?** Hold it for half a second. A bubble explains every action on the
+card (and the keys it presses) instead of pressing it. A quick tap still presses as usual.
+
 Don't put passwords in "Type text" cards: every paired device can read every card's actions.
+
+### App shortcuts that always land in the right app
+
+A hotkey goes to whatever window is in front. For an app's own shortcuts, start the card with a
+`focus` step: Tessel brings that app's window to the front first. If the app isn't open, it opens
+`path` and stops there (so the keys never go into the wrong app); tap again once it's up.
+
+```toml
+on.tap = { multi = [
+  { action = { focus = { app = "Code.exe", path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } } },
+  { action = { hotkey = "ctrl+shift+g" } },
+] }
+```
+
+`app` is the program's file name as shown in Task Manager's Details tab. The starter Code page
+does this for every VS Code button.
 
 ### Widgets
 

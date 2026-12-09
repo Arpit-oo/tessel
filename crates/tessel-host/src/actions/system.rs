@@ -88,7 +88,6 @@ fn process_elevated(process: HANDLE) -> anyhow::Result<bool> {
 
 /// PID and image name (`chrome.exe`) of the process that owns the foreground window.
 pub(super) fn foreground_process() -> Option<(u32, String)> {
-    use windows::Win32::System::Threading::{QueryFullProcessImageNameW, PROCESS_NAME_WIN32};
     let hwnd = unsafe { GetForegroundWindow() };
     if hwnd.0.is_null() {
         return None;
@@ -98,6 +97,12 @@ pub(super) fn foreground_process() -> Option<(u32, String)> {
     if pid == 0 {
         return None;
     }
+    Some((pid, image_name(pid)?))
+}
+
+/// Image name (`chrome.exe`) of process `pid`, if we may query it.
+fn image_name(pid: u32) -> Option<String> {
+    use windows::Win32::System::Threading::{QueryFullProcessImageNameW, PROCESS_NAME_WIN32};
     // SAFETY: a handle we open and close here; the buffer outlives the call.
     let proc = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     let mut buf = [0u16; 1024];
@@ -106,7 +111,72 @@ pub(super) fn foreground_process() -> Option<(u32, String)> {
     let _ = unsafe { CloseHandle(proc) };
     r.ok()?;
     let path = String::from_utf16_lossy(&buf[..len as usize]);
-    Some((pid, path.rsplit(['\\', '/']).next().unwrap_or(&path).to_string()))
+    Some(path.rsplit(['\\', '/']).next().unwrap_or(&path).to_string())
+}
+
+/// Bring the topmost visible main window of the process named `app` (`Code.exe`, any case) to the
+/// front, restoring it if minimised. False if no such window is open.
+pub(super) fn focus_app(app: &str) -> bool {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MENU,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, EnumWindows, GetWindow, GetWindowTextLengthW, IsIconic, IsWindowVisible,
+        SetForegroundWindow, ShowWindow, GW_OWNER, SW_RESTORE,
+    };
+
+    struct Find<'a> {
+        app: &'a str,
+        found: Option<HWND>,
+    }
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        // SAFETY: `l` is the `Find` passed to EnumWindows below, alive for the whole call.
+        let f = unsafe { &mut *(l.0 as *mut Find) };
+        let main = unsafe { IsWindowVisible(h).as_bool() && GetWindowTextLengthW(h) > 0 }
+            && unsafe { GetWindow(h, GW_OWNER) }.map_or(true, |o| o.0.is_null());
+        if main {
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+            if image_name(pid).is_some_and(|n| n.eq_ignore_ascii_case(f.app)) {
+                f.found = Some(h);
+                return false.into(); // top of the z-order comes first: take the first match
+            }
+        }
+        true.into()
+    }
+    let mut find = Find { app, found: None };
+    // EnumWindows reports an error when the callback stops early; the answer is in `find`.
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut find as *mut Find as isize)) };
+    let Some(h) = find.found else { return false };
+
+    unsafe {
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
+        // Windows only lets the app with the last input take the foreground. Borrow the current
+        // foreground thread's input state; if that isn't enough, send a bare Alt tap (the usual unlock).
+        let fg = GetForegroundWindow();
+        let fg_thread = GetWindowThreadProcessId(fg, None);
+        let me = GetCurrentThreadId();
+        let attached = fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, true).as_bool();
+        let _ = BringWindowToTop(h);
+        let mut ok = SetForegroundWindow(h).as_bool();
+        if attached {
+            let _ = AttachThreadInput(me, fg_thread, false);
+        }
+        if !ok {
+            let key = |flags: KEYBD_EVENT_FLAGS| INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_MENU, dwFlags: flags, ..Default::default() } },
+            };
+            SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], std::mem::size_of::<INPUT>() as i32);
+            ok = SetForegroundWindow(h).as_bool();
+        }
+        ok || GetForegroundWindow() == h
+    }
 }
 
 /// True if the foreground window's process is elevated and we are not, so SendInput would be

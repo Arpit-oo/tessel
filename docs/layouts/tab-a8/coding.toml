@@ -14,21 +14,21 @@ id = "palette"
 pos = [2, 0]
 label = "Commands"
 icon = "command"
-on.tap = { hotkey = "ctrl+shift+p" }
+on.tap = { multi = [{ action = { focus = { app = "Code.exe", path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } } }, { action = { hotkey = "ctrl+shift+p" } }] }
 
 [[tile]]
 id = "quickopen"
 pos = [3, 0]
 label = "Go to file"
 icon = "file-search"
-on.tap = { hotkey = "ctrl+p" }
+on.tap = { multi = [{ action = { focus = { app = "Code.exe", path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } } }, { action = { hotkey = "ctrl+p" } }] }
 
 [[tile]]
 id = "term"
 pos = [4, 0]
 label = "Terminal"
 icon = "square-terminal"
-on.tap = { hotkey = "ctrl+`" }
+on.tap = { multi = [{ action = { focus = { app = "Code.exe", path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } } }, { action = { hotkey = "ctrl+`" } }] }
 
 [[tile]]
 id = "cpu"
@@ -40,22 +40,22 @@ id = "run"
 pos = [2, 1]
 label = "Run"
 icon = "play"
-on.tap = { hotkey = "f5" }
-on.long = { hotkey = "shift+f5" }
+on.tap = { multi = [{ action = { focus = { app = "Code.exe", path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } } }, { action = { hotkey = "f5" } }] }
+on.long = { multi = [{ action = { focus = { app = "Code.exe", path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } } }, { action = { hotkey = "shift+f5" } }] }
 
 [[tile]]
 id = "build"
 pos = [3, 1]
 label = "Build"
 icon = "hammer"
-on.tap = { hotkey = "ctrl+shift+b" }
+on.tap = { multi = [{ action = { focus = { app = "Code.exe", path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } } }, { action = { hotkey = "ctrl+shift+b" } }] }
 
 [[tile]]
 id = "find"
 pos = [4, 1]
 label = "Search"
 icon = "search"
-on.tap = { hotkey = "ctrl+shift+f" }
+on.tap = { multi = [{ action = { focus = { app = "Code.exe", path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } } }, { action = { hotkey = "ctrl+shift+f" } }] }
 
 [[tile]]
 id = "ram"
@@ -73,21 +73,21 @@ id = "git"
 pos = [2, 2]
 label = "Git"
 icon = "git-branch"
-on.tap = { hotkey = "ctrl+shift+g" }
+on.tap = { multi = [{ action = { focus = { app = "Code.exe", path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } } }, { action = { hotkey = "ctrl+shift+g" } }] }
 
 [[tile]]
 id = "format"
 pos = [3, 2]
 label = "Format"
 icon = "wand-sparkles"
-on.tap = { hotkey = "shift+alt+f" }
+on.tap = { multi = [{ action = { focus = { app = "Code.exe", path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } } }, { action = { hotkey = "shift+alt+f" } }] }
 
 [[tile]]
 id = "split"
 pos = [4, 2]
 label = "Split"
 icon = "columns-2"
-on.tap = { hotkey = "ctrl+\\" }
+on.tap = { multi = [{ action = { focus = { app = "Code.exe", path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } } }, { action = { hotkey = "ctrl+\\" } }] }
 
 [[tile]]
 id = "gpu"
@@ -106,21 +106,21 @@ id = "sidebar"
 pos = [1, 3]
 label = "Sidebar"
 icon = "panel-left"
-on.tap = { hotkey = "ctrl+b" }
+on.tap = { multi = [{ action = { focus = { app = "Code.exe", path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } } }, { action = { hotkey = "ctrl+b" } }] }
 
 [[tile]]
 id = "saveall"
 pos = [2, 3]
 label = "Save all"
 icon = "save"
-on.tap = { multi = [{ action = { hotkey = "ctrl+k" }, delay_ms = 60 }, { action = { hotkey = "s" } }] }
+on.tap = { multi = [{ action = { focus = { app = "Code.exe", path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } } }, { action = { hotkey = "ctrl+k" }, delay_ms = 60 }, { action = { hotkey = "s" } }] }
 
 [[tile]]
 id = "zen"
 pos = [3, 3]
 label = "Zen mode"
 icon = "maximize"
-on.tap = { multi = [{ action = { hotkey = "ctrl+k" }, delay_ms = 60 }, { action = { hotkey = "z" } }] }
+on.tap = { multi = [{ action = { focus = { app = "Code.exe", path = "C:/Users/<you>/AppData/Local/Programs/Microsoft VS Code/Code.exe" } } }, { action = { hotkey = "ctrl+k" }, delay_ms = 60 }, { action = { hotkey = "z" } }] }
 
 [[tile]]
 id = "pomo"

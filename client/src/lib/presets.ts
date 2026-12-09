@@ -1,5 +1,5 @@
 /**
- * The twelve built-in looks, mirrored from crates/tessel-core/src/theme.rs (`preset` and
+ * The thirteen built-in looks, mirrored from crates/tessel-core/src/theme.rs (`preset` and
  * `preset_wallpaper`) for the Customise sheet only: preset thumbnails and the instant preview
  * while a tap is saving. The host stays the authority — the resolved look always comes back in
  * the snapshot. customise.test.ts `preset_mirror_matches_the_host` reads theme.rs and fails
@@ -13,7 +13,7 @@
 import omarchyLooks from './omarchy.json';
 import type { ImportedTheme, Theme, Wallpaper } from './protocol';
 
-export type PresetName = 'ember' | 'midnight' | 'synth' | 'paper' | 'moss' | 'mono' | 'ink' | 'candy' | 'arcade' | 'blob' | 'album' | 'vinyl';
+export type PresetName = 'ember' | 'midnight' | 'synth' | 'paper' | 'moss' | 'mono' | 'ink' | 'candy' | 'arcade' | 'blob' | 'album' | 'vinyl' | 'grimoire';
 
 export interface Preset<N extends string = PresetName> {
   name: N;
@@ -114,6 +114,13 @@ export const PRESETS: readonly Preset[] = [
     blurb: 'Cover colours under film grain',
     theme: { ...full({ accent: '#e9c46a', text: '#fff8ec', muted: '#fff8eca3', radius: 14, gap: 10, font: 'Space Grotesk', tile_style: 'glass', tile_opacity: 0.5, blur: 18 }), accent_from: 'album_art' },
     wallpaper: { kind: 'album_art', album_look: 'grain', color: '#14100c', gradient: [], dim: 0.32 },
+  },
+  {
+    name: 'grimoire',
+    label: 'Grimoire',
+    blurb: 'Black grimoire, gold trim',
+    theme: full({ accent: '#e8b84a', text: '#f6ecd0', muted: '#f6ecd0a3', radius: 14, gap: 12, font: 'Space Grotesk', tile_style: 'glow', tile_opacity: 0.9, blur: 0 }),
+    wallpaper: { kind: 'live', live: 'sparkle', color: '#070a08', gradient: ['#c9a227'], dim: 0 },
   },
 ];
 
