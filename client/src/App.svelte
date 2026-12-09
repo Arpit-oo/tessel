@@ -31,7 +31,7 @@
   import { endingReply, sheetSort, type Ending, type ProcRow, type ProcSort } from './lib/procs';
   import { connectDeck, TOKEN_KEY, type ConnStatus, type DeckSocket } from './lib/ws';
   import { startNotify, stopNotify, takeOpenRequest } from './lib/notify';
-  import { ensureRelay, onRelayMoved, stopRelay } from './lib/relay';
+  import { ensureRelay, onRelayMoved, relayStartFailed, stopRelay } from './lib/relay';
 
   const TOAST_MS = 6000;
   const VIEWPORT_SETTLE_MS = 800;
@@ -49,7 +49,12 @@
   let relayReady = $state(false);
   void ensureRelay().then((ok) => {
     relayReady = ok;
-    if (!ok) pairNotice = "Couldn't start the secure connection. Restart Tessel, or Switch PC and pair again.";
+    if (ok) return;
+    // Paired but no relay: leave the boot screen (it has no way out) for Pair, with the reason.
+    pairNotice = relayStartFailed();
+    void stopNotify();
+    snap = null;
+    token = null;
   });
   // The relay found the PC at a new address (mDNS): point the background service there too.
   onRelayMoved(() => {

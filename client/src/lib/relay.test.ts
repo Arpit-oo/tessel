@@ -6,8 +6,9 @@ const invoke = vi.fn(async (cmd: string, _args?: unknown): Promise<unknown> => {
 });
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
-import { apiUrl, getRelayBase, setHost, setSecure } from './host';
-import { ensureRelay, hostName, movedHost, startRelay, stopRelay } from './relay';
+import { apiUrl, getHost, getRelayBase, getSecure, setHost, setSecure } from './host';
+import { TOKEN_KEY } from './ws';
+import { ensureRelay, hostName, movedHost, RELAY_FAIL_NOTICE, relayStartFailed, startRelay, stopRelay } from './relay';
 
 function memStorage() {
   const m = new Map<string, string>();
@@ -47,6 +48,18 @@ describe('relay glue', () => {
     expect(await ensureRelay()).toBe(true);
     await stopRelay();
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('a failed start drops the token (so Pair opens) but keeps the host and pin', () => {
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    vi.stubGlobal('localStorage', memStorage());
+    setHost('192.168.1.5');
+    setSecure({ fp: FP, id: null, tlsPort: 7443 });
+    localStorage.setItem(TOKEN_KEY, 'tok');
+    expect(relayStartFailed()).toBe(RELAY_FAIL_NOTICE);
+    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+    expect(getHost()).toBe('http://192.168.1.5:7420');
+    expect(getSecure()?.fp).toBe(FP);
   });
 
   it('reports a relay that cannot start, and leaves no base set', async () => {

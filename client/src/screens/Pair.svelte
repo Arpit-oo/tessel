@@ -86,6 +86,7 @@
     }
     const known = fromQr ? scanned!.secure : stored;
     if (known) {
+      // No source when re-pairing with the stored pin: it intentionally keeps its existing pinSource.
       setSecure(known, fromQr ? 'qr' : undefined); // requests now go only through the relay, never plain
       try {
         await startRelay(host, known);

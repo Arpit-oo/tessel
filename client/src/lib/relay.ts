@@ -6,6 +6,7 @@
  * `baseUrl` in host.ts). Every call is a no-op in the browser.
  */
 import { DEFAULT_PORT, getHost, getSecure, isApp, normalizeHost, setRelayBase, TLS_PORT_KEY, usesTls, HOST_KEY, type Secure } from './host';
+import { TOKEN_KEY } from './ws';
 
 type Core = typeof import('@tauri-apps/api/core');
 let core: Promise<Core> | null = null;
@@ -56,6 +57,19 @@ export async function ensureRelay(): Promise<boolean> {
     console.warn('relay: start failed', e);
     return false;
   }
+}
+
+export const RELAY_FAIL_NOTICE =
+  "Couldn't start the secure connection. Pair again; if it keeps failing, scan the QR code on your PC.";
+
+/**
+ * The relay would not start for a paired app. The token goes (so the Pair screen opens and can
+ * show the notice instead of an endless "Connecting…"); the PC address and pin stay, so Pair can
+ * retry, or tell the user to scan the QR if the stored key is damaged. Returns the notice.
+ */
+export function relayStartFailed(): string {
+  localStorage.removeItem(TOKEN_KEY);
+  return RELAY_FAIL_NOTICE;
 }
 
 export interface Moved {

@@ -82,7 +82,7 @@ The same editor in your PC browser, with mouse and keyboard, for any paired devi
 
 **Encrypted and pinned** <sub>(new in M3)</sub><br>
 The app talks to your PC over TLS pinned to the PC's key from the QR code, and finds the PC
-again by mDNS when its IP changes.
+again by mDNS when its IP changes (implemented, device test pending).
 
 </td>
 <td valign="top">
