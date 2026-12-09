@@ -1241,7 +1241,8 @@ class Terrain implements Renderer {
     }
     const phase = env.motion ? this.#acc / every : 0;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const horizon = h * 0.5;
+    // Portrait cards: a lower horizon, so the sky isn't half the card.
+    const horizon = h * (h > w * 1.1 ? 0.6 : 0.5);
     const cx = w / 2;
     const m = Math.min(w, h);
     const sunR = Math.min(w * 0.22, h * 0.34);
