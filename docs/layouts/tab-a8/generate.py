@@ -29,6 +29,9 @@ if len(sys.argv) > 2 and sys.argv[2] == 'final': VIS = {k: k for k in VIS}
 hk = lambda k: {'hotkey': k}
 launch = lambda p, *a: {'launch': {'path': p, 'args': list(a)}} if a else {'launch': {'path': p}}
 prof = lambda p: {'profile': p}
+# VS Code shortcuts: bring VS Code to the front first (open it if it's closed), then the keys.
+CODE = lambda: {'focus': {'app': 'Code.exe', 'path': f'{LA}/Programs/Microsoft VS Code/Code.exe'}}
+vk = lambda *keys: {'multi': [{'action': CODE()}] + [{'action': hk(k), **({'delay_ms': 60} if i == 0 and len(keys) > 1 else {})} for i, k in enumerate(keys)]}
 RED = {'bg': '#3a1212'}
 HOME = lambda pos: tile('home', pos, label='Home', icon='house', tap=prof('home'))
 
@@ -54,23 +57,23 @@ page('home', 'Home', [
 
 page('coding', 'Code', [
     tile('agents', (0,0), (2,2), label='Claude agents', icon='bot', tap={'open_screen':'agents'}),
-    tile('palette', (2,0), label='Commands', icon='command', tap=hk('ctrl+shift+p')),
-    tile('quickopen', (3,0), label='Go to file', icon='file-search', tap=hk('ctrl+p')),
-    tile('term', (4,0), label='Terminal', icon='square-terminal', tap=hk('ctrl+`')),
+    tile('palette', (2,0), label='Commands', icon='command', tap=vk('ctrl+shift+p')),
+    tile('quickopen', (3,0), label='Go to file', icon='file-search', tap=vk('ctrl+p')),
+    tile('term', (4,0), label='Terminal', icon='square-terminal', tap=vk('ctrl+`')),
     tile('cpu', (5,0), widget={'kind':'gauge','metric':'cpu'}),
-    tile('run', (2,1), label='Run', icon='play', tap=hk('f5'), long=hk('shift+f5')),
-    tile('build', (3,1), label='Build', icon='hammer', tap=hk('ctrl+shift+b')),
-    tile('find', (4,1), label='Search', icon='search', tap=hk('ctrl+shift+f')),
+    tile('run', (2,1), label='Run', icon='play', tap=vk('f5'), long=vk('shift+f5')),
+    tile('build', (3,1), label='Build', icon='hammer', tap=vk('ctrl+shift+b')),
+    tile('find', (4,1), label='Search', icon='search', tap=vk('ctrl+shift+f')),
     tile('ram', (5,1), widget={'kind':'gauge','metric':'ram'}),
     tile('vis', (0,2), (2,1), widget={'kind':'visualizer','style':VIS['wave']}),
-    tile('git', (2,2), label='Git', icon='git-branch', tap=hk('ctrl+shift+g')),
-    tile('format', (3,2), label='Format', icon='wand-sparkles', tap=hk('shift+alt+f')),
-    tile('split', (4,2), label='Split', icon='columns-2', tap=hk('ctrl+\\')),
+    tile('git', (2,2), label='Git', icon='git-branch', tap=vk('ctrl+shift+g')),
+    tile('format', (3,2), label='Format', icon='wand-sparkles', tap=vk('shift+alt+f')),
+    tile('split', (4,2), label='Split', icon='columns-2', tap=vk('ctrl+\\')),
     tile('gpu', (5,2), widget={'kind':'gauge','metric':'gpu'}),
     tile('claude', (0,3), label='New Claude', icon='sparkles', tap=launch(f'{LA}/Microsoft/WindowsApps/wt.exe', 'new-tab', 'claude')),
-    tile('sidebar', (1,3), label='Sidebar', icon='panel-left', tap=hk('ctrl+b')),
-    tile('saveall', (2,3), label='Save all', icon='save', tap={'multi':[{'action':hk('ctrl+k'),'delay_ms':60},{'action':hk('s')}]}),
-    tile('zen', (3,3), label='Zen mode', icon='maximize', tap={'multi':[{'action':hk('ctrl+k'),'delay_ms':60},{'action':hk('z')}]}),
+    tile('sidebar', (1,3), label='Sidebar', icon='panel-left', tap=vk('ctrl+b')),
+    tile('saveall', (2,3), label='Save all', icon='save', tap=vk('ctrl+k', 's')),
+    tile('zen', (3,3), label='Zen mode', icon='maximize', tap=vk('ctrl+k', 'z')),
     tile('pomo', (4,3), widget={'kind':'timer','minutes':25}),
     HOME((5,3)),
 ])

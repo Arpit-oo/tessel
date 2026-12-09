@@ -20,6 +20,16 @@ export interface PressOpts {
   emit: (e: GestureEvent) => void;
   /** Tile currently highlighted (pressed), or null. */
   onActive?: (tile: string | null) => void;
+  /**
+   * "Hold to explain": called when a card is held. On a card with no long/hold action the hold
+   * replaces the press (the lift then does nothing); on one with a hold action it shows while the
+   * ring fills; on one with a long action it shows when the long press fires.
+   */
+  onHint?: (tile: string) => void;
+  /** Which tiles explain themselves when held. Default: none. */
+  hintable?: (tile: string) => boolean;
+  /** How long a hold takes to explain a card with no long/hold action (ms). */
+  hintMs?: number;
 }
 
 export interface PressTracker {
@@ -50,6 +60,9 @@ export function createPressTracker(opts: PressOpts): PressTracker {
   const holdMs = opts.holdMs ?? 800;
   const slop = opts.slop ?? 12;
   const swipePx = opts.swipePx ?? 40;
+  const hintMs = opts.hintMs ?? 450;
+  /** Shown during a hold-to-confirm, before it fires. */
+  const holdHintMs = Math.min(250, holdMs / 2);
 
   let cur: Touch | null = null;
   let timers: ReturnType<typeof setTimeout>[] = [];
@@ -76,6 +89,18 @@ export function createPressTracker(opts: PressOpts): PressTracker {
     if (tile == null || !has) return;
     active(tile);
     const c = cur;
+    const hint = opts.onHint && opts.hintable?.(tile) ? opts.onHint : null;
+    if (hint) {
+      if (has.hold) {
+        timers.push(setTimeout(() => hint(tile), holdHintMs));
+      } else if (!has.long) {
+        timers.push(setTimeout(() => {
+          c.fired = true; // the hold explained the card instead of pressing it
+          active(null);
+          hint(tile);
+        }, hintMs));
+      }
+    }
     if (has.hold) {
       timers.push(setTimeout(() => {
         c.fired = true;
@@ -89,6 +114,7 @@ export function createPressTracker(opts: PressOpts): PressTracker {
         c.fired = true;
         active(null);
         opts.emit({ tile, kind: 'long' });
+        if (hint) hint(tile);
       }, longMs));
     }
   }

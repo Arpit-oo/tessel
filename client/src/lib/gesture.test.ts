@@ -142,3 +142,65 @@ describe('press tracker', () => {
     expect(events).toEqual([{ tile: 'a', kind: 'tap' }]);
   });
 });
+
+describe('hold to explain', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function hinted(tiles: Record<string, Partial<Has>>) {
+    const events: GestureEvent[] = [];
+    const hints: string[] = [];
+    const t = createPressTracker({
+      has: (id) => (tiles[id] ? has(tiles[id]) : undefined),
+      emit: (e) => events.push(e),
+      onHint: (id) => hints.push(id),
+      hintable: (id) => id !== 'widget#next',
+    });
+    return { t, events, hints };
+  }
+
+  it('a quick tap still presses and explains nothing', () => {
+    const { t, events, hints } = hinted({ a: { tap: true } });
+    t.down('a', 0, 0, 0);
+    vi.advanceTimersByTime(300);
+    t.up(300);
+    expect(events).toEqual([{ tile: 'a', kind: 'tap' }]);
+    expect(hints).toEqual([]);
+  });
+
+  it('holding a tap-only card explains it and does not press it', () => {
+    const { t, events, hints } = hinted({ a: { tap: true } });
+    t.down('a', 0, 0, 0);
+    vi.advanceTimersByTime(450);
+    expect(hints).toEqual(['a']);
+    vi.advanceTimersByTime(1000);
+    t.up(1450);
+    expect(events).toEqual([]);
+  });
+
+  it('a hold-to-confirm card explains itself early and still fires when held through', () => {
+    const { t, events, hints } = hinted({ s: { hold: true } });
+    t.down('s', 0, 0, 0);
+    vi.advanceTimersByTime(250);
+    expect(hints).toEqual(['s']);
+    vi.advanceTimersByTime(600);
+    expect(events).toEqual([{ tile: 's', kind: 'hold' }]);
+  });
+
+  it('a long-press card fires its long action and explains itself', () => {
+    const { t, events, hints } = hinted({ r: { tap: true, long: true } });
+    t.down('r', 0, 0, 0);
+    vi.advanceTimersByTime(500);
+    expect(events).toEqual([{ tile: 'r', kind: 'long' }]);
+    expect(hints).toEqual(['r']);
+  });
+
+  it('only tiles marked hintable explain themselves', () => {
+    const { t, events, hints } = hinted({ 'widget#next': { tap: true } });
+    t.down('widget#next', 0, 0, 0);
+    vi.advanceTimersByTime(900);
+    t.up(900);
+    expect(hints).toEqual([]);
+    expect(events).toEqual([{ tile: 'widget#next', kind: 'tap' }]);
+  });
+});

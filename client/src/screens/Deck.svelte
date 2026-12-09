@@ -7,6 +7,7 @@
   import { cellSize, layoutFor, type Viewport } from '../lib/layout';
   import type { ClientMsg, Snapshot, TileView } from '../lib/protocol';
   import { clockFaces } from '../lib/faces.svelte';
+  import { explainTile, type Explain } from '../lib/describe';
   import { FACE_SWITCH, pressHas, type GaugeMetric } from '../lib/widgets';
 
   const HOLD_MS = 800;
@@ -92,11 +93,28 @@
     return pressHas(id, (tileId) => byId.get(tileId));
   }
 
+  /** "Hold to explain": the card being explained, shown as a bubble until the next touch. */
+  let explain = $state<Explain | null>(null);
+  let explainTimer: ReturnType<typeof setTimeout> | undefined;
+  function showHint(id: string) {
+    const t = byId.get(id);
+    const e = t ? explainTile(t) : null;
+    if (!e) return;
+    buzz('tick');
+    explain = e;
+    clearTimeout(explainTimer);
+    explainTimer = setTimeout(() => (explain = null), 6000);
+  }
+  onDestroy(() => clearTimeout(explainTimer));
+
   const tracker = createPressTracker({
     holdMs: HOLD_MS,
     has: hasFor,
     emit: onGesture,
     onActive: (id) => (activeTile = id),
+    onHint: showHint,
+    // Whole cards only: not widget buttons (`tile#next`) or a clock's face switch.
+    hintable: (id) => !id.includes('#') && !id.endsWith(FACE_SWITCH) && byId.has(id),
   });
   onDestroy(() => tracker.cancel());
 
@@ -104,6 +122,7 @@
 
   // Moves and lifts are followed on window so the press keeps tracking wherever the finger goes.
   function down(e: PointerEvent) {
+    if (explain) { explain = null; clearTimeout(explainTimer); }
     if (pointer != null || e.button !== 0) return; // one finger (or primary button) drives the deck
     pointer = e.pointerId;
     window.addEventListener('pointermove', move);
@@ -174,6 +193,18 @@
       {/each}
     </div>
   {/key}
+  {#if explain}
+    <div class="explain" role="status" aria-live="polite">
+      <p class="ex-title">{explain.title}</p>
+      {#each explain.lines as l (l.how + l.what)}
+        <div class="ex-line">
+          <span class="ex-how">{l.how}</span>
+          <span class="ex-what">{l.what}{#if l.keys}<span class="ex-keys">{l.keys}</span>{/if}</span>
+        </div>
+      {/each}
+      {#if explain.note}<p class="ex-note">{explain.note}</p>{/if}
+    </div>
+  {/if}
   {#if layout.tiles.length === 0}
     <div class="empty">
       <p class="empty-title">Nothing here yet</p>
@@ -183,6 +214,48 @@
 </div>
 
 <style>
+  .explain {
+    position: absolute;
+    left: 50%;
+    bottom: 3%;
+    transform: translateX(-50%);
+    width: min(820px, 92%);
+    padding: 26px 30px;
+    border-radius: calc(var(--radius) + 6px);
+    background: rgb(var(--solid-rgb) / 0.94);
+    color: var(--text);
+    box-shadow: 0 24px 60px rgb(0 0 0 / 0.45), inset 0 0 0 1px var(--outline);
+    backdrop-filter: blur(18px);
+    z-index: 20;
+    pointer-events: none;
+    animation: explain-in 220ms var(--ease-out);
+  }
+  .ex-title { margin: 0 0 14px; font-size: 1.6rem; font-weight: 700; }
+  .ex-line { display: flex; gap: 16px; align-items: baseline; margin: 8px 0; font-size: 1.15rem; line-height: 1.4; }
+  .ex-how {
+    flex: none;
+    min-width: 7.5em;
+    font-size: 0.8em;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .ex-what { flex: 1; }
+  .ex-keys {
+    margin-left: 10px;
+    padding: 2px 9px;
+    border-radius: 7px;
+    font-family: var(--mono, monospace);
+    font-size: 0.85em;
+    white-space: nowrap;
+    background: rgb(var(--glass-rgb) / 0.5);
+    box-shadow: inset 0 0 0 1px var(--outline);
+  }
+  .ex-note { margin: 14px 0 0; font-size: 1rem; color: var(--muted); }
+  @keyframes explain-in {
+    from { opacity: 0; transform: translate(-50%, 16px); }
+  }
   .stage {
     position: relative;
     flex: 1;
