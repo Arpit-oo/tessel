@@ -1,5 +1,5 @@
 /**
- * The ten built-in looks, mirrored from crates/tessel-core/src/theme.rs (`preset` and
+ * The twelve built-in looks, mirrored from crates/tessel-core/src/theme.rs (`preset` and
  * `preset_wallpaper`) for the Customise sheet only: preset thumbnails and the instant preview
  * while a tap is saving. The host stays the authority — the resolved look always comes back in
  * the snapshot. customise.test.ts `preset_mirror_matches_the_host` reads theme.rs and fails
@@ -13,7 +13,7 @@
 import omarchyLooks from './omarchy.json';
 import type { ImportedTheme, Theme, Wallpaper } from './protocol';
 
-export type PresetName = 'ember' | 'midnight' | 'synth' | 'paper' | 'moss' | 'mono' | 'ink' | 'candy' | 'arcade' | 'blob';
+export type PresetName = 'ember' | 'midnight' | 'synth' | 'paper' | 'moss' | 'mono' | 'ink' | 'candy' | 'arcade' | 'blob' | 'album' | 'vinyl';
 
 export interface Preset<N extends string = PresetName> {
   name: N;
@@ -23,7 +23,7 @@ export interface Preset<N extends string = PresetName> {
   /** Every theme key (a preset applies fully). */
   theme: Theme;
   /** The preset's default wallpaper (keys the host sets; the rest stay at their defaults). */
-  wallpaper: Pick<Wallpaper, 'kind' | 'color' | 'gradient' | 'dim'> & { live?: Wallpaper['live']; angle?: number; image?: string | null };
+  wallpaper: Pick<Wallpaper, 'kind' | 'color' | 'gradient' | 'dim'> & { live?: Wallpaper['live']; angle?: number; image?: string | null; album_look?: Wallpaper['album_look'] };
 }
 
 type Look = Pick<Theme, 'accent' | 'text' | 'muted' | 'radius' | 'gap' | 'font' | 'tile_style' | 'tile_opacity' | 'blur'>;
@@ -100,6 +100,20 @@ export const PRESETS: readonly Preset[] = [
     blurb: 'Cream drips over navy, peach',
     theme: full({ accent: '#f8b48a', text: '#1d1b3a', muted: '#4e4b6e', radius: 24, gap: 14, font: 'DM Sans', tile_style: 'ink', tile_opacity: 1, blur: 0 }),
     wallpaper: { kind: 'live', live: 'drip', color: '#1d1b3a', gradient: ['#f6f1e7'], dim: 0 },
+  },
+  {
+    name: 'album',
+    label: 'Album',
+    blurb: 'Frosted cover of the song playing',
+    theme: { ...full({ accent: '#ffb86b', text: '#fbf7f2', muted: '#fbf7f29e', radius: 24, gap: 12, font: 'Plus Jakarta Sans', tile_style: 'glass', tile_opacity: 0.38, blur: 28 }), accent_from: 'album_art' },
+    wallpaper: { kind: 'album_art', album_look: 'frosted', color: '#0c0b10', gradient: [], dim: 0.28 },
+  },
+  {
+    name: 'vinyl',
+    label: 'Vinyl',
+    blurb: 'Cover colours under film grain',
+    theme: { ...full({ accent: '#e9c46a', text: '#fff8ec', muted: '#fff8eca3', radius: 14, gap: 10, font: 'Space Grotesk', tile_style: 'glass', tile_opacity: 0.5, blur: 18 }), accent_from: 'album_art' },
+    wallpaper: { kind: 'album_art', album_look: 'grain', color: '#14100c', gradient: [], dim: 0.32 },
   },
 ];
 

@@ -27,6 +27,9 @@ impl NavSink for SessionNav {
         }
         res
     }
+    fn notice(&mut self, text: String) {
+        self.st.send_to(&self.sess.device, ServerMsg::banner("info", text));
+    }
 }
 
 pub struct ActionRunner {

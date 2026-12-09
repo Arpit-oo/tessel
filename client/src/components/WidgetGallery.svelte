@@ -58,6 +58,7 @@
   import DotTimer from '../widgets/DotTimer.svelte';
   import FlipClock from '../widgets/FlipClock.svelte';
   import Gauge from '../widgets/Gauge.svelte';
+  import LifeWeeks from '../widgets/LifeWeeks.svelte';
   import Lyrics from '../widgets/Lyrics.svelte';
   import NowPlaying from '../widgets/NowPlaying.svelte';
   import Visualizer from '../widgets/Visualizer.svelte';
@@ -81,6 +82,7 @@
     { kind: 'volume', name: 'Volume', blurb: 'Drag to set, tap to mute', wide: false },
     { kind: 'gauge', name: 'Gauge', blurb: 'CPU, RAM, GPU, network', wide: false },
     { kind: 'timer', name: 'Timer', blurb: 'Countdown or stopwatch', wide: false },
+    { kind: 'life_weeks', name: 'Life in weeks', blurb: 'Every week of your life, one dot', wide: true },
   ];
 
   /** Options as shown in the previews: the chosen card's draft, defaults for the rest. */
@@ -136,6 +138,8 @@
           <DotTimer id={previewId('timer')} minutes={w.minutes} mode={w.mode} />
         {:else if w.kind === 'lyrics'}
           <Lyrics />
+        {:else if w.kind === 'life_weeks'}
+          <LifeWeeks birth={w.birth} years={w.years} />
         {/if}
       </div>
       <div class="cap">
@@ -211,6 +215,28 @@
           {/each}
         </div>
       </div>
+    {:else if value.kind === 'life_weeks'}
+      <div class="opt col">
+        <span class="k">Born</span>
+        <input
+          class="date"
+          type="date"
+          value={value.birth}
+          onchange={(e) => {
+            const v = (e.currentTarget as HTMLInputElement).value;
+            if (/^\d{4}-\d{2}-\d{2}$/.test(v)) set({ birth: v });
+          }}
+        />
+      </div>
+      <div class="opt col">
+        <span class="k">Life length (years)</span>
+        <div class="seg" role="radiogroup" aria-label="Life length">
+          {#each [80, 90, 100] as y (y)}
+            <button role="radio" aria-checked={value.years === y} class:on={value.years === y} onclick={() => set({ years: y })}>{y}</button>
+          {/each}
+        </div>
+      </div>
+      <p class="note">Your birth date is saved only in your Tessel config on this PC.</p>
     {:else if value.kind === 'timer'}
       <div class="opt col">
         <span class="k">Counts</span>
@@ -368,6 +394,19 @@
     background: transparent;
     border: 0;
     outline: none;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .date {
+    height: 44px;
+    padding: 0 14px;
+    font: inherit;
+    font-weight: 700;
+    color: var(--text);
+    color-scheme: dark;
+    background: rgb(var(--glass-rgb) / 0.6);
+    border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+    border-radius: 12px;
     user-select: text;
     -webkit-user-select: text;
   }

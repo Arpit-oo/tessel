@@ -4,7 +4,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Built-in preset names, in display order.
-pub const PRESETS: [&str; 10] = ["ember", "midnight", "synth", "paper", "moss", "mono", "ink", "candy", "arcade", "blob"];
+pub const PRESETS: [&str; 12] = ["ember", "midnight", "synth", "paper", "moss", "mono", "ink", "candy", "arcade", "blob", "album", "vinyl"];
+
+/// Presets whose background is the playing song's cover and whose accent follows its colours
+/// (the manual accent is only the fallback while nothing plays).
+pub const ALBUM_PRESETS: [&str; 2] = ["album", "vinyl"];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -121,7 +125,7 @@ pub fn preset(name: &str) -> Option<ThemeLayer> {
     if let Some(b) = crate::omarchy::builtin(name) {
         return Some(b.theme.clone());
     }
-    Some(match name {
+    let mut l = match name {
         "ember" => layer(["#7c5cff", "#f3f3f6", "#f3f3f694"], 18, 10, "Plus Jakarta Sans", Glass, 0.55, 24),
         "midnight" => layer(["#4f8dff", "#e8eefc", "#e8eefc99"], 16, 10, "DM Sans", Glass, 0.45, 28),
         "synth" => layer(["#ff3dcd", "#fdf0ff", "#fdf0ff99"], 12, 12, "Space Grotesk", Glass, 0.4, 20),
@@ -139,8 +143,16 @@ pub fn preset(name: &str) -> Option<ThemeLayer> {
         // Cream sticker cards on navy under cream drips. Navy text: the top bar sits on the
         // drips' cream band (~14.7:1, muted ~7.3:1), the rest on cream cards.
         "blob" => layer(["#f8b48a", "#1d1b3a", "#4e4b6e"], 24, 14, "DM Sans", Ink, 1.0, 0),
+        // The playing cover, frosted, behind glass cards; accent from the cover's colours.
+        "album" => layer(["#ffb86b", "#fbf7f2", "#fbf7f29e"], 24, 12, "Plus Jakarta Sans", Glass, 0.38, 28),
+        // The cover's colours under film grain, warm sleeve-like cards.
+        "vinyl" => layer(["#e9c46a", "#fff8ec", "#fff8eca3"], 14, 10, "Space Grotesk", Glass, 0.5, 18),
         _ => return None,
-    })
+    };
+    if ALBUM_PRESETS.contains(&name) {
+        l.accent_from = Some(AccentFrom::AlbumArt);
+    }
+    Some(l)
 }
 
 fn wall(kind: WallKind, live: Option<LiveKind>, color: Option<&str>, gradient: &[&str], dim: f32) -> WallpaperLayer {
@@ -160,11 +172,11 @@ fn wall(kind: WallKind, live: Option<LiveKind>, color: Option<&str>, gradient: &
 /// A preset's default wallpaper, or `None` for an unknown name (built-in presets and bundled
 /// Omarchy themes, as [`preset`]).
 pub fn preset_wallpaper(name: &str) -> Option<WallpaperLayer> {
-    use WallKind::{Color, Gradient, Live};
+    use WallKind::{AlbumArt, Color, Gradient, Live};
     if let Some(b) = crate::omarchy::builtin(name) {
         return Some(b.wallpaper.clone());
     }
-    Some(match name {
+    let mut w = match name {
         "ember" => wall(Live, Some(LiveKind::Aurora), Some("#0b0b10"), &["#1a1033", "#3b1f5e", "#7c5cff"], 0.35),
         "midnight" => wall(Live, Some(LiveKind::Orbs), Some("#05070f"), &["#05070f", "#0d1838", "#1d3a7a"], 0.3),
         "synth" => wall(Live, Some(LiveKind::Grain), Some("#12002b"), &["#12002b", "#5a0a6e", "#00d4ff"], 0.3),
@@ -175,8 +187,16 @@ pub fn preset_wallpaper(name: &str) -> Option<WallpaperLayer> {
         "candy" => wall(Gradient, None, Some("#f6d0e0"), &["#fbe3ee", "#f6d0e0", "#f2c6da"], 0.0),
         "arcade" => wall(Gradient, None, Some("#24080c"), &["#24080c", "#3b0f16", "#5c1621"], 0.1),
         "blob" => wall(Live, Some(LiveKind::Drip), Some("#1d1b3a"), &["#f6f1e7"], 0.0),
+        "album" => wall(AlbumArt, None, Some("#0c0b10"), &[], 0.28),
+        "vinyl" => wall(AlbumArt, None, Some("#14100c"), &[], 0.32),
         _ => return None,
-    })
+    };
+    w.album_look = match name {
+        "album" => Some(crate::wallpaper::AlbumLook::Frosted),
+        "vinyl" => Some(crate::wallpaper::AlbumLook::Grain),
+        _ => w.album_look,
+    };
+    Some(w)
 }
 
 /// A layer over the defaults (a preset's full look as clients see it).

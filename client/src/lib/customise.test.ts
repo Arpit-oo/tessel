@@ -215,9 +215,9 @@ describe('customise', () => {
       expect(w, p.name).not.toBeNull();
       const [, kind, , live, color, grad, dim] = w!;
       const gradient = grad ? grad.split(',').map((s) => s.trim().replace(/"/g, '')) : [];
-      expect(p.wallpaper).toMatchObject({ kind: kind.toLowerCase(), color, gradient, dim: +dim, ...(live ? { live: live.toLowerCase() } : {}) });
+      expect(p.wallpaper).toMatchObject({ kind: kind.replace(/(.)([A-Z])/g, '$1_$2').toLowerCase(), color, gradient, dim: +dim, ...(live ? { live: live.toLowerCase() } : {}) });
     }
-    expect(PRESETS.map((p) => p.name)).toEqual(['ember', 'midnight', 'synth', 'paper', 'moss', 'mono', 'ink', 'candy', 'arcade', 'blob']);
+    expect(PRESETS.map((p) => p.name)).toEqual(['ember', 'midnight', 'synth', 'paper', 'moss', 'mono', 'ink', 'candy', 'arcade', 'blob', 'album', 'vinyl']);
     // Same names, same order as the host's PRESETS list.
     const names = /pub const PRESETS: \[&str; \d+\] = \[([^\]]*)\]/.exec(themeRs)![1];
     expect(PRESETS.map((p) => p.name)).toEqual(names.split(',').map((s) => s.trim().replace(/"/g, '')));

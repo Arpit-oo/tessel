@@ -99,6 +99,9 @@ pub enum Action {
     Profile(String),
     OpenScreen(String),
     Timer { minutes: u32 },
+    /// Close the app in front on the PC (`"kill_active"`): ends the foreground window's
+    /// process. Refuses protected Windows processes, Tessel itself and the desktop shell.
+    KillActive,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -229,6 +232,28 @@ pub enum WidgetKind {
     },
     /// Synced lyrics of what's playing, drawn by Bountiful Lyrics in the device's lyrics look.
     Lyrics {},
+    /// "Your life in weeks": one dot per week of a `years`-long life from `birth` (YYYY-MM-DD),
+    /// lived weeks filled, this week pulsing. Drawn on the device from its own clock.
+    LifeWeeks {
+        birth: String,
+        #[serde(default = "d_life_years")]
+        years: u32,
+    },
+}
+
+fn d_life_years() -> u32 { 90 }
+
+/// Whether `s` is a real calendar date written `YYYY-MM-DD`.
+pub fn valid_birth(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let num = |r: std::ops::Range<usize>| s.get(r).filter(|t| t.bytes().all(|c| c.is_ascii_digit())).and_then(|t| t.parse::<u32>().ok());
+    let (Some(y), Some(m), Some(d)) = (num(0..4), num(5..7), num(8..10)) else { return false };
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days = match m { 1 | 3 | 5 | 7 | 8 | 10 | 12 => 31, 4 | 6 | 9 | 11 => 30, 2 if leap => 29, 2 => 28, _ => return false };
+    (1900..=2100).contains(&y) && (1..=days).contains(&d)
 }
 
 fn d_timer_minutes() -> u32 { 25 }

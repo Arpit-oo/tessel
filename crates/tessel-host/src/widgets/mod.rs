@@ -57,6 +57,7 @@ pub fn kind_name(k: &WidgetKind) -> &'static str {
         WidgetKind::Gauge { .. } => "gauge",
         WidgetKind::Timer { .. } => "timer",
         WidgetKind::Lyrics { .. } => "lyrics",
+        WidgetKind::LifeWeeks { .. } => "life_weeks",
     }
 }
 

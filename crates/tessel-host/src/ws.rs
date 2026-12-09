@@ -303,6 +303,9 @@ fn screen(name: &str) -> Result<Screen, String> {
         "agents" => Ok(Screen::Agents),
         "deck" => Ok(Screen::Deck),
         "lyrics" => Ok(Screen::Lyrics),
+        // The task list is a sheet the device opens over its deck by itself; if the press
+        // reaches the host anyway (an older client), it just shows the deck.
+        "processes" => Ok(Screen::Deck),
         other => Err(format!("unknown screen \"{other}\"")),
     }
 }

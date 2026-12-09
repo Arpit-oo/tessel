@@ -42,8 +42,9 @@ you focus an app.
 <td width="33%" valign="top">
 
 **Live widgets**<br>
-Dot-matrix clock and timer, now playing, audio visualizer, volume, and CPU/RAM/GPU gauges with a
-Processes sheet and End task. GPU load and temperature gauges need an NVIDIA GPU.
+Dot-matrix clock and timer, now playing, ten audio visualizers, volume, "life in weeks", and
+CPU/RAM/GPU gauges with a Processes sheet and End task. A Close app card ends the app in front
+(hold to confirm). GPU load and temperature gauges need an NVIDIA GPU.
 
 </td>
 </tr>
@@ -58,8 +59,8 @@ shared by every device or kept for one.
 <td valign="top">
 
 **Make it yours**<br>
-Six presets (Ember, Midnight, Synth, Paper, Moss, Mono), glass, solid, outline or minimal cards,
-four fonts, and wallpapers up to live Aurora, Orbs, Grain and album art.
+Twelve presets plus 24 Omarchy themes (and import your own), glass, solid, outline or minimal
+cards, four fonts, and wallpapers up to live Aurora, Orbs, Grain and the playing album cover.
 
 </td>
 <td valign="top">
@@ -195,7 +196,9 @@ More: [Lyrics guide](docs/guide/lyrics.md).
 
 Tap the palette on the deck (or use the PC settings window):
 
-- **Presets:** Ember, Midnight, Synth, Paper, Moss and Mono.
+- **Presets:** Ember, Midnight, Synth, Paper, Moss, Mono, Ink, Candy, Arcade and Blob, plus
+  **Album** and **Vinyl**, whose background is the cover of the song playing (frosted, or under
+  film grain) with the accent taken from its colours.
 - **Cards:** glass, solid, outline or minimal; corner radius, gaps, opacity, blur and icon size.
 - **Fonts:** Plus Jakarta Sans, DM Sans, Space Grotesk, JetBrains Mono.
 - **Accent:** any colour, or taken from the album art.
