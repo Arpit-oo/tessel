@@ -66,7 +66,8 @@ What the import does:
   theme).
 - Downloads up to four pictures from the theme's `backgrounds/` folder. Pictures over 15 MB, or
   that don't open as JPEG, PNG or WebP, are skipped.
-- Only talks to github.com, api.github.com, raw.githubusercontent.com and gitlab.com, over HTTPS.
+- Only talks to github.com, api.github.com, raw.githubusercontent.com, codeload.github.com and
+  gitlab.com, over HTTPS.
   Nothing from the theme runs: Tessel reads the colours and stores the pictures, that's all.
 - Saves the theme as `%APPDATA%\Tessel\themes\<name>.toml` and its pictures in
   `%APPDATA%\Tessel\wallpapers\`. In `tessel.toml` it is `preset = "imported-<name>"`. The theme
@@ -76,9 +77,10 @@ Importing the same repository again updates it. **Delete** (tap twice) removes t
 it is refused while a device uses the theme, so pick another look first. Its pictures stay in the
 wallpapers folder.
 
-GitHub allows 60 unauthenticated API requests an hour per PC. An import uses one (the file list);
-the files themselves come from raw.githubusercontent.com. If the limit is hit, Tessel says so; try
-again later.
+GitHub allows 60 unauthenticated API requests an hour per address, and an import uses one (the
+file list); the files then come from raw.githubusercontent.com. When the limit is used up, or
+raw.githubusercontent.com is blocked on your network, Tessel downloads the theme's archive from
+codeload.github.com instead (up to 100 MB) and takes the same files out of it.
 
 The built-in Omarchy palettes come from [basecamp/omarchy](https://github.com/basecamp/omarchy)
 (MIT licence, Copyright (c) 37signals, LLC).

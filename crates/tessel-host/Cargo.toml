@@ -40,6 +40,8 @@ mdns-sd = "0.22.1"
 if-addrs = "0.15"
 futures-util = "0.3.34"
 mime_guess = "2"
+# Omarchy import: repository archives (.tar.gz) when the file list or raw files are unavailable.
+flate2 = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 # M2c: self-signed TLS for the app (ring: same provider as the app's relay).
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring"] }

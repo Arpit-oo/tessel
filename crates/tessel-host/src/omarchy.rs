@@ -7,9 +7,13 @@
 //! reloads and every snapshot lists the theme; applying it is a normal preset tap
 //! (`imported-<slug>`). Progress and errors go back to the asking session as `theme_status`.
 //!
-//! Only `https://` URLs on github.com, api.github.com, raw.githubusercontent.com and gitlab.com
-//! are ever requested (redirects elsewhere are not followed); every response is size-capped;
-//! nothing from the theme runs: TOML is parsed, pictures are decoded and stored.
+//! When GitHub's API limit is used up, or raw.githubusercontent.com is unreachable (some networks
+//! block it), the repository archive from codeload.github.com is read instead.
+//!
+//! Only `https://` URLs on github.com, api.github.com, raw.githubusercontent.com,
+//! codeload.github.com and gitlab.com are ever requested (redirects elsewhere are not followed);
+//! every response is size-capped; nothing from the theme runs: TOML is parsed, pictures are
+//! decoded and stored.
 use crate::app::{AppState, Session};
 use crate::protocol::{ServerMsg, ThemeState};
 use crate::widgets::BoxFut;
@@ -28,7 +32,7 @@ const MAX_TOML: usize = 256 * 1024;
 /// Longest a whole import may take.
 pub const DEADLINE: Duration = Duration::from_secs(150);
 /// Hosts the importer may talk to.
-pub const ALLOWED_HOSTS: [&str; 4] = ["github.com", "api.github.com", "raw.githubusercontent.com", "gitlab.com"];
+pub const ALLOWED_HOSTS: [&str; 5] = ["github.com", "api.github.com", "raw.githubusercontent.com", "codeload.github.com", "gitlab.com"];
 const IMAGE_EXTS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +100,14 @@ impl Source {
         match self.forge {
             Forge::GitHub => format!("https://raw.githubusercontent.com/{}/{}/HEAD/{}", self.owner, self.repo, encode_path(path)),
             Forge::GitLab => format!("https://gitlab.com/{}/{}/-/raw/HEAD/{}", self.owner, self.repo, encode_path(path)),
+        }
+    }
+
+    /// The default branch as a `.tar.gz` (not counted against GitHub's API limit).
+    pub fn archive_url(&self) -> String {
+        match self.forge {
+            Forge::GitHub => format!("https://codeload.github.com/{}/{}/tar.gz/HEAD", self.owner, self.repo),
+            Forge::GitLab => format!("https://gitlab.com/{}/{}/-/archive/HEAD/{}-HEAD.tar.gz", self.owner, self.repo, self.repo),
         }
     }
 }
@@ -303,15 +315,154 @@ fn net_error(src: &Source, e: FetchError, what: &str) -> String {
     }
 }
 
+/// Largest repository archive (the fallback when the file list or raw files can't be had).
+pub const MAX_ARCHIVE: usize = 100 * 1024 * 1024;
+
+/// Files of a gzipped tar archive (GitHub / GitLab repository archives): each regular file's
+/// path, with the archive's top folder (`<repo>-<sha>/`) taken off, and its size. Reads
+/// `ustar` names (with `prefix`), GNU long names (`L`) and pax `path` records (`x`).
+fn tar_walk(gz: &[u8], mut each: impl FnMut(&str, u64, &mut dyn std::io::Read) -> std::io::Result<bool>) -> Result<(), String> {
+    use std::io::Read;
+    let bad = |e: std::io::Error| format!("The theme's archive is damaged ({e})");
+    if !gz.starts_with(&[0x1f, 0x8b]) {
+        return Err("The theme's archive is damaged (not gzip)".into());
+    }
+    let mut r = flate2::read::GzDecoder::new(gz);
+    let mut header = [0u8; 512];
+    let mut long_name: Option<String> = None;
+    let mut entries = 0usize;
+    loop {
+        if let Err(e) = r.read_exact(&mut header) {
+            // Some writers leave out the closing zero blocks; an archive with nothing in it is
+            // not a repository.
+            return if e.kind() == std::io::ErrorKind::UnexpectedEof && entries > 0 { Ok(()) } else { Err(bad(e)) };
+        }
+        entries += 1;
+        if header.iter().all(|&b| b == 0) {
+            return Ok(());
+        }
+        let field = |a: usize, b: usize| {
+            let s = &header[a..b];
+            String::from_utf8_lossy(&s[..s.iter().position(|&c| c == 0).unwrap_or(s.len())]).into_owned()
+        };
+        let size = u64::from_str_radix(field(124, 136).trim(), 8).map_err(|_| "The theme's archive is damaged".to_string())?;
+        let padded = size.div_ceil(512) * 512;
+        let kind = header[156];
+        {
+        let mut body = (&mut r).take(size);
+        match kind {
+            b'L' | b'x' => {
+                let mut meta = Vec::new();
+                body.read_to_end(&mut meta).map_err(bad)?;
+                let meta = String::from_utf8_lossy(&meta);
+                long_name = if kind == b'L' {
+                    Some(meta.trim_end_matches('\0').to_string())
+                } else {
+                    meta.lines().find_map(|l| l.split_once(" path=").map(|(_, p)| p.to_string())).or(long_name)
+                };
+            }
+            b'0' | 0 => {
+                let prefix = field(345, 500);
+                let name = long_name.take().unwrap_or_else(|| if prefix.is_empty() { field(0, 100) } else { format!("{prefix}/{}", field(0, 100)) });
+                let rel = name.split_once('/').map(|(_, p)| p).unwrap_or("");
+                if !rel.is_empty() && !each(rel, size, &mut body).map_err(bad)? {
+                    return Ok(());
+                }
+                std::io::copy(&mut body, &mut std::io::sink()).map_err(bad)?;
+            }
+            _ => {
+                long_name = None;
+                std::io::copy(&mut body, &mut std::io::sink()).map_err(bad)?;
+            }
+        }
+        }
+        std::io::copy(&mut (&mut r).take(padded - size), &mut std::io::sink()).map_err(bad)?;
+    }
+}
+
+/// Every file in an archive.
+fn archive_tree(gz: &[u8]) -> Result<Vec<Entry>, String> {
+    let mut out = vec![];
+    tar_walk(gz, |p, size, _| {
+        out.push(Entry { path: p.to_string(), size: Some(size) });
+        Ok(true)
+    })?;
+    Ok(out)
+}
+
+/// One file out of an archive, at most `max` bytes.
+fn archive_file(gz: &[u8], path: &str, max: usize) -> Result<Vec<u8>, FetchError> {
+    let mut found: Option<Result<Vec<u8>, FetchError>> = None;
+    tar_walk(gz, |p, size, body| {
+        if p != path {
+            return Ok(true);
+        }
+        found = Some(if size > max as u64 {
+            Err(FetchError::TooLarge)
+        } else {
+            let mut b = Vec::with_capacity(size as usize);
+            body.read_to_end(&mut b)?;
+            Ok(b)
+        });
+        Ok(false)
+    })
+    .map_err(FetchError::Net)?;
+    found.unwrap_or(Err(FetchError::NotFound))
+}
+
+/// Where a theme's files come from: raw file URLs (after the forge's file list), or the whole
+/// repository archive (out of API requests, or raw files unreachable from this network).
+struct Repo {
+    tree: Vec<Entry>,
+    archive: Option<Arc<Vec<u8>>>,
+}
+
+impl Repo {
+    async fn read(&self, fetch: &dyn Fetch, src: &Source, path: &str, max: usize) -> Result<Vec<u8>, FetchError> {
+        match &self.archive {
+            Some(gz) => {
+                let (gz, path) = (gz.clone(), path.to_string());
+                tokio::task::spawn_blocking(move || archive_file(&gz, &path, max))
+                    .await
+                    .unwrap_or_else(|e| Err(FetchError::Net(e.to_string())))
+            }
+            None => fetch.get(&src.raw_url(path), max).await,
+        }
+    }
+
+    async fn from_archive(fetch: &dyn Fetch, src: &Source, progress: &(dyn Fn(String) + Send + Sync)) -> Result<Repo, String> {
+        progress("Downloading the whole theme…".into());
+        let gz = fetch.get(&src.archive_url(), MAX_ARCHIVE).await.map_err(|e| match e {
+            FetchError::TooLarge => "The theme is over 100 MB; it can't be imported without GitHub's file list. Try again in an hour.".to_string(),
+            e => net_error(src, e, "archive"),
+        })?;
+        let gz = Arc::new(gz);
+        let g2 = gz.clone();
+        let tree = tokio::task::spawn_blocking(move || archive_tree(&g2)).await.map_err(|e| e.to_string())??;
+        Ok(Repo { tree, archive: Some(gz) })
+    }
+}
+
 /// Read the repository's file list, its palette and up to [`MAX_BACKGROUNDS`] pictures (each at
 /// most [`crate::media::MAX_UPLOAD`]). `progress` hears each step.
+///
+/// Normally: the forge's file list (one API request), then each file from its raw URL. GitHub
+/// allows 60 API requests an hour per address, and some networks block raw.githubusercontent.com;
+/// in either case the repository archive (codeload.github.com, not rate-limited) is downloaded
+/// instead, up to [`MAX_ARCHIVE`], and the same files are taken out of it.
 pub async fn fetch_theme(fetch: &dyn Fetch, src: &Source, progress: &(dyn Fn(String) + Send + Sync)) -> Result<Fetched, String> {
     progress(format!("Reading {}/{}…", src.owner, src.repo));
-    let tree_body = fetch.get(&src.tree_url(), MAX_TREE).await.map_err(|e| net_error(src, e, "file list"))?;
-    let tree = parse_tree(src.forge, &tree_body)?;
+    let mut repo = match fetch.get(&src.tree_url(), MAX_TREE).await {
+        Ok(body) => Repo { tree: parse_tree(src.forge, &body)?, archive: None },
+        Err(FetchError::RateLimited) => {
+            progress(format!("{}'s API limit for this PC is used up: using the archive…", src.forge_name()));
+            Repo::from_archive(fetch, src, progress).await?
+        }
+        Err(e) => return Err(net_error(src, e, "file list")),
+    };
 
-    let colors = find(&tree, "colors.toml");
-    let alacritty = find(&tree, "alacritty.toml");
+    let colors = find(&repo.tree, "colors.toml").map(|e| e.path.clone());
+    let alacritty = find(&repo.tree, "alacritty.toml").map(|e| e.path.clone());
     if colors.is_none() && alacritty.is_none() {
         return Err(format!(
             "No colors.toml or alacritty.toml found in {}/{}. Is it an Omarchy theme?",
@@ -325,10 +476,18 @@ pub async fn fetch_theme(fetch: &dyn Fetch, src: &Source, progress: &(dyn Fn(Str
         (colors, Palette::from_colors_toml as fn(&str) -> Result<Palette, String>),
         (alacritty, Palette::from_alacritty_toml),
     ] {
-        let Some(f) = file else { continue };
-        let body = fetch.get(&src.raw_url(&f.path), MAX_TOML).await.map_err(|e| net_error(src, e, "colours file"))?;
-        let text = String::from_utf8_lossy(&body);
-        match parse(&text) {
+        let Some(path) = file else { continue };
+        let body = match repo.read(fetch, src, &path, MAX_TOML).await {
+            Ok(b) => b,
+            // Raw files unreachable from here (some networks block the raw host): the archive.
+            Err(FetchError::Net(_)) if repo.archive.is_none() => {
+                progress("Raw files are unreachable from this network: using the archive…".into());
+                repo = Repo::from_archive(fetch, src, progress).await?;
+                repo.read(fetch, src, &path, MAX_TOML).await.map_err(|e| net_error(src, e, "colours file"))?
+            }
+            Err(e) => return Err(net_error(src, e, "colours file")),
+        };
+        match parse(&String::from_utf8_lossy(&body)) {
             Ok(p) => {
                 palette = Some(p);
                 break;
@@ -337,26 +496,30 @@ pub async fn fetch_theme(fetch: &dyn Fetch, src: &Source, progress: &(dyn Fn(Str
         }
     }
     let mut palette = palette.ok_or_else(|| format!("The theme's colours couldn't be read: {why}"))?;
-    if palette.mode.is_none() && tree.iter().any(|e| e.path == "light.mode") {
+    if palette.mode.is_none() && repo.tree.iter().any(|e| e.path == "light.mode") {
         palette.mode = Some("light".into());
     }
 
     let mut images = vec![];
     let mut skipped = vec![];
     let max = crate::media::MAX_UPLOAD;
-    let picks: Vec<&Entry> = backgrounds(&tree).into_iter().filter(|e| {
-        let big = e.size.is_some_and(|s| s > max as u64);
-        if big {
-            skipped.push(format!("{} (over 15 MB)", e.path));
-        }
-        !big
-    }).take(MAX_BACKGROUNDS).collect();
+    let picks: Vec<Entry> = backgrounds(&repo.tree)
+        .into_iter()
+        .filter(|e| {
+            let big = e.size.is_some_and(|s| s > max as u64);
+            if big {
+                skipped.push(format!("{} (over 15 MB)", e.path));
+            }
+            !big
+        })
+        .take(MAX_BACKGROUNDS)
+        .cloned()
+        .collect();
     for (i, e) in picks.iter().enumerate() {
         progress(format!("Downloading background {} of {}…", i + 1, picks.len()));
-        match fetch.get(&src.raw_url(&e.path), max).await {
+        match repo.read(fetch, src, &e.path, max).await {
             Ok(b) => images.push((e.path.clone(), b)),
             Err(FetchError::TooLarge) => skipped.push(format!("{} (over 15 MB)", e.path)),
-            Err(FetchError::RateLimited) => return Err(net_error(src, FetchError::RateLimited, "pictures")),
             Err(err) => skipped.push(format!("{} ({})", e.path, net_error(src, err, "picture"))),
         }
     }

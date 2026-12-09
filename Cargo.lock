@@ -2957,6 +2957,7 @@ dependencies = [
  "base64 0.23.1",
  "cpal",
  "enigo",
+ "flate2",
  "futures-util",
  "hex",
  "if-addrs",
