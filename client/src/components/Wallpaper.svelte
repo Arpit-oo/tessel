@@ -1,6 +1,7 @@
 <!--
   The wallpaper behind everything: none (the classic accent glow), a colour, a gradient, an
-  uploaded image, the current album art (blurred, slowly drifting) or a live WebGL shader.
+  uploaded image, the current album art (blurred, slowly drifting), a live WebGL shader or a
+  still SVG pattern (drip, sparkle: wallpapers/pattern.ts, painted once, no frames).
   Pictures are baked once with their blur/saturation (wallpapers/image.ts); the live shader runs
   in a paced loop (wallpapers/gl.ts) that follows the quality tier and stops while hidden or
   paused. Tilt parallax moves the whole picture layer a few pixels.
@@ -13,7 +14,7 @@
   import { startParallax } from '../lib/parallax';
   import type { Wallpaper } from '../lib/protocol';
   import type { Tier } from '../lib/quality';
-  import { livePalette, parseHex, saturateHex } from '../lib/theme';
+  import { livePalette, parseHex, patternInk, saturateHex } from '../lib/theme';
   import { aurora } from '../wallpapers/aurora';
   import { canvasSize, createLiveLoop, createRenderer, type LiveShader } from '../wallpapers/gl';
   import { LiveWallpaper, wallpaperMotion } from '../wallpapers/live';
@@ -22,6 +23,7 @@
   import { ALBUM_BACKGROUND } from '../lib/bountiful';
   import LyricsStage from './LyricsStage.svelte';
   import { orbs } from '../wallpapers/orbs';
+  import { isPattern, patternPaint } from '../wallpapers/pattern';
 
   let { wallpaper, albumArt = null, albumPalette = null, tier = 1, accent = '#7c5cff', paused = false, onframe }: {
     wallpaper: Wallpaper;
@@ -48,7 +50,9 @@
   const sat = $derived(Math.max(0, Math.min(2, wallpaper.saturation)));
   const blurPx = $derived(wallpaper.blur);
   const imageFile = $derived(kind === 'image' ? wallpaper.image : null);
-  const liveName = $derived(kind === 'live' ? wallpaper.live : null);
+  /** Drip and sparkle are still patterns in the static paint, not shaders. */
+  const pattern = $derived(kind === 'live' && isPattern(wallpaper.live) ? wallpaper.live : null);
+  const liveName = $derived(kind === 'live' && !pattern ? wallpaper.live : null);
   const parallax = $derived(wallpaper.parallax);
   /** Album art drawn as a Bountiful Lyrics backdrop (frosted, grain, cinematic, ambient), not Tessel's drift. */
   const albumLook = $derived(kind === 'album_art' && wallpaper.album_look && wallpaper.album_look !== 'drift' ? wallpaper.album_look : null);
@@ -82,6 +86,7 @@
     const stops = wallpaper.gradient.filter((c) => parseHex(c));
     if (kind === 'gradient' && stops.length >= 2) return meshGradient(stops, wallpaper.angle ?? 155);
     if (kind === 'gradient' && stops.length === 1) return saturateHex(stops[0], sat);
+    if (pattern) return patternPaint(pattern, saturateHex(color, sat), saturateHex(patternInk(wallpaper), sat));
     // Pictures (while loading / missing) and live without WebGL: the live palette as a gradient.
     const [c0, c1, c2] = livePalette(wallpaper, accent);
     return meshGradient([c0, c1, c2]);
@@ -255,7 +260,7 @@
         {#key art}
           <div class="art" bind:this={artEl} style:background-image="url('{art}')" transition:fade={{ duration: 1200 }}></div>
         {/key}
-      {:else if kind === 'live'}
+      {:else if kind === 'live' && !pattern}
         <div class="live-box" class:failed={glFailed} bind:this={liveBox}></div>
       {/if}
     </div>

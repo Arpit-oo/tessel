@@ -210,6 +210,11 @@ fn handle_text(st: &Arc<AppState>, sess: &Arc<Session>, text: &str) {
         }
     };
     match msg {
+        ClientMsg::Nav { cmd: NavMsg::Home } => {
+            let start = st.start_profile_for(&st.session_device_name(sess));
+            navigate(st, sess, NavCmd::OpenScreen(Screen::Deck));
+            navigate(st, sess, NavCmd::Profile(start));
+        }
         ClientMsg::Nav { cmd } => match nav_cmd(cmd) {
             Ok(c) => navigate(st, sess, c),
             Err(e) => sess.send(ServerMsg::banner("error", e)),
@@ -285,6 +290,7 @@ fn nav_cmd(m: NavMsg) -> Result<NavCmd, String> {
         NavMsg::Profile(p) => NavCmd::Profile(p),
         NavMsg::OpenScreen(s) => NavCmd::OpenScreen(screen(&s)?),
         NavMsg::ToggleLock => NavCmd::ToggleLock,
+        NavMsg::Home => return Err("home is handled by the session".into()),
     })
 }
 

@@ -6,10 +6,12 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum WallKind { #[default] None, Color, Gradient, Image, Live, AlbumArt }
 
-/// Built-in live (shader) wallpapers.
+/// Built-in live wallpapers: WebGL shaders (aurora, orbs, grain) and still patterns drawn in
+/// the wallpaper's first gradient stop over its colour (drip: blobs melting from the top edge;
+/// sparkle: faint four-point stars).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum LiveKind { #[default] Aurora, Orbs, Grain }
+pub enum LiveKind { #[default] Aurora, Orbs, Grain, Drip, Sparkle }
 
 /// How `kind = "album_art"` draws the cover: Tessel's slow drift, or one of Bountiful Lyrics'
 /// backdrops (frosted glass, film grain over album colours, cinematic blur, ambient light).

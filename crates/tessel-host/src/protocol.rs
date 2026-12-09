@@ -23,6 +23,8 @@ pub enum NavMsg {
     Profile(String),
     OpenScreen(String),
     ToggleLock,
+    /// Home button: this device's start profile, top level, deck screen.
+    Home,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -135,6 +137,8 @@ mod tests {
     fn client_msgs_parse() {
         let m: ClientMsg = serde_json::from_str(r#"{"t":"press","tile":"home/0,0","kind":"hold"}"#).unwrap();
         assert_eq!(m, ClientMsg::Press { tile: "home/0,0".into(), kind: PressKind::Hold });
+        let m: ClientMsg = serde_json::from_str(r#"{"t":"nav","cmd":"home"}"#).unwrap();
+        assert_eq!(m, ClientMsg::Nav { cmd: NavMsg::Home });
         let m: ClientMsg = serde_json::from_str(r#"{"t":"nav","cmd":{"folder":"apps"}}"#).unwrap();
         assert_eq!(m, ClientMsg::Nav { cmd: NavMsg::Folder("apps".into()) });
         let m: ClientMsg = serde_json::from_str(r#"{"t":"nav","cmd":"back"}"#).unwrap();

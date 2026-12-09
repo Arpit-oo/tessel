@@ -4,7 +4,7 @@ import type { LyricsMsg } from './lyrics';
 import type { ProcRow, ProcSort } from './procs';
 
 export type AccentFrom = 'manual' | 'wallpaper' | 'album_art';
-export type TileStyleKind = 'glass' | 'solid' | 'outline' | 'minimal';
+export type TileStyleKind = 'glass' | 'solid' | 'outline' | 'minimal' | 'ink' | 'candy' | 'glow';
 /** Fully resolved theme for this device (presets + global + device layers). */
 export interface Theme {
   accent: string;
@@ -24,7 +24,7 @@ export interface Theme {
   idle_minutes: number;
 }
 export type WallKind = 'none' | 'color' | 'gradient' | 'image' | 'live' | 'album_art';
-export type LiveKind = 'aurora' | 'orbs' | 'grain';
+export type LiveKind = 'aurora' | 'orbs' | 'grain' | 'drip' | 'sparkle';
 /** How `album_art` draws the cover: Tessel's drift, or a Bountiful Lyrics backdrop. */
 export type AlbumLook = 'drift' | 'frosted' | 'grain' | 'cinematic' | 'ambient';
 export type Orientation = 'landscape' | 'portrait';
@@ -217,6 +217,8 @@ export interface EditResult { ok: boolean; msg?: string; rev?: number; can_undo:
 export type NavCmd =
   | 'back'
   | 'toggle_lock'
+  /** This device's start profile, top level, deck screen. */
+  | 'home'
   | { folder: string }
   | { profile: string }
   | { open_screen: Screen };

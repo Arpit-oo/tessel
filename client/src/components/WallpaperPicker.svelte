@@ -1,7 +1,7 @@
 <!--
   Wallpaper studio (inside Customise): the six kinds as preview tiles, then the chosen kind's
   editor — colour swatches, a gradient builder (2–3 stops + angle), a photo from the gallery, the
-  three live styles, album art — then dim / blur / saturation and tilt parallax.
+  live styles (three shaders, two still patterns), album art — then dim / blur / saturation and tilt parallax.
 
   `oninput` previews a patch (a drag in progress), `onchange` saves one; both carry
   set_wallpaper patches from `wallpaperPatch`.
@@ -12,6 +12,7 @@
   import { ui } from '../lib/icons';
   import type { AlbumLook, LiveKind, WallKind, Wallpaper } from '../lib/protocol';
   import { livePalette } from '../lib/theme';
+  import { isPattern } from '../wallpapers/pattern';
   import Icon from './Icon.svelte';
   import Slider from './Slider.svelte';
 
@@ -42,6 +43,8 @@
     { live: 'aurora', label: 'Aurora', blurb: 'Flowing bands' },
     { live: 'orbs', label: 'Orbs', blurb: 'Slow colour blobs' },
     { live: 'grain', label: 'Grain', blurb: 'Film grain over a gradient' },
+    { live: 'drip', label: 'Drip', blurb: 'Blobs melting from the top' },
+    { live: 'sparkle', label: 'Sparkle', blurb: 'Faint stars, still' },
   ];
   /** Album-art looks: Tessel's drift, then Bountiful Lyrics' backdrops. */
   const ALBUM: { look: AlbumLook; label: string; blurb: string }[] = [
@@ -198,7 +201,7 @@
           <button class="live {l.live}" class:on={wall.live === l.live} aria-pressed={wall.live === l.live}
             style:--l0={palette[0]} style:--l1={palette[1]} style:--l2={palette[2]} style:--l3={palette[3]}
             onclick={() => onchange(wallpaperPatch('live', l.live))}>
-            <span class="lv"><i></i><i></i><i></i></span>
+            <span class="lv" style:background={isPattern(l.live) ? wallPaint({ ...wall, live: l.live }, accent, 0.22) : undefined}><i></i><i></i><i></i></span>
             <span class="ln">{l.label}</span>
             <span class="lb">{l.blurb}</span>
           </button>
@@ -326,6 +329,9 @@
   .grain .lv { background: linear-gradient(160deg, var(--l0), var(--l1) 55%, var(--l3)); }
   .grain .lv i { inset: -50%; opacity: 0.35; mix-blend-mode: overlay; background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); animation: grain 0.9s steps(4) infinite; }
   .grain .lv i:nth-child(n + 2) { display: none; }
+  /* Drip, sparkle: the pattern itself (inline background), nothing moving. */
+  .drip .lv i,
+  .sparkle .lv i { display: none; }
   @keyframes grain { 0% { transform: translate(0, 0); } 25% { transform: translate(-6%, 4%); } 50% { transform: translate(5%, -5%); } 75% { transform: translate(-3%, -6%); } 100% { transform: translate(0, 0); } }
 
   .adjust { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px 28px; }

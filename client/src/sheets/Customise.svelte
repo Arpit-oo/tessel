@@ -55,6 +55,9 @@
     { id: 'solid', label: 'Solid' },
     { id: 'outline', label: 'Outline' },
     { id: 'minimal', label: 'Minimal' },
+    { id: 'ink', label: 'Ink' },
+    { id: 'candy', label: 'Candy' },
+    { id: 'glow', label: 'Glow' },
   ];
   const SOURCES: { id: AccentFrom; label: string }[] = [
     { id: 'manual', label: 'Pick' },
@@ -542,6 +545,13 @@
   .outline .mini i { border: 1.5px solid rgb(255 255 255 / 0.55); }
   .minimal .mini i { background: transparent; position: relative; }
   .minimal .mini i::after { content: ''; position: absolute; inset: 7px; border-radius: 3px; background: rgb(255 255 255 / 0.7); }
+  .ink .mini { background: #f4efe4; }
+  .ink .mini i { border-radius: 9px; background: #fbf8f1; border: 2px solid #111; box-shadow: 2px 2px 0 #111; }
+  .candy .mini { background: #f6d0e0; }
+  .candy .mini i { border-radius: 9px; background: #ef6f8e; }
+  .candy .mini i + i { background: #1b6f64; }
+  .glow .mini { background: linear-gradient(150deg, color-mix(in oklab, var(--accent) 25%, #1a0a0e), #12070a); }
+  .glow .mini i { background: color-mix(in oklab, var(--accent) 24%, #140c0e); border: 1px solid color-mix(in oklab, var(--accent) 35%, transparent); box-shadow: 0 0 12px -3px var(--accent); }
   .sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px 28px; }
 
   .toggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; }

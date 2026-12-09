@@ -370,8 +370,7 @@
 
   function goHome() {
     if (!snap) return;
-    if (snap.screen === 'agents') nav({ open_screen: 'deck' });
-    for (let i = 0; i < snap.path.length; i++) nav('back');
+    nav('home'); // host: start profile, top level, deck (also from Coding/Media or Agents/Lyrics)
   }
   function toCrumb(depth: number) {
     if (!snap) return;

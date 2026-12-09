@@ -3,7 +3,8 @@
  * plus the colour helpers behind "accent from wallpaper / album art".
  *
  * Variables: --accent --on-accent --radius --gap --font --tile-opacity --blur --icon-scale --text --muted.
- * Attributes: data-tile-style (glass|solid|outline|minimal), data-scheme (dark|light, from the
+ * Light themes also get --accent-ink (accent darkened until it reads on light surfaces).
+ * Attributes: data-tile-style (glass|solid|outline|minimal|ink|candy|glow), data-scheme (dark|light, from the
  * text colour), data-labels (on|off). Everything derived (glow, edges, glass fill) is in theme.css.
  */
 import type { Theme, Wallpaper } from './protocol';
@@ -51,7 +52,56 @@ export function applyTheme(t: Theme, root: HTMLElement): void {
   root.setAttribute('data-tile-style', t.tile_style);
   root.setAttribute('data-labels', t.labels ? 'on' : 'off');
   // Dark ink means a light theme (Paper): surfaces, edges and shadows flip in theme.css.
-  root.setAttribute('data-scheme', isLightColor(text) ? 'dark' : 'light');
+  const light = !isLightColor(text);
+  root.setAttribute('data-scheme', light ? 'light' : 'dark');
+  // Accent-coloured text (pins, gauge arcs, the pressed icon) on light surfaces: a pale accent
+  // (Blob's peach) is darkened until it reads. Dark themes keep theme.css's own mix.
+  if (light) set('--accent-ink', readableInk(accent, LIGHT_SURFACES));
+  else root.style.removeProperty('--accent-ink');
+}
+
+/** The lightest surfaces a light theme draws text on (card, paper background, Blob's cream). */
+const LIGHT_SURFACES = ['#ffffff', '#f2ede3', '#fbf8f1'];
+
+/** `c` darkened (at least as much as theme.css's 15% black) until it reaches 4.5:1 on every `bgs`. */
+export function readableInk(c: string, bgs: readonly string[]): string {
+  const base = parseHex(c) ? c : DEFAULT_ACCENT;
+  for (let t = 0.15; t < 1; t += 0.05) {
+    const ink = mixHex(base, '#000000', t);
+    if (bgs.every((bg) => contrast(ink, bg) >= 4.5)) return ink;
+  }
+  return '#000000';
+}
+
+// ── Card styles ──────────────────────────────────────────────────────────────
+
+/**
+ * Candy cards: four solid blocks (coral, sunflower, deep teal, butter cream) with the ink that
+ * reads on each. Tile.svelte draws them; each fill/ink pair is >= 4.5:1, muted text too.
+ */
+export const CANDY: readonly { fill: string; ink: string }[] = [
+  { fill: '#ef6f8e', ink: '#22101a' },
+  { fill: '#f7b733', ink: '#22101a' },
+  { fill: '#1b6f64', ink: '#fbf6dc' },
+  { fill: '#fbf6dc', ink: '#22101a' },
+];
+/** Share of ink in a candy card's muted text (the rest is the fill): `color-mix(in srgb, ...)`. */
+export const CANDY_MUTED = 0.88;
+
+/** Which candy colour a card at `pos` gets: no two touching cards (sides or corners) match. */
+export function candySwatch([x, y]: readonly [number, number]): number {
+  return (((x + 2 * y) % 4) + 4) % 4;
+}
+
+/**
+ * The colour a pattern wallpaper (drip, sparkle) draws its shapes in: the first gradient stop that
+ * stands out from the base colour (>= 3:1), else cream on dark / ink on light.
+ */
+export function patternInk(w: Pick<Wallpaper, 'color' | 'gradient'>): string {
+  const base = parseHex(w.color) ? w.color : '#0b0b10';
+  const stop = w.gradient.find((c) => parseHex(c) && contrast(c, base) >= 3);
+  if (stop) return stop;
+  return isLightColor(base) ? '#111111' : '#f6f1e7';
 }
 
 /** The accent to paint with, after `accent_from`. Falls back to the manual accent. */
