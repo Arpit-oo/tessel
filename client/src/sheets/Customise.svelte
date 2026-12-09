@@ -380,14 +380,14 @@
 
     <section class="sec">
       <h3>Imported</h3>
-      <form class="import" onsubmit={(e) => { e.preventDefault(); startImport(); }}>
+      <form class="import" novalidate onsubmit={(e) => { e.preventDefault(); startImport(); }}>
         <label class="url">
           <Icon node={ui.Link} size={18} />
           <input
-            type="url"
+            type="text"
             inputmode="url"
             bind:value={importUrl}
-            placeholder="https://github.com/owner/omarchy-name-theme"
+            placeholder="https://github.com/owner/omarchy-name-theme or owner/repo"
             aria-label="Omarchy theme git URL"
             spellcheck="false"
             autocomplete="off"
