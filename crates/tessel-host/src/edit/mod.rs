@@ -76,6 +76,12 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Run `f` while no edit or undo runs (deleting an imported theme checks it is unused first).
+pub(crate) fn locked<T>(f: impl FnOnce() -> T) -> T {
+    let _g = lock();
+    f()
+}
+
 /// Apply `op` for `device`, which last saw config revision `rev`. On success the files are
 /// written, the edit is recorded for undo and the config reloaded; returns the config revision
 /// after the edit (the client's next edit may use it before the new snapshot arrives). On error
