@@ -149,7 +149,9 @@ fn imported_theme_file_round_trips_and_applies_by_name() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("themes")).unwrap();
     let imp = osaka_import();
-    std::fs::write(dir.path().join("themes/osaka-jade.toml"), imp.to_toml()).unwrap();
+    let text = imp.to_toml();
+    assert!(text.contains("tile_opacity = 0.62\n") && text.contains("dim = 0.3\n"), "tidy floats:\n{text}");
+    std::fs::write(dir.path().join("themes/osaka-jade.toml"), text).unwrap();
     std::fs::write(dir.path().join("tessel.toml"), "[theme]\npreset = \"imported-osaka-jade\"\n[devices.Tab.theme]\nradius = 4\n").unwrap();
     let cfg = load_dir(dir.path()).unwrap();
     assert_eq!(cfg.themes.get("imported-osaka-jade"), Some(&imp));

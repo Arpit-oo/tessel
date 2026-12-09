@@ -380,7 +380,18 @@ impl ImportedTheme {
 
     /// The file's text, with a header comment.
     pub fn to_toml(&self) -> String {
-        let body = toml::to_string(self).expect("imported theme serialises");
+        // f32 keys (opacity, dim) print as 0.6200000047683716 otherwise: keep 4 decimals.
+        fn tidy(v: &mut toml::Value) {
+            match v {
+                toml::Value::Float(f) => *f = (*f * 10_000.0).round() / 10_000.0,
+                toml::Value::Table(t) => t.iter_mut().for_each(|(_, v)| tidy(v)),
+                toml::Value::Array(a) => a.iter_mut().for_each(tidy),
+                _ => {}
+            }
+        }
+        let mut v = toml::Value::try_from(self).expect("imported theme serialises");
+        tidy(&mut v);
+        let body = toml::to_string(&v).expect("imported theme serialises");
         format!("# Omarchy theme imported by Tessel from {}\n# Apply it from Customise > Imported, or set `preset = \"imported-<file name>\"` in [theme].\n\n{body}", self.source)
     }
 }
