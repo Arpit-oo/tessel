@@ -1,0 +1,61 @@
+name = "Studio"
+grid = { cols = 6, rows = 4 }
+
+[[tile]]
+id = "np"
+pos = [0, 0]
+span = [3, 2]
+widget = "now_playing"
+
+[[tile]]
+id = "vis"
+pos = [3, 0]
+span = [3, 2]
+widget = { kind = "visualizer", style = "terrain" }
+
+[[tile]]
+id = "lyr"
+pos = [0, 2]
+span = [3, 2]
+widget = { kind = "lyrics" }
+on.tap = { open_screen = "lyrics" }
+
+[[tile]]
+id = "prev"
+pos = [3, 2]
+label = "Previous"
+icon = "skip-back"
+on.tap = { media = "prev" }
+
+[[tile]]
+id = "play"
+pos = [4, 2]
+label = "Play / Pause"
+icon = "play"
+on.tap = { media = "play_pause" }
+
+[[tile]]
+id = "next"
+pos = [5, 2]
+label = "Next"
+icon = "skip-forward"
+on.tap = { media = "next" }
+
+[[tile]]
+id = "vol"
+pos = [3, 3]
+widget = "volume"
+
+[[tile]]
+id = "spotify"
+pos = [4, 3]
+label = "Spotify"
+icon = "disc-3"
+on.tap = { launch = { path = "C:/Users/<you>/AppData/Roaming/Spotify/Spotify.exe" } }
+
+[[tile]]
+id = "home"
+pos = [5, 3]
+label = "Home"
+icon = "house"
+on.tap = { profile = "home" }

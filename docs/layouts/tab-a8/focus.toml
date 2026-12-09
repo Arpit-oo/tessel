@@ -1,0 +1,64 @@
+name = "Focus"
+grid = { cols = 6, rows = 4 }
+
+[[tile]]
+id = "clock"
+pos = [0, 0]
+span = [3, 2]
+widget = { kind = "clock", style = "dot_matrix", seconds = true, date = true }
+
+[[tile]]
+id = "pomo"
+pos = [3, 0]
+span = [2, 2]
+widget = { kind = "timer", minutes = 25 }
+
+[[tile]]
+id = "break"
+pos = [5, 0]
+widget = { kind = "timer", minutes = 5 }
+
+[[tile]]
+id = "watch"
+pos = [5, 1]
+widget = { kind = "timer", mode = "stopwatch" }
+
+[[tile]]
+id = "vis"
+pos = [0, 2]
+span = [2, 2]
+widget = { kind = "visualizer", style = "orb" }
+
+[[tile]]
+id = "lyr"
+pos = [2, 2]
+span = [2, 2]
+widget = { kind = "lyrics" }
+
+[[tile]]
+id = "notion"
+pos = [4, 2]
+label = "Notion"
+icon = "notebook-pen"
+on.tap = { launch = { path = "C:/Users/<you>/AppData/Local/Programs/Notion/Notion.exe" } }
+
+[[tile]]
+id = "obsidian"
+pos = [5, 2]
+label = "Obsidian"
+icon = "gem"
+on.tap = { launch = { path = "C:/Program Files/Obsidian/Obsidian.exe" } }
+
+[[tile]]
+id = "dnd"
+pos = [4, 3]
+label = "Notifications"
+icon = "bell-off"
+on.tap = { hotkey = "win+n" }
+
+[[tile]]
+id = "home"
+pos = [5, 3]
+label = "Home"
+icon = "house"
+on.tap = { profile = "home" }
