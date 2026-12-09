@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import themeRs from '../../../crates/tessel-core/src/theme.rs?raw';
 import { LookSaver, PresetUndo, presetOp, shadowOf, themeOp, themePatch, wallPaint, wallpaperOp, wallpaperPatch, type Hidden, type LookChange } from './customise';
 import { BUSY, LOST } from './edit';
-import { PRESETS } from './presets';
-import type { EditOp, EditResult, Overrides } from './protocol';
+import { matchPreset, OMARCHY_PRESETS, presetByName, PRESETS, setImported } from './presets';
+import type { EditOp, EditResult, ImportedTheme, Overrides } from './protocol';
 
 /** A saver over a fake editor: records ops; each answer is given by hand with `answer`. */
 function setup(hidden?: Hidden) {
@@ -221,6 +221,51 @@ describe('customise', () => {
     // Same names, same order as the host's PRESETS list.
     const names = /pub const PRESETS: \[&str; \d+\] = \[([^\]]*)\]/.exec(themeRs)![1];
     expect(PRESETS.map((p) => p.name)).toEqual(names.split(',').map((s) => s.trim().replace(/"/g, '')));
+  });
+
+  it('omarchy_presets_match_the_hosts_names', () => {
+    // omarchy.json is generated and checked by crates/tessel-core/tests/omarchy.rs; its names must
+    // be the ones theme.rs's schema accepts, in BUILTINS order.
+    const slugs = /omarchy-\(([^)]*)\)/.exec(themeRs)![1].split('|');
+    expect(OMARCHY_PRESETS).toHaveLength(24);
+    expect([...OMARCHY_PRESETS.map((p) => p.name)].sort()).toEqual(slugs.map((s) => `omarchy-${s}`).sort());
+    for (const p of OMARCHY_PRESETS) {
+      expect(p.theme.font).toBe('JetBrains Mono');
+      expect(presetByName(p.name)).toBe(p);
+      expect(p.wallpaper.kind).toBe('gradient');
+    }
+    const tokyo = presetByName('omarchy-tokyo-night')!;
+    expect(tokyo.label).toBe('Tokyo Night');
+    expect(tokyo.theme.accent).toBe('#7aa2f7');
+    expect(matchPreset(tokyo.theme)).toBe('omarchy-tokyo-night');
+  });
+
+  it('imported_themes_are_presets_with_their_background', () => {
+    const tokyo = presetByName('omarchy-tokyo-night')!;
+    const pic = `${'a'.repeat(64)}.jpg`;
+    const imp: ImportedTheme = {
+      name: 'imported-osaka-jade',
+      label: 'Osaka Jade',
+      source: 'https://github.com/Justikun/omarchy-osaka-jade-theme',
+      light: false,
+      theme: { ...tokyo.theme, accent: '#509475', text: '#c1c497' },
+      wallpaper: { kind: 'image', live: 'aurora', album_look: 'drift', color: '#111c18', gradient: ['#0b1210', '#111c18', '#233b31'], angle: 155, image: pic, dim: 0.3, blur: 0, saturation: 1, parallax: true },
+      backgrounds: [pic, `${'b'.repeat(64)}.jpg`],
+    };
+    expect(presetByName(imp.name)).toBeUndefined();
+    const list = setImported([imp]);
+    expect(list[0]).toMatchObject({ name: 'imported-osaka-jade', label: 'Osaka Jade', blurb: '2 backgrounds' });
+    expect(presetByName(imp.name)?.wallpaper.image).toBe(pic);
+    expect(matchPreset(imp.theme)).toBe('imported-osaka-jade');
+    // A tap previews its whole look, its picture included.
+    const { saver, sent } = setup();
+    saver.push({ kind: 'theme', scope: 'device', preset: imp.name, patch: {} });
+    expect(saver.overlay().theme.accent).toBe('#509475');
+    expect(saver.overlay().wallpaper.landscape).toMatchObject({ kind: 'image', image: pic, dim: 0.3 });
+    vi.advanceTimersByTime(300);
+    expect(sent).toEqual([{ op: 'set_theme', scope: 'device', preset: 'imported-osaka-jade', patch: {} }]);
+    setImported(undefined);
+    expect(presetByName(imp.name)).toBeUndefined();
   });
 
   it('pattern_wallpapers_paint_their_shapes_over_their_colour', () => {

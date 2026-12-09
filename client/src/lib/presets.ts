@@ -4,20 +4,26 @@
  * while a tap is saving. The host stays the authority — the resolved look always comes back in
  * the snapshot. customise.test.ts `preset_mirror_matches_the_host` reads theme.rs and fails
  * when the two drift apart.
+ *
+ * Also the other looks a preset tap can apply: the 24 Omarchy themes bundled with the host
+ * (`omarchy-<slug>`, from omarchy.json, which crates/tessel-core/tests/omarchy.rs generates and
+ * checks), and the Omarchy themes imported on this host (`imported-<slug>`, from the snapshot:
+ * the Customise sheet hands them over with `setImported`).
  */
-import type { Theme, Wallpaper } from './protocol';
+import omarchyLooks from './omarchy.json';
+import type { ImportedTheme, Theme, Wallpaper } from './protocol';
 
 export type PresetName = 'ember' | 'midnight' | 'synth' | 'paper' | 'moss' | 'mono' | 'ink' | 'candy' | 'arcade' | 'blob';
 
-export interface Preset {
-  name: PresetName;
+export interface Preset<N extends string = PresetName> {
+  name: N;
   label: string;
   /** One line under the thumbnail. */
   blurb: string;
   /** Every theme key (a preset applies fully). */
   theme: Theme;
   /** The preset's default wallpaper (keys the host sets; the rest stay at their defaults). */
-  wallpaper: Pick<Wallpaper, 'kind' | 'color' | 'gradient' | 'dim'> & { live?: Wallpaper['live'] };
+  wallpaper: Pick<Wallpaper, 'kind' | 'color' | 'gradient' | 'dim'> & { live?: Wallpaper['live']; angle?: number; image?: string | null };
 }
 
 type Look = Pick<Theme, 'accent' | 'text' | 'muted' | 'radius' | 'gap' | 'font' | 'tile_style' | 'tile_opacity' | 'blur'>;
@@ -97,17 +103,41 @@ export const PRESETS: readonly Preset[] = [
   },
 ];
 
-export function presetByName(name: string): Preset | undefined {
-  return PRESETS.find((p) => p.name === name);
+/** The Omarchy themes bundled with the host, as presets `omarchy-<slug>` (host order). */
+export const OMARCHY_PRESETS: readonly Preset<string>[] = omarchyLooks as unknown as Preset<string>[];
+
+/** An imported theme as a preset (its first background, if any, is its thumbnail). */
+export function importedPreset(t: ImportedTheme): Preset<string> {
+  const w = t.wallpaper;
+  return {
+    name: t.name,
+    label: t.label,
+    blurb: t.backgrounds.length === 1 ? '1 background' : `${t.backgrounds.length} backgrounds`,
+    theme: t.theme,
+    wallpaper: { kind: w.kind, live: w.live, color: w.color, gradient: w.gradient, dim: w.dim, angle: w.angle, image: w.image },
+  };
+}
+
+let imported: readonly Preset<string>[] = [];
+
+/** The imported themes the latest snapshot lists (Customise calls this on every snapshot). */
+export function setImported(list: readonly ImportedTheme[] | undefined): readonly Preset<string>[] {
+  imported = (list ?? []).map(importedPreset);
+  return imported;
+}
+
+export function presetByName(name: string): Preset<string> | undefined {
+  return PRESETS.find((p) => p.name === name) ?? OMARCHY_PRESETS.find((p) => p.name === name) ?? imported.find((p) => p.name === name);
 }
 
 /** The preset whose look the resolved theme still is (accent, font, style, radius), if any. */
-export function matchPreset(t: Theme): PresetName | null {
-  const hit = PRESETS.find((p) =>
+export function matchPreset(t: Theme): string | null {
+  const same = (p: Preset<string>) =>
     p.theme.accent.toLowerCase() === t.accent.toLowerCase()
     && p.theme.font === t.font
     && p.theme.tile_style === t.tile_style
     && p.theme.radius === t.radius
-    && p.theme.text.toLowerCase() === t.text.toLowerCase());
+    && p.theme.text.toLowerCase() === t.text.toLowerCase();
+  const hit = PRESETS.find(same) ?? imported.find(same) ?? OMARCHY_PRESETS.find(same);
   return hit?.name ?? null;
 }

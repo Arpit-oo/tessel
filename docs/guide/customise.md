@@ -28,6 +28,61 @@ Choose **All devices** or **This device** first. A per-device look sits on top o
 A preset sets accent, text colours, card style, radius, gap, font, opacity and blur in one go. You
 can then change any of them.
 
+## Omarchy themes
+
+The **Omarchy** section has the 24 themes that ship with [Omarchy](https://omarchy.org): Tokyo
+Night, Catppuccin, Catppuccin Latte, Ethereal, Everforest, Flexoki Light, Gruvbox, Hackerman, Jade
+Horse, Kanagawa, Last Horizon, Lumon, Lupine, Matte Black, Miasma, Nord, Retro 82, Ristretto, Rosé
+Pine, Solitude, Starship, Anduril Bluechip, Vantablack and White. Tap one like any preset (Undo
+works the same way).
+
+How a palette becomes a deck look:
+
+- **Accent:** the theme's `accent` (else its blue).
+- **Text:** the theme's foreground. If it isn't readable (at least 4.5:1) on the wallpaper and on
+  the cards, Tessel moves it towards white (dark themes) or black (light themes) just far enough.
+- **Muted text:** the theme's dim foreground, moved towards the text until it reads too.
+- **Cards:** glass, radius 10, gap 10, JetBrains Mono (Omarchy's terminal look).
+- **Wallpaper:** a gradient of the theme's own colours (darker background, background and an
+  accent glow; light themes go from the background to a faint accent tint). Built-in themes have
+  no pictures.
+
+In `tessel.toml` the names are `omarchy-<name>`, for example `preset = "omarchy-tokyo-night"`.
+
+### Import a community theme
+
+Any Omarchy theme on GitHub or GitLab can be imported:
+
+1. Open **Customise** and scroll to **Imported**.
+2. Paste the theme's git URL, for example `https://github.com/Justikun/omarchy-osaka-jade-theme`.
+   `owner/repo`, a `.git` ending and `git@github.com:owner/repo.git` work too.
+3. Tap **Import Omarchy theme**. The PC (not the tablet) downloads it and shows each step.
+4. Tap the new card to apply it. If the theme has several backgrounds, pick one under the cards,
+   or **Palette** for the colour gradient instead.
+
+What the import does:
+
+- Reads `colors.toml`, or `alacritty.toml` for older themes (a `light.mode` file marks a light
+  theme).
+- Downloads up to four pictures from the theme's `backgrounds/` folder. Pictures over 15 MB, or
+  that don't open as JPEG, PNG or WebP, are skipped.
+- Only talks to github.com, api.github.com, raw.githubusercontent.com and gitlab.com, over HTTPS.
+  Nothing from the theme runs: Tessel reads the colours and stores the pictures, that's all.
+- Saves the theme as `%APPDATA%\Tessel\themes\<name>.toml` and its pictures in
+  `%APPDATA%\Tessel\wallpapers\`. In `tessel.toml` it is `preset = "imported-<name>"`. The theme
+  file holds the palette and the look made from it; you can edit it by hand.
+
+Importing the same repository again updates it. **Delete** (tap twice) removes the theme file;
+it is refused while a device uses the theme, so pick another look first. Its pictures stay in the
+wallpapers folder.
+
+GitHub allows 60 unauthenticated API requests an hour per PC. An import uses one (the file list);
+the files themselves come from raw.githubusercontent.com. If the limit is hit, Tessel says so; try
+again later.
+
+The built-in Omarchy palettes come from [basecamp/omarchy](https://github.com/basecamp/omarchy)
+(MIT licence, Copyright (c) 37signals, LLC).
+
 ## Cards
 
 - **Style:** glass, solid, outline, minimal, ink (thick outline and hard shadow), candy (cards cycle
