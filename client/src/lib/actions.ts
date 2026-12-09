@@ -319,7 +319,7 @@ export type WidgetName = WidgetKind['kind'];
 export const WIDGET_DEFAULTS: Record<WidgetName, WidgetKind> = {
   clock: { kind: 'clock', style: 'dot_matrix', seconds: false, h24: true, date: false },
   now_playing: { kind: 'now_playing' },
-  visualizer: { kind: 'visualizer', style: 'bars' },
+  visualizer: { kind: 'visualizer', style: 'bars', color: 'accent', caps: true },
   volume: { kind: 'volume' },
   gauge: { kind: 'gauge', metric: 'cpu' },
   timer: { kind: 'timer', minutes: 25, mode: 'countdown' },

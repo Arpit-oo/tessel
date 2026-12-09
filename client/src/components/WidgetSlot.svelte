@@ -63,7 +63,7 @@
 {:else if widget.kind === 'now_playing'}
   <NowPlaying id={tile.id} {activeSub} {flashes} />
 {:else if widget.kind === 'visualizer'}
-  <Visualizer style={widget.style} />
+  <Visualizer style={widget.style} color={widget.color} caps={widget.caps} />
 {:else if widget.kind === 'volume'}
   <Volume id={tile.id} {send} {activeSub} />
 {:else if widget.kind === 'gauge'}

@@ -59,13 +59,17 @@ export type WidgetKind =
   | { kind: 'now_playing' }
   /** `style`: dot matrix (default) or flip cards. Old configs' `flip_clock` arrive as `style: 'flip'`. */
   | { kind: 'clock'; style: ClockStyle; seconds: boolean; h24: boolean; date: boolean }
-  | { kind: 'visualizer'; style: 'bars' | 'mirror' | 'radial' }
+  /** `color` and `caps` are newer than `style`: an older host leaves them out. */
+  | { kind: 'visualizer'; style: VisStyle; color?: VisColor; caps?: boolean }
   | { kind: 'volume' }
   | { kind: 'gauge'; metric: 'cpu' | 'ram' | 'gpu' | 'gpu_temp' | 'net' }
   | { kind: 'timer'; minutes: number; mode: TimerMode }
   /** Synced lyrics of what's playing (Bountiful Lyrics, in this device's lyrics look). */
   | { kind: 'lyrics' };
 export type ClockStyle = 'dot_matrix' | 'flip';
+export type VisStyle = 'bars' | 'mirror' | 'radial' | 'wave' | 'ring' | 'led' | 'peaks' | 'orb' | 'particles' | 'terrain';
+/** Visualizer colours: the theme accent, a hue sweep across the bands, or the album art's palette. */
+export type VisColor = 'accent' | 'rainbow' | 'palette';
 export type TimerMode = 'countdown' | 'stopwatch';
 /**
  * A timer's live state (widget data of a timer tile or a clock card's `#timer` face). Countdown:

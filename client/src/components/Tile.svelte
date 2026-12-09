@@ -152,6 +152,7 @@
     --face-shadow: 4px 4px 0 var(--text);
     --face-edge: 0;
     --dot-lit: var(--accent-ink);
+    --vis-ink: var(--accent-ink);
   }
   :global(:root[data-tile-style='ink']) .tile.pressed:not([data-look]) {
     --face-shadow: 1px 1px 0 var(--text);
@@ -183,6 +184,7 @@
     --dot-lit: var(--candy-ink);
     --dot-glow: color-mix(in srgb, var(--candy-ink) 30%, transparent);
     --dot-off: color-mix(in srgb, var(--candy-ink) 10%, transparent);
+    --vis-ink: var(--candy-ink);
     --veil: var(--candy-veil);
     --text-shadow: none;
   }
