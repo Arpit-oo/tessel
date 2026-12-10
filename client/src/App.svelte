@@ -32,6 +32,7 @@
   import { connectDeck, TOKEN_KEY, type ConnStatus, type DeckSocket } from './lib/ws';
   import { startNotify, stopNotify, takeOpenRequest } from './lib/notify';
   import { ensureRelay, onRelayMoved, relayStartFailed, stopRelay } from './lib/relay';
+  import { btStop } from './lib/bluetooth';
 
   const TOAST_MS = 6000;
   const VIEWPORT_SETTLE_MS = 800;
@@ -398,6 +399,7 @@
     if (forgetHost) {
       clearHost();
       void stopRelay();
+      void btStop();
     }
     settingsOpen = false;
     snap = null;

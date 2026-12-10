@@ -1,7 +1,7 @@
 <!--
   Pair this device: 6-digit code from the PC tray. `#pair=<code>` in the URL submits on load.
   In the Tessel app the client is not served by the host, so this also picks the host: scan the
-  pair QR, type the PC's address, or USB (`adb reverse`). App pairing is encrypted when it can be
+  pair QR, type the PC's address, USB (`adb reverse`) or Bluetooth (the link serves 127.0.0.1). App pairing is encrypted when it can be
   (M2c): with the QR's pin (or the pin already stored for this PC) it pairs through the pinned-TLS
   relay; a typed new address pairs over plain HTTP and then pins the key the PC answers with.
 -->
@@ -13,6 +13,9 @@
     displayHost, getHost, getSecure, isApp, normalizeHost, parsePairUrl, setHost, setSecure, USB_HOST, type Secure,
   } from '../lib/host';
   import { startRelay, stopRelay } from '../lib/relay';
+  import {
+    BT_HOST, btDevices, btFailure, btPermission, btStart, btStop, describeBt, waitForLink, type BtDevice,
+  } from '../lib/bluetooth';
   import { ui } from '../lib/icons';
   import type { ScanHandle } from '../lib/scan';
   import { NAME_KEY, pair } from '../lib/ws';
@@ -32,6 +35,11 @@
   let scanning = $state(false);
   let scan: ScanHandle | null = $state(null);
   const usb = $derived(normalizeHost(address) === USB_HOST);
+  const BT_URL = normalizeHost(BT_HOST);
+  const bt = $derived(normalizeHost(address) === BT_URL);
+  let btBusy = $state(false);
+  let btLine = $state<string | null>(null);
+  let btList = $state<BtDevice[] | null>(null);
   /** The pin from the last scanned QR, for the address it came with. */
   let scanned: { host: string; secure: Secure } | null = null;
 
@@ -71,6 +79,8 @@
   async function pairApp(prevHost: string, deviceName: string): Promise<{ token: string } | { error: string }> {
     const host = getHost();
     const secureFail = { error: "Couldn't start the secure connection. Try again." };
+    // Paired another way: the Bluetooth link is not needed (it would only hold the tablet's ports).
+    if (host !== BT_URL) void btStop();
     if (host === USB_HOST) {
       await stopRelay();
       setSecure(null);
@@ -133,6 +143,55 @@
     error = address.trim() ? "That doesn't look like an address. Try 192.168.1.5" : "Enter your PC's address first.";
     addressInput?.focus();
     return false;
+  }
+
+  /** Bluetooth: ask for the permission, then list the devices paired in Android settings. */
+  async function useBluetooth() {
+    if (busy || btBusy) return;
+    error = null;
+    btBusy = true;
+    try {
+      if (!(await btPermission())) {
+        error = 'Tessel needs "Nearby devices" to use Bluetooth. Allow it in Android settings.';
+        return;
+      }
+      const list = await btDevices();
+      if (!list.length) {
+        error = 'No paired devices. Pair this tablet with your PC in Android Bluetooth settings first.';
+        return;
+      }
+      btList = list;
+    } catch {
+      error = "Couldn't open Bluetooth. Is it on?";
+    } finally {
+      btBusy = false;
+    }
+  }
+
+  /** Start the link to the chosen PC; once it is up, pair through it like a typed address. */
+  async function pickBt(d: BtDevice) {
+    btList = null;
+    btBusy = true;
+    error = null;
+    btLine = `Connecting to ${d.name}…`;
+    try {
+      await btStart(d);
+      const s = await waitForLink();
+      if (s.state !== 'up') {
+        btLine = null;
+        error = btFailure(s);
+        return;
+      }
+      btLine = describeBt(s);
+      address = displayHost(BT_URL!);
+      if (code.length === 6) void submit();
+      else input?.focus();
+    } catch {
+      btLine = null;
+      error = "Couldn't start Bluetooth. Try again.";
+    } finally {
+      btBusy = false;
+    }
   }
 
   function useUsb() {
@@ -293,8 +352,23 @@
               <button class="usb" class:on={usb} onclick={useUsb} disabled={busy} aria-pressed={usb}>
                 <Icon node={ui.Usb} size={20} />USB
               </button>
+              <button class="usb" class:on={bt} onclick={useBluetooth} disabled={busy || btBusy} aria-pressed={bt}>
+                <Icon node={ui.Bluetooth} size={20} />{btBusy ? '…' : 'Bluetooth'}
+              </button>
             </div>
-            {#if usb}
+            {#if btList}
+              <div class="bt-list" role="listbox" aria-label="Paired devices">
+                <p class="hint">Pick your PC. Not listed? Pair it in Android Bluetooth settings first.</p>
+                {#each btList as d (d.address)}
+                  <button class="bt-dev" role="option" aria-selected="false" onclick={() => pickBt(d)}>
+                    <Icon node={ui.Monitor} size={18} /><span>{d.name}</span>
+                  </button>
+                {/each}
+                <button class="bt-dev cancel" onclick={() => (btList = null)}>Cancel</button>
+              </div>
+            {:else if btLine}
+              <p class="hint">{btLine}. Now type the code from your PC.</p>
+            {:else if usb}
               <p class="hint">USB cable: run <code>adb reverse tcp:7420 tcp:7420</code> on your PC.</p>
             {/if}
           </div>
@@ -543,6 +617,27 @@
     background: var(--accent-soft);
     border-color: color-mix(in oklab, var(--accent) 50%, transparent);
   }
+  .bt-list { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+  .bt-dev {
+    font: inherit;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text);
+    min-height: 52px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-radius: 14px;
+    background: var(--surface);
+    border: 1px solid var(--line-2);
+    cursor: pointer;
+    text-align: left;
+    transition: transform 160ms var(--ease-out);
+  }
+  .bt-dev span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bt-dev:active { transform: scale(0.98); }
+  .bt-dev.cancel { justify-content: center; color: var(--muted); font-weight: 600; }
   .hint { margin: 2px 0 0; text-align: center; font-size: 13px; color: var(--muted); line-height: 1.5; }
   .hint code {
     font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
