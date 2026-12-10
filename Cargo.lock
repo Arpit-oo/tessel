@@ -2979,6 +2979,7 @@ dependencies = [
  "tempfile",
  "tessel-core",
  "tessel-host",
+ "tessel-link",
  "tessel-relay",
  "tokio",
  "tokio-rustls",
@@ -2990,6 +2991,14 @@ dependencies = [
  "tracing-subscriber",
  "tray-icon",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "tessel-link"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

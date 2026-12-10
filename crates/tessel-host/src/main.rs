@@ -20,6 +20,7 @@ options for running:
   --loopback-port <n>         hooks/pair-page/settings port (default 7421; tessel-hook reads
                               TESSEL_LOOPBACK_PORT)
   --tls-port <n>              app TLS port (default 7443; serves the same deck as --lan-port)
+  --no-bluetooth              don't offer the Bluetooth link to the app
 
 env: RUST_LOG (default warn,tessel=info), TESSEL_CLIENT_DIR (serve the client from disk)";
 
@@ -30,6 +31,7 @@ struct RunOpts {
     lan_port: u16,
     loopback_port: u16,
     tls_port: u16,
+    bluetooth: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -48,13 +50,14 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
         },
         Some("-h" | "--help" | "help") => Ok(Cmd::Help),
         _ => {
-            let mut o = RunOpts { tray: true, config_dir: None, lan_port: 7420, loopback_port: 7421, tls_port: 7443 };
+            let mut o = RunOpts { tray: true, config_dir: None, lan_port: 7420, loopback_port: 7421, tls_port: 7443, bluetooth: true };
             let mut it = args.iter();
             while let Some(a) = it.next() {
                 let mut value = || it.next().ok_or_else(|| format!("{a} needs a value"));
                 let port = |v: &String| v.parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(|| format!("bad port \"{v}\""));
                 match a.as_str() {
                     "--no-tray" => o.tray = false,
+                    "--no-bluetooth" => o.bluetooth = false,
                     "--config-dir" => o.config_dir = Some(value()?.into()),
                     "--lan-port" => o.lan_port = port(value()?)?,
                     "--loopback-port" => o.loopback_port = port(value()?)?,
@@ -212,6 +215,13 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
     };
     let tls = tls_listener(&dir, o.tls_port, &state);
     let mdns = tessel_host::mdns::advertise(o.lan_port, state.secure.get());
+    let bluetooth = o.bluetooth.then(|| {
+        let lo = std::net::Ipv4Addr::LOCALHOST;
+        tessel_host::bt::spawn(
+            rt.handle().clone(),
+            tessel_link::Targets { plain: (lo, o.lan_port).into(), tls: (lo, o.tls_port).into() },
+        )
+    });
     let ip = tessel_host::mdns::lan_ips().first().copied();
     if ip.is_none() {
         tracing::warn!("no LAN address found; phones can't reach this PC until it joins a network");
@@ -261,6 +271,7 @@ fn run(o: RunOpts, console: bool) -> anyhow::Result<()> {
         })
     };
     drop(reload_watch);
+    drop(bluetooth);
     drop(mdns);
     // Dropping the remaining tasks drops their key guards, releasing any held keys.
     rt.shutdown_timeout(Duration::from_secs(1));
@@ -342,7 +353,7 @@ mod tests {
 
     #[test]
     fn defaults_run_with_tray() {
-        assert_eq!(p(&[]), Ok(Cmd::Run(RunOpts { tray: true, config_dir: None, lan_port: 7420, loopback_port: 7421, tls_port: 7443 })));
+        assert_eq!(p(&[]), Ok(Cmd::Run(RunOpts { tray: true, config_dir: None, lan_port: 7420, loopback_port: 7421, tls_port: 7443, bluetooth: true })));
     }
 
     #[test]
@@ -355,9 +366,16 @@ mod tests {
                 config_dir: Some("C:\\t\\cfg".into()),
                 lan_port: 17420,
                 loopback_port: 17421,
-                tls_port: 17443
+                tls_port: 17443,
+                bluetooth: true
             }))
         );
+    }
+
+    #[test]
+    fn no_bluetooth_flag() {
+        let Ok(Cmd::Run(o)) = p(&["--no-bluetooth"]) else { panic!() };
+        assert!(!o.bluetooth);
     }
 
     #[test]
@@ -393,7 +411,7 @@ mod tests {
         let log = dir.path().join("tessel.log");
         std::fs::write(&log, "first instance's log\n").unwrap();
         let (lan_port, loopback_port, _keep) = fake_running_tessel();
-        let o = RunOpts { tray: false, config_dir: None, lan_port, loopback_port, tls_port: 1 };
+        let o = RunOpts { tray: false, config_dir: None, lan_port, loopback_port, tls_port: 1, bluetooth: false };
         assert!(matches!(start(&o, false, dir.path()).unwrap(), Bound::AlreadyRunning));
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "first instance's log\n", "log truncated");
     }
