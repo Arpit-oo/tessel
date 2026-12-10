@@ -15,6 +15,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.UUID
@@ -126,8 +127,9 @@ object BtLink {
             generation++
             supervisor?.interrupt()
             supervisor = null
+            current?.close()
+            current = null
         }
-        current?.close()
         state = "off"
         lastError = null
         portBusy = false
@@ -139,8 +141,9 @@ object BtLink {
             generation++
             gen = generation
             supervisor?.interrupt()
+            current?.close()
+            current = null
         }
-        current?.close()
         val t = Thread({ supervise(ctx, address, gen) }, "tessel-bt")
         t.isDaemon = true
         synchronized(lock) { supervisor = t }
@@ -167,8 +170,10 @@ object BtLink {
                     a.cancelDiscovery()
                     sock.connect()
                     val link = Link(sock)
-                    current = link
-                    if (!alive(gen)) {
+                    val stale = synchronized(lock) {
+                        if (gen == generation) { current = link; false } else true
+                    }
+                    if (stale) {
                         link.close()
                         break
                     }
@@ -186,7 +191,7 @@ object BtLink {
                     Log.i(TAG, "link: $lastError")
                     try { sock?.close() } catch (_: IOException) {}
                 } finally {
-                    current = null
+                    synchronized(lock) { if (gen == generation) current = null }
                     portBusy = false
                 }
                 if (alive(gen)) state = "connecting"
@@ -312,7 +317,11 @@ object BtLink {
                 var server: ServerSocket? = null
                 while (!closed && server == null) {
                     try {
-                        server = ServerSocket(port, 16, InetAddress.getByName("127.0.0.1")).also { it.reuseAddress = true }
+                        // SO_REUSEADDR before bind: connections from the last link may sit in TIME_WAIT.
+                        server = ServerSocket().also {
+                            it.reuseAddress = true
+                            it.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 16)
+                        }
                     } catch (e: IOException) {
                         portBusy = true // most likely a USB cable's adb reverse; it serves the deck meanwhile
                         try { Thread.sleep(BIND_RETRY_MS) } catch (_: InterruptedException) { return@Thread }
