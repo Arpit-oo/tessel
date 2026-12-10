@@ -1,0 +1,12 @@
+[package]
+name = "tessel-link"
+version.workspace = true
+edition.workspace = true
+description = "Tessel: the Bluetooth link protocol (many TCP streams multiplexed over one RFCOMM socket), PC side"
+
+[dependencies]
+tokio = { version = "1", features = ["rt", "net", "io-util", "sync", "time", "macros"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }

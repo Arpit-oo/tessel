@@ -31,6 +31,7 @@ import Thermometer from 'lucide/dist/esm/icons/thermometer.mjs';
 import ArrowDownUp from 'lucide/dist/esm/icons/arrow-down-up.mjs';
 import ScanQrCode from 'lucide/dist/esm/icons/scan-qr-code.mjs';
 import Usb from 'lucide/dist/esm/icons/usb.mjs';
+import Bluetooth from 'lucide/dist/esm/icons/bluetooth.mjs';
 import Monitor from 'lucide/dist/esm/icons/monitor.mjs';
 import Settings from 'lucide/dist/esm/icons/settings.mjs';
 import ArrowLeftRight from 'lucide/dist/esm/icons/arrow-left-right.mjs';
@@ -76,7 +77,7 @@ export type IconNode = [string, Record<string, string | number>][];
 export const ui = {
   Bot, House, Lock, X, ChevronRight, ChevronLeft, Terminal, ShieldAlert, Check, CircleAlert,
   TriangleAlert, Info, WifiOff, Clock, Music, AudioLines, Volume2, Gauge, Timer, Square,
-  Volume1, VolumeX, Cpu, MemoryStick, Microchip, Thermometer, ArrowDownUp, ScanQrCode, Usb, Monitor,
+  Volume1, VolumeX, Cpu, MemoryStick, Microchip, Thermometer, ArrowDownUp, ScanQrCode, Usb, Bluetooth, Monitor,
   Settings, ArrowLeftRight, LogOut, Pencil, PenLine, Plus, Minus, Undo2, Redo2, Trash, Globe, Tablet,
   MoveDiagonal2, Inbox, RectangleHorizontal, RectangleVertical, Keyboard, Type, Rocket, Link, Play, Power,
   FolderOpen, CornerUpLeft, LayoutGrid, ImageIcon, Search, Ban, Palette, Sparkles, ListOrdered, Upload,

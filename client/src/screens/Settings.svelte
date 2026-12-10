@@ -5,6 +5,7 @@
   import Sheet from '../components/Sheet.svelte';
   import { displayHost, getHost, getPinSource, isApp, USB_HOST, usesTls } from '../lib/host';
   import { ui } from '../lib/icons';
+  import { btStatus, btStop, describeBt, type BtStatus } from '../lib/bluetooth';
   import { NAME_KEY, unpair } from '../lib/ws';
 
   let { open, onclose, onswitch, onunpaired }: {
@@ -24,6 +25,21 @@
   const link = $derived(!app || !open ? null : usesTls() ? 'tls' : getHost() === USB_HOST ? 'usb' : 'plain');
   /** The pin came from the QR (verified on the PC screen), not from a typed-address pairing. */
   const pinFromQr = $derived(link === 'tls' && getPinSource() === 'qr');
+
+  /** App: the Bluetooth link, re-read each time the sheet opens. */
+  let bt = $state<BtStatus | null>(null);
+  $effect(() => {
+    if (!app || !open) return;
+    let live = true;
+    const read = () => btStatus().then((s) => { if (live) bt = s.state === 'off' ? null : s; });
+    void read();
+    const t = setInterval(read, 2000);
+    return () => { live = false; clearInterval(t); };
+  });
+  async function btOff() {
+    await btStop();
+    bt = null;
+  }
 
   let haptics = $state(localStorage.getItem('tessel.haptics') !== 'off');
   let confirming = $state(false);
@@ -79,6 +95,15 @@
           <span class="k">Connection</span><span class="v">Not encrypted</span>
           <span class="s">Re-pair for encryption: tap Switch PC, then scan the QR code on your PC.</span>
         </div>
+      </div>
+    {/if}
+    {#if bt}
+      <div class="row">
+        <div>
+          <span class="k">Bluetooth</span><span class="v">{describeBt(bt)}</span>
+          <span class="s">Works with the app closed. A USB cable also works with this pairing.</span>
+        </div>
+        <button class="btn small" onclick={btOff}>Turn off</button>
       </div>
     {/if}
     <div class="row">
@@ -154,6 +179,7 @@
   }
   .btn:active:not(:disabled) { transform: scale(0.97); }
   .btn:disabled { opacity: 0.6; cursor: default; }
+  .btn.small { flex: 0 0 auto; min-height: 44px; padding: 0 16px; font-size: 14px; }
   .btn.danger { color: var(--danger); border-color: color-mix(in oklab, var(--danger) 40%, transparent); }
   .btn.solid { background: var(--danger); color: #fff; border-color: transparent; }
 

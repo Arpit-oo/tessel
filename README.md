@@ -144,6 +144,9 @@ No app? Any phone or tablet browser on the same Wi-Fi works as a deck at `http:/
    6-digit code opens.
 3. In the app, tap **Scan QR code** and point it at the code. That's it: the deck appears.
 
+No shared Wi-Fi? Pair the tablet with the PC in Bluetooth settings and tap **Bluetooth** on the
+connect screen: same encryption, and approvals still reach the lock screen.
+
 Prefer a cable? Connect the tablet over USB, run `adb reverse tcp:7420 tcp:7420`, tap **USB** on
 the connect screen and type the code. Details and fixes in
 [Getting started](docs/guide/getting-started.md).

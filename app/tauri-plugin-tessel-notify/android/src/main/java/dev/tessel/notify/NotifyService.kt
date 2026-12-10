@@ -128,6 +128,8 @@ class NotifyService : Service() {
         instance = this
         channels(this)
         watchNetwork()
+        // Paired over Bluetooth: bring the link up (it carries this service's socket too).
+        BtLink.resume(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -819,6 +821,12 @@ class NotifyService : Service() {
             clearConfig(ctx)
             val s = instance
             if (s != null) s.main.post { s.stopEverything() } else ctx.stopService(Intent(ctx, NotifyService::class.java))
+        }
+
+        /** The Bluetooth link just came up: connect now instead of waiting out the backoff. */
+        fun linkUp() {
+            val s = instance ?: return
+            s.main.post { if (!s.open) s.reconnectNow() }
         }
 
         /** Re-show or hide request notifications (visibility or permission changed). */

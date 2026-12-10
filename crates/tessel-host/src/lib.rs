@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod agents;
 pub mod app;
+pub mod bt;
 pub mod context_watch;
 pub mod defaults;
 pub mod devices;
