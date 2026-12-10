@@ -13,6 +13,17 @@
   other addresses under "Not connecting? Try …". Type one in the app with the code.
 - **Still stuck?** Use USB: connect the cable, run `adb reverse tcp:7420 tcp:7420`, tap **USB**.
 
+## Bluetooth won't connect
+
+- Pair the tablet and the PC in the system Bluetooth settings first; the app only lists paired
+  devices.
+- Tessel must be running on the PC, and not started with `--no-bluetooth`. The log says
+  `bluetooth: link service up` when it is ready.
+- Bluetooth on both, PC in range (a few metres, fewer through walls).
+- Android 12 and newer: allow *Nearby devices* for Tessel.
+- "USB cable in use meanwhile": a cable's `adb reverse` holds the ports; the deck uses the cable
+  until you unplug it, then Bluetooth takes over.
+
 ## "Security check failed: the PC key changed"
 
 The PC answered with a different key from the one the app pinned. That happens if Tessel's config

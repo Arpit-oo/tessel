@@ -61,6 +61,25 @@ Other ways in, on the app's connect screen:
   can swap it.
 - **USB:** connect the tablet with a cable, run `adb reverse tcp:7420 tcp:7420` on the PC, tap
   **USB** and type the code. Traffic stays on the cable.
+- **Bluetooth:** no Wi-Fi or cable needed. See below.
+
+### Pair over Bluetooth
+
+Use this when the PC and tablet can't share a Wi-Fi (campus and guest networks often block
+device-to-device traffic).
+
+1. Pair the tablet with the PC once in the system Bluetooth settings (Windows: *Settings →
+   Bluetooth & devices → Add device*; accept the code on both).
+2. Make sure Tessel runs on the PC (it offers the Bluetooth link on its own; `--no-bluetooth` turns
+   that off).
+3. In the app, tap **Bluetooth** on the connect screen, allow *Nearby devices*, and pick your PC.
+4. When it says *Connected*, type the 6-digit code from the pair page.
+
+The app keeps the link up in the background, so lock-screen approvals work with the app closed.
+Traffic stays encrypted with TLS pinned to the PC's key, the same as over Wi-Fi; Bluetooth only
+carries it. The same pairing also works over a USB cable (`adb reverse tcp:7420 tcp:7420` and
+`tcp:7443 tcp:7443`). Bluetooth is slower than Wi-Fi, so big wallpapers and album art load slower.
+Settings shows the link and has **Turn off**.
 
 A code works once and expires after 5 minutes. The page shows a new one on its own. After 5 wrong
 tries, pairing locks for 1 minute.
