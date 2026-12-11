@@ -23,6 +23,11 @@
 - Android 12 and newer: allow *Nearby devices* for Tessel.
 - "USB cable in use meanwhile": a cable's `adb reverse` holds the ports; the deck uses the cable
   until you unplug it, then Bluetooth takes over.
+- The other way round: while Bluetooth is up it holds the ports, so `adb reverse` says
+  `cannot bind listener: Address already in use`. Nothing is wrong; the deck keeps using
+  Bluetooth. Turn the link off in Settings if you want the cable instead.
+- The app is stuck on "Waiting for your PC…": tap **Switch PC** under it to pick USB, Bluetooth or
+  another address.
 
 ## "Security check failed: the PC key changed"
 

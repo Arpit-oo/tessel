@@ -20,6 +20,15 @@ describe('bluetooth', () => {
     expect(got.slice(1)).toEqual(['4', '2', '1']);
   });
 
+  it('puts computers by device class first, even with plain names', () => {
+    const got = sortDevices([
+      { name: 'Airdopes', address: '1' },
+      { name: 'ARPIT-LAPTOP', address: '2' },
+      { name: 'BELLA', address: '3', computer: true },
+    ]).map((d) => d.address);
+    expect(got).toEqual(['3', '2', '1']);
+  });
+
   it('describes states', () => {
     const base = normalizeStatus({ name: 'DESK' });
     expect(describeBt({ ...base, state: 'up' })).toBe('Connected to DESK over Bluetooth');
