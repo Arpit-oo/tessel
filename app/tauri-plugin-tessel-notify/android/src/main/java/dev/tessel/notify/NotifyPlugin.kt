@@ -208,10 +208,11 @@ class NotifyPlugin(private val activity: Activity) : Plugin(activity) {
         }
         val list = app.tauri.plugin.JSArray()
         try {
-            for ((name, address) in BtLink.bonded(activity)) {
+            for (d in BtLink.bonded(activity)) {
                 val o = JSObject()
-                o.put("name", name)
-                o.put("address", address)
+                o.put("name", d.name)
+                o.put("address", d.address)
+                o.put("computer", d.computer)
                 list.put(o)
             }
         } catch (e: Exception) {

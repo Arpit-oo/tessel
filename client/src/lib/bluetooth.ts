@@ -23,6 +23,8 @@ export interface BtStatus {
 export interface BtDevice {
   name: string;
   address: string;
+  /** Android reports the device class as a computer. */
+  computer?: boolean;
 }
 
 const OFF: BtStatus = { state: 'off', address: null, name: null, error: null, port_busy: false };
@@ -98,13 +100,10 @@ export function normalizeStatus(r: Partial<BtStatus> | null | undefined): BtStat
 
 const PC_NAME = /desktop|laptop|pc\b|windows|book|-pc|thinkpad|vivobook|zenbook|ideapad|legion|omen|pavilion|rog|tuf|dell|hp|lenovo|asus|acer|msi/i;
 
-/** PC-looking names first, then alphabetical. Headphones and watches sink. */
+/** Computers (by device class, else by name) first, then alphabetical. Headphones and watches sink. */
 export function sortDevices(list: BtDevice[]): BtDevice[] {
-  return [...list].sort((a, b) => {
-    const pa = PC_NAME.test(a.name) ? 0 : 1;
-    const pb = PC_NAME.test(b.name) ? 0 : 1;
-    return pa - pb || a.name.localeCompare(b.name);
-  });
+  const rank = (d: BtDevice) => (d.computer ? 0 : PC_NAME.test(d.name) ? 1 : 2);
+  return [...list].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
 /** One line for the connect screen and Settings. */

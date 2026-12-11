@@ -93,11 +93,16 @@ object BtLink {
 
     /** Paired (bonded) devices: `[name, address]`. Needs [hasPermission]. */
     @SuppressLint("MissingPermission")
-    fun bonded(ctx: Context): List<Pair<String, String>> {
+    data class Bonded(val name: String, val address: String, val computer: Boolean)
+
+    fun bonded(ctx: Context): List<Bonded> {
         val a = adapter(ctx) ?: return emptyList()
         return a.bondedDevices.orEmpty()
-            .map { (it.name ?: it.address) to it.address }
-            .sortedBy { it.first.lowercase() }
+            .map {
+                val computer = it.bluetoothClass?.majorDeviceClass == android.bluetooth.BluetoothClass.Device.Major.COMPUTER
+                Bonded(it.name ?: it.address, it.address, computer)
+            }
+            .sortedBy { it.name.lowercase() }
     }
 
     fun savedAddress(ctx: Context): String? =
@@ -167,7 +172,8 @@ object BtLink {
                 var sock: BluetoothSocket? = null
                 try {
                     sock = a!!.getRemoteDevice(address).createRfcommSocketToServiceRecord(SERVICE_UUID)
-                    a.cancelDiscovery()
+                    // Needs BLUETOOTH_SCAN on Android 12+, which we don't ask for; it only speeds up connect.
+                    try { a.cancelDiscovery() } catch (_: SecurityException) {}
                     sock.connect()
                     val link = Link(sock)
                     val stale = synchronized(lock) {

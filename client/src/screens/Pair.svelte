@@ -367,7 +367,7 @@
                 <button class="bt-dev cancel" onclick={() => (btList = null)}>Cancel</button>
               </div>
             {:else if btLine}
-              <p class="hint">{btLine}. Now type the code from your PC.</p>
+              <p class="hint">{btLine.replace(/[.…]$/, '')}. Now type the code from your PC.</p>
             {:else if usb}
               <p class="hint">USB cable: run <code>adb reverse tcp:7420 tcp:7420</code> on your PC.</p>
             {/if}

@@ -437,6 +437,10 @@
         <rect x="2" y="17.5" width="12.5" height="12.5" rx="3.5" />
       </svg>
       <p>{status === 'reconnecting' ? 'Waiting for your PC…' : 'Connecting…'}</p>
+      {#if status === 'reconnecting'}
+        <!-- Without a snapshot there is no Settings, so this is the only way to another PC or link. -->
+        <button class="boot-switch" onclick={() => leave(null, true)}>Switch PC</button>
+      {/if}
     </div>
   {:else if editing && snap.screen === 'deck'}
     <EditDeck {snap} {viewport} {editor} {edit} {send} oncustomise={() => (customiseOpen = true)} ondone={stopEditing} />
@@ -570,6 +574,20 @@
     font-weight: 600;
   }
   .boot p { margin: 0; }
+  .boot-switch {
+    margin-top: 12px;
+    min-height: 48px;
+    padding: 0 22px;
+    border-radius: 14px;
+    border: 1px solid var(--line-2);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    transition: transform 160ms var(--ease-out);
+  }
+  .boot-switch:active { transform: scale(0.97); }
   .boot-mark { width: 44px; height: 44px; }
   .boot-mark rect {
     fill: var(--accent);
